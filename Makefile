@@ -1,0 +1,107 @@
+.PHONY: build test lint run clean fmt vet docker
+
+APP_NAME := lattice
+BUILD_DIR := ./bin
+VERSION := 0.1.0
+GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+BUILD_DATE := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
+LDFLAGS := -ldflags "-X main.version=$(VERSION) -X main.gitCommit=$(GIT_COMMIT) -X main.buildDate=$(BUILD_DATE)"
+
+# Build the binary
+build:
+	@echo "Building $(APP_NAME)..."
+	@mkdir -p $(BUILD_DIR)
+	go build $(LDFLAGS) -o $(BUILD_DIR)/$(APP_NAME) ./cmd/$(APP_NAME)
+
+# Build for multiple platforms
+build-all:
+	@echo "Building for multiple platforms..."
+	@mkdir -p $(BUILD_DIR)
+	GOOS=linux GOARCH=amd64 go build $(LDFLAGS) -o $(BUILD_DIR)/$(APP_NAME)-linux-amd64 ./cmd/$(APP_NAME)
+	GOOS=linux GOARCH=arm64 go build $(LDFLAGS) -o $(BUILD_DIR)/$(APP_NAME)-linux-arm64 ./cmd/$(APP_NAME)
+	GOOS=darwin GOARCH=amd64 go build $(LDFLAGS) -o $(BUILD_DIR)/$(APP_NAME)-darwin-amd64 ./cmd/$(APP_NAME)
+	GOOS=darwin GOARCH=arm64 go build $(LDFLAGS) -o $(BUILD_DIR)/$(APP_NAME)-darwin-arm64 ./cmd/$(APP_NAME)
+
+# Run tests
+test:
+	go test -v -race -cover ./...
+
+# Run tests with coverage report
+test-coverage:
+	go test -v -race -coverprofile=coverage.out ./...
+	go tool cover -html=coverage.out -o coverage.html
+
+# Run benchmarks
+bench:
+	go test -bench=. -benchmem ./...
+
+# Run linter
+lint:
+	golangci-lint run ./...
+
+# Format code
+fmt:
+	go fmt ./...
+	goimports -w .
+
+# Run go vet
+vet:
+	go vet ./...
+
+# Run the application
+run:
+	go run ./cmd/$(APP_NAME)
+
+# Run with example config
+run-example:
+	go run ./cmd/$(APP_NAME) -c configs/example.yaml
+
+# Clean build artifacts
+clean:
+	rm -rf $(BUILD_DIR)
+	rm -f coverage.out coverage.html
+
+# Tidy dependencies
+tidy:
+	go mod tidy
+
+# Download dependencies
+deps:
+	go mod download
+
+# Generate code
+generate:
+	go generate ./...
+
+# Docker build
+docker:
+	docker build -t $(APP_NAME):$(VERSION) .
+
+# Docker run
+docker-run:
+	docker run -p 8080:8080 -p 15000:15000 $(APP_NAME):$(VERSION)
+
+# Install development tools
+tools:
+	go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
+	go install golang.org/x/tools/cmd/goimports@latest
+
+# Run all checks before commit
+check: fmt vet lint test
+
+# Help
+help:
+	@echo "Available targets:"
+	@echo "  build        - Build the binary"
+	@echo "  build-all    - Build for multiple platforms"
+	@echo "  test         - Run tests"
+	@echo "  test-coverage- Run tests with coverage"
+	@echo "  bench        - Run benchmarks"
+	@echo "  lint         - Run linter"
+	@echo "  fmt          - Format code"
+	@echo "  vet          - Run go vet"
+	@echo "  run          - Run the application"
+	@echo "  clean        - Clean build artifacts"
+	@echo "  tidy         - Tidy dependencies"
+	@echo "  docker       - Build Docker image"
+	@echo "  check        - Run all checks"
