@@ -1,0 +1,265 @@
+// Package types defines core types used throughout Lattice.
+package types
+
+import (
+	"context"
+	"crypto/tls"
+	"net/http"
+	"time"
+)
+
+// Protocol represents the network protocol type.
+type Protocol int
+
+const (
+	ProtocolHTTP1 Protocol = iota
+	ProtocolHTTP2
+	ProtocolGRPC
+	ProtocolTCP
+)
+
+func (p Protocol) String() string {
+	switch p {
+	case ProtocolHTTP1:
+		return "HTTP/1.1"
+	case ProtocolHTTP2:
+		return "HTTP/2"
+	case ProtocolGRPC:
+		return "gRPC"
+	case ProtocolTCP:
+		return "TCP"
+	default:
+		return "Unknown"
+	}
+}
+
+// ListenerConfig defines configuration for a listener.
+type ListenerConfig struct {
+	Name         string
+	Address      string
+	Port         uint16
+	Protocol     Protocol
+	TLS          *TLSConfig
+	FilterChains []string
+}
+
+// TLSConfig holds TLS/mTLS configuration.
+type TLSConfig struct {
+	CertFile          string
+	KeyFile           string
+	CAFile            string
+	RequireClientCert bool
+	ALPNProtocols     []string
+	MinVersion        uint16
+	MaxVersion        uint16
+	RotationInterval  time.Duration
+}
+
+// LoadCertificate loads the TLS certificate from files.
+func (c *TLSConfig) LoadCertificate() (*tls.Certificate, error) {
+	cert, err := tls.LoadX509KeyPair(c.CertFile, c.KeyFile)
+	if err != nil {
+		return nil, err
+	}
+	return &cert, nil
+}
+
+// RouteConfig defines a routing rule.
+type RouteConfig struct {
+	Name             string
+	Match            *RouteMatch
+	Action           *RouteAction
+	Filters          []string
+	RequestTimeout   time.Duration
+	IdleTimeout      time.Duration
+	RetryPolicy      *RetryPolicy
+}
+
+// RouteMatch specifies matching criteria.
+type RouteMatch struct {
+	PathPrefix   string
+	PathExact    string
+	PathRegex    string
+	Headers      map[string]string
+	HeaderRegex  map[string]string
+	Methods      []string
+	QueryParams  map[string]string
+}
+
+// RouteAction defines what happens when a route matches.
+type RouteAction struct {
+	Cluster          string
+	WeightedClusters []WeightedCluster
+	HostRewrite      string
+	PrefixRewrite    string
+	Timeout          time.Duration
+}
+
+// WeightedCluster for traffic splitting.
+type WeightedCluster struct {
+	Name   string
+	Weight uint32
+}
+
+// RetryPolicy configures request retry behavior.
+type RetryPolicy struct {
+	NumRetries     uint32
+	RetryOn        []string // 5xx, gateway-error, connect-failure, etc.
+	PerTryTimeout  time.Duration
+	RetryBackoff   *BackoffConfig
+}
+
+// BackoffConfig for retry backoff.
+type BackoffConfig struct {
+	BaseInterval time.Duration
+	MaxInterval  time.Duration
+}
+
+// ClusterConfig defines an upstream cluster.
+type ClusterConfig struct {
+	Name                 string
+	Type                 ClusterType
+	LoadBalancer         LoadBalancerType
+	ConnectTimeout       time.Duration
+	IdleTimeout          time.Duration
+	MaxConnections       uint32
+	MaxPendingRequests   uint32
+	MaxRequests          uint32
+	MaxRetries           uint32
+	CircuitBreaker       *CircuitBreakerConfig
+	HealthCheck          *HealthCheckConfig
+	Endpoints            []EndpointConfig
+}
+
+// ClusterType defines how endpoints are discovered.
+type ClusterType int
+
+const (
+	ClusterTypeStatic ClusterType = iota
+	ClusterTypeStrictDNS
+	ClusterTypeLogicalDNS
+	ClusterTypeEDS
+)
+
+// LoadBalancerType defines the load balancing algorithm.
+type LoadBalancerType int
+
+const (
+	LoadBalancerRoundRobin LoadBalancerType = iota
+	LoadBalancerLeastRequest
+	LoadBalancerRandom
+	LoadBalancerRingHash
+	LoadBalancerMaglev
+)
+
+// String returns the string representation of the load balancer type.
+func (t LoadBalancerType) String() string {
+	switch t {
+	case LoadBalancerRoundRobin:
+		return "round_robin"
+	case LoadBalancerLeastRequest:
+		return "least_request"
+	case LoadBalancerRandom:
+		return "random"
+	case LoadBalancerRingHash:
+		return "ring_hash"
+	case LoadBalancerMaglev:
+		return "maglev"
+	default:
+		return "unknown"
+	}
+}
+
+// CircuitBreakerConfig for circuit breaker settings.
+type CircuitBreakerConfig struct {
+	MaxConnections     uint32
+	MaxPendingRequests uint32
+	MaxRequests        uint32
+	MaxRetries         uint32
+}
+
+// HealthCheckConfig for active health checking.
+type HealthCheckConfig struct {
+	Timeout            time.Duration
+	Interval           time.Duration
+	UnhealthyThreshold uint32
+	HealthyThreshold   uint32
+	HTTP               *HTTPHealthCheck
+	GRPC               *GRPCHealthCheck
+	TCP                *TCPHealthCheck
+}
+
+// HTTPHealthCheck for HTTP health checks.
+type HTTPHealthCheck struct {
+	Path            string
+	Host            string
+	ExpectedStatus  []int
+}
+
+// GRPCHealthCheck for gRPC health checks.
+type GRPCHealthCheck struct {
+	ServiceName string
+}
+
+// TCPHealthCheck for TCP health checks.
+type TCPHealthCheck struct {
+	Send    []byte
+	Receive []byte
+}
+
+// EndpointConfig defines a single upstream endpoint.
+type EndpointConfig struct {
+	Address  string
+	Port     uint16
+	Weight   uint32
+	Metadata map[string]string
+}
+
+// RequestContext carries request-scoped data through the filter chain.
+type RequestContext struct {
+	Context     context.Context // stdlib context for cancellation and deadlines
+	Request     *http.Request
+	Response    *http.Response
+	Upstream    *Upstream
+	Route       *RouteConfig
+	Cluster     *ClusterConfig
+	StartTime   time.Time
+	Metadata    map[string]any
+	Span        any // OpenTelemetry span
+}
+
+// Upstream represents an upstream connection.
+type Upstream struct {
+	Address    string
+	Port       uint16
+	Protocol   Protocol
+	TLSConfig  *tls.Config
+	Weight     uint32
+	Healthy    bool
+	Metadata   map[string]string
+}
+
+// FilterStatus controls filter chain execution.
+type FilterStatus int
+
+const (
+	FilterContinue FilterStatus = iota
+	FilterStop
+	FilterStopAndBuffer
+)
+
+// Filter interface for request/response processing.
+// The context parameter should be used for cancellation and deadlines.
+// It is also available in RequestContext.Context for convenience.
+type Filter interface {
+	Name() string
+	OnRequest(ctx context.Context, reqCtx *RequestContext) FilterStatus
+	OnResponse(ctx context.Context, reqCtx *RequestContext) FilterStatus
+}
+
+// VirtualHost groups routes by domain.
+type VirtualHost struct {
+	Name    string
+	Domains []string
+	Routes  []*RouteConfig
+}
