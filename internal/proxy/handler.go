@@ -1,0 +1,115 @@
+package proxy
+
+import (
+	"net/http"
+	"sync/atomic"
+	"time"
+
+	"github.com/lattice-proxy/lattice/pkg/types"
+)
+
+// RequestHandler handles HTTP requests through the proxy.
+type RequestHandler struct {
+	server *Server
+}
+
+// NewRequestHandler creates a new request handler.
+func NewRequestHandler(s *Server) *RequestHandler {
+	return &RequestHandler{server: s}
+}
+
+// ServeHTTP implements http.Handler.
+func (h *RequestHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	// Track active connection
+	atomic.AddInt64(&h.server.activeConns, 1)
+	defer atomic.AddInt64(&h.server.activeConns, -1)
+
+	// Reject requests if draining
+	if h.server.IsDraining() {
+		w.Header().Set("Connection", "close")
+		http.Error(w, "server is shutting down", http.StatusServiceUnavailable)
+		return
+	}
+
+	startTime := time.Now()
+
+	// Create request context
+	reqCtx := &types.RequestContext{
+		Request:   req,
+		StartTime: startTime,
+		Metadata:  make(map[string]any),
+	}
+
+	// Get route
+	routeConfig, action := h.server.router.Route(req)
+	if routeConfig == nil {
+		http.Error(w, "no route found", http.StatusNotFound)
+		h.server.metrics.RecordRequest("", "", req.Method, http.StatusNotFound, time.Since(startTime), 0, 0)
+		return
+	}
+
+	reqCtx.Route = routeConfig
+
+	// Get cluster name
+	clusterName := h.server.router.RouteAction(action)
+	if clusterName == "" {
+		http.Error(w, "no cluster found", http.StatusBadGateway)
+		return
+	}
+
+	// Get cluster
+	cl := h.server.clusterManager.GetCluster(clusterName)
+	if cl == nil {
+		http.Error(w, "cluster not found", http.StatusBadGateway)
+		return
+	}
+
+	// Select endpoint
+	endpoint, err := cl.SelectEndpoint()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+
+	// Process request filters
+	filterChain := h.server.filterManager.GetChain("default")
+	if filterChain != nil {
+		status := filterChain.ProcessRequest(req.Context(), reqCtx)
+		if status == types.FilterStop {
+			if reqCtx.Response != nil {
+				h.server.forwarder.WriteResponse(w, reqCtx.Response)
+			} else {
+				http.Error(w, "request blocked", http.StatusForbidden)
+			}
+			return
+		}
+	}
+
+	// Forward request to upstream
+	resp, err := h.server.forwarder.ForwardRequest(req, cl, endpoint)
+	if err != nil {
+		h.server.logger.Error("upstream request failed", map[string]any{
+			"cluster":  clusterName,
+			"endpoint": endpoint.Addr(),
+			"error":    err.Error(),
+		})
+		http.Error(w, "upstream error", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	reqCtx.Response = resp
+
+	// Process response filters
+	if filterChain != nil {
+		filterChain.ProcessResponse(req.Context(), reqCtx)
+	}
+
+	// Write response
+	h.server.forwarder.CopyResponse(w, resp)
+
+	// Record metrics
+	duration := time.Since(startTime)
+	h.server.metrics.RecordRequest("", routeConfig.Name, req.Method, resp.StatusCode, duration, req.ContentLength, 0)
+	h.server.metrics.RecordUpstreamRequest(clusterName, endpoint.Addr(), resp.StatusCode, duration)
+}
