@@ -1,0 +1,18 @@
+[package]
+name = "lattice-wasm-sdk"
+version = "0.1.0"
+edition = "2021"
+description = "Rust SDK for building Lattice proxy Wasm plugins"
+license = "Apache-2.0"
+repository = "https://github.com/lattice-proxy/lattice"
+keywords = ["wasm", "proxy", "service-mesh", "lattice"]
+categories = ["wasm", "network-programming"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+lto = true
+opt-level = "s"  # Optimize for size
+
+[dependencies]
