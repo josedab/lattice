@@ -1,0 +1,15 @@
+[package]
+name = "auth-plugin"
+version = "0.1.0"
+edition = "2021"
+description = "Example JWT authentication plugin for Lattice"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+lto = true
+opt-level = "s"
+
+[dependencies]
+lattice-wasm-sdk = { path = "../../../sdk/wasm/rust" }
