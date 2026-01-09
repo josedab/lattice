@@ -120,6 +120,7 @@ type ClusterConfig struct {
 	Name                 string
 	Type                 ClusterType
 	LoadBalancer         LoadBalancerType
+	HashPolicy           *HashPolicyConfig // Hash policy for ring hash load balancing
 	ConnectTimeout       time.Duration
 	IdleTimeout          time.Duration
 	MaxConnections       uint32
@@ -129,6 +130,51 @@ type ClusterConfig struct {
 	CircuitBreaker       *CircuitBreakerConfig
 	HealthCheck          *HealthCheckConfig
 	Endpoints            []EndpointConfig
+	TLS                  *TLSConfig // TLS configuration for upstream connections
+}
+
+// HashPolicyConfig defines how to extract a key for consistent hashing.
+type HashPolicyConfig struct {
+	// Type specifies the hash policy type (header, cookie, source_ip, query_param)
+	Type HashPolicyType
+	// HeaderName is the header name when Type is HashPolicyHeader
+	HeaderName string
+	// CookieName is the cookie name when Type is HashPolicyCookie
+	CookieName string
+	// QueryParamName is the query parameter name when Type is HashPolicyQueryParam
+	QueryParamName string
+	// Terminal if true, stops hash key search on first match (default: true)
+	Terminal bool
+}
+
+// HashPolicyType defines the type of hash key extraction.
+type HashPolicyType int
+
+const (
+	// HashPolicySourceIP uses the client IP address as the hash key
+	HashPolicySourceIP HashPolicyType = iota
+	// HashPolicyHeader uses a request header value as the hash key
+	HashPolicyHeader
+	// HashPolicyCookie uses a cookie value as the hash key
+	HashPolicyCookie
+	// HashPolicyQueryParam uses a query parameter value as the hash key
+	HashPolicyQueryParam
+)
+
+// String returns the string representation of the hash policy type.
+func (t HashPolicyType) String() string {
+	switch t {
+	case HashPolicySourceIP:
+		return "source_ip"
+	case HashPolicyHeader:
+		return "header"
+	case HashPolicyCookie:
+		return "cookie"
+	case HashPolicyQueryParam:
+		return "query_param"
+	default:
+		return "unknown"
+	}
 }
 
 // ClusterType defines how endpoints are discovered.
