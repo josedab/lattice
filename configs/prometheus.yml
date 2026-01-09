@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: 'lattice'
+    static_configs:
+      - targets: ['lattice:15000']
+    metrics_path: '/metrics'
+    scrape_interval: 5s

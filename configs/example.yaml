@@ -1,0 +1,99 @@
+# Lattice Example Configuration
+# This file demonstrates the basic configuration options for Lattice
+
+node:
+  id: lattice-node-1
+  cluster: my-cluster
+  zone: us-west-2a
+  metadata:
+    environment: development
+
+admin:
+  address: ":15000"
+  enable_pprof: true
+
+static_resources:
+  listeners:
+    - name: http_listener
+      address: "0.0.0.0"
+      port: 8080
+      filter_chains:
+        - name: http_filter_chain
+          filters:
+            - name: rate_limit
+              type: rate_limit
+              config:
+                requests_per_second: 100
+                burst: 10
+            - name: router
+              type: router
+
+    - name: https_listener
+      address: "0.0.0.0"
+      port: 8443
+      filter_chains:
+        - name: https_filter_chain
+          tls:
+            cert_file: /certs/server.crt
+            key_file: /certs/server.key
+            ca_file: /certs/ca.crt
+            require_client_cert: false
+            alpn_protocols:
+              - h2
+              - http/1.1
+
+  clusters:
+    - name: backend_service
+      type: STATIC
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      health_checks:
+        - timeout: 2s
+          interval: 10s
+          unhealthy_threshold: 3
+          healthy_threshold: 2
+          http_health_check:
+            path: /health
+      circuit_breakers:
+        max_connections: 1000
+        max_pending_requests: 1000
+        max_requests: 1000
+        max_retries: 3
+      load_assignment:
+        cluster_name: backend_service
+        endpoints:
+          - address: "127.0.0.1"
+            port: 9001
+            weight: 100
+          - address: "127.0.0.1"
+            port: 9002
+            weight: 100
+
+    - name: api_service
+      type: STRICT_DNS
+      connect_timeout: 3s
+      lb_policy: LEAST_REQUEST
+      load_assignment:
+        cluster_name: api_service
+        endpoints:
+          - address: "api.internal"
+            port: 8080
+            weight: 100
+
+dynamic_resources:
+  ads_config:
+    api_type: GRPC
+    grpc_services:
+      - address: "istiod.istio-system:15012"
+        timeout: 30s
+
+tracing:
+  provider: opentelemetry
+  endpoint: "otel-collector:4317"
+  sample_rate: 1.0
+  service_name: lattice
+
+logging:
+  level: info
+  format: json
+  access_log: /dev/stdout
