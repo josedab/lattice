@@ -1,0 +1,958 @@
+openapi: 3.0.3
+info:
+  title: Lattice Admin API
+  description: |
+    Admin API for the Lattice service mesh data plane.
+
+    This API provides endpoints for:
+    - Health and readiness checks
+    - Cluster and endpoint management
+    - Route configuration
+    - Runtime statistics and metrics
+    - Dynamic configuration updates
+  version: 1.0.0
+  contact:
+    name: Lattice Team
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+servers:
+  - url: http://localhost:15000
+    description: Default admin server
+
+tags:
+  - name: Health
+    description: Health and readiness endpoints
+  - name: Clusters
+    description: Cluster and endpoint management
+  - name: Routes
+    description: Route configuration
+  - name: Stats
+    description: Statistics and metrics
+  - name: Config
+    description: Configuration management
+  - name: Runtime
+    description: Runtime information
+
+paths:
+  /v1/health:
+    get:
+      tags:
+        - Health
+      summary: Health check
+      description: Returns the health status of the Lattice proxy
+      operationId: getHealth
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: healthy
+        '503':
+          description: Unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  /v1/ready:
+    get:
+      tags:
+        - Health
+      summary: Readiness check
+      description: Returns whether the proxy is ready to accept traffic
+      operationId: getReady
+      responses:
+        '200':
+          description: Ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+              example:
+                ready: true
+        '503':
+          description: Not ready
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+
+  /v1/server_info:
+    get:
+      tags:
+        - Runtime
+      summary: Server information
+      description: Returns server metadata including version and uptime
+      operationId: getServerInfo
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Server information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /v1/clusters:
+    get:
+      tags:
+        - Clusters
+      summary: List clusters
+      description: Returns a paginated list of configured clusters
+      operationId: listClusters
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/Order'
+        - name: name
+          in: query
+          description: Filter by cluster name (prefix match)
+          schema:
+            type: string
+        - name: healthy
+          in: query
+          description: Filter by health status
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: List of clusters
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/ClusterInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags:
+        - Clusters
+      summary: Create cluster
+      description: Creates a new upstream cluster
+      operationId: createCluster
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClusterConfig'
+      responses:
+        '201':
+          description: Cluster created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClusterInfo'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /v1/clusters/{name}:
+    get:
+      tags:
+        - Clusters
+      summary: Get cluster
+      description: Returns details of a specific cluster
+      operationId: getCluster
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ClusterName'
+      responses:
+        '200':
+          description: Cluster details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClusterInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags:
+        - Clusters
+      summary: Update cluster
+      description: Updates an existing cluster configuration
+      operationId: updateCluster
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ClusterName'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClusterConfig'
+      responses:
+        '200':
+          description: Cluster updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClusterInfo'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags:
+        - Clusters
+      summary: Delete cluster
+      description: Removes a cluster from the configuration
+      operationId: deleteCluster
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ClusterName'
+      responses:
+        '204':
+          description: Cluster deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/clusters/{name}/endpoints:
+    get:
+      tags:
+        - Clusters
+      summary: List cluster endpoints
+      description: Returns the endpoints for a specific cluster
+      operationId: listClusterEndpoints
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/ClusterName'
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: List of endpoints
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/EndpointInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/routes:
+    get:
+      tags:
+        - Routes
+      summary: List routes
+      description: Returns a paginated list of configured routes
+      operationId: listRoutes
+      security:
+        - ApiKeyAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: List of routes
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ListResponse'
+                  - type: object
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/RouteInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/listeners:
+    get:
+      tags:
+        - Config
+      summary: List listeners
+      description: Returns configured listeners
+      operationId: listListeners
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: List of listeners
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  listeners:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ListenerInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/stats:
+    get:
+      tags:
+        - Stats
+      summary: Get statistics
+      description: Returns proxy statistics and counters
+      operationId: getStats
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Statistics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Stats'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/stats/prometheus:
+    get:
+      tags:
+        - Stats
+      summary: Prometheus metrics
+      description: Returns metrics in Prometheus exposition format
+      operationId: getPrometheusStats
+      responses:
+        '200':
+          description: Prometheus metrics
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: |
+                  # HELP lattice_requests_total Total number of requests
+                  # TYPE lattice_requests_total counter
+                  lattice_requests_total{cluster="backend"} 1234
+
+  /v1/config_dump:
+    get:
+      tags:
+        - Config
+      summary: Configuration dump
+      description: Returns the current runtime configuration
+      operationId: getConfigDump
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Configuration dump
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigDump'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/runtime:
+    get:
+      tags:
+        - Runtime
+      summary: Runtime information
+      description: Returns runtime metrics including memory and goroutine counts
+      operationId: getRuntime
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Runtime information
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RuntimeInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/logging:
+    get:
+      tags:
+        - Config
+      summary: Get log level
+      description: Returns the current logging level
+      operationId: getLogLevel
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Current log level
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogLevel'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags:
+        - Config
+      summary: Set log level
+      description: Updates the logging level dynamically
+      operationId: setLogLevel
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LogLevel'
+      responses:
+        '200':
+          description: Log level updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogLevel'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API key for authentication
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      description: Maximum number of items to return
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 100
+
+    Offset:
+      name: offset
+      in: query
+      description: Number of items to skip
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+
+    Sort:
+      name: sort
+      in: query
+      description: Field to sort by
+      schema:
+        type: string
+
+    Order:
+      name: order
+      in: query
+      description: Sort order
+      schema:
+        type: string
+        enum: [asc, desc]
+        default: asc
+
+    ClusterName:
+      name: name
+      in: path
+      required: true
+      description: Cluster name
+      schema:
+        type: string
+
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "validation failed"
+            code: "validation_failed"
+            details:
+              field: "name"
+              message: "name is required"
+
+    Unauthorized:
+      description: Unauthorized - missing or invalid API key
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "unauthorized"
+            code: "unauthorized"
+
+    Forbidden:
+      description: Forbidden - IP not in allowlist
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "forbidden"
+            code: "forbidden"
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "cluster not found"
+            code: "resource_not_found"
+
+    Conflict:
+      description: Resource already exists
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: "cluster already exists"
+            code: "resource_exists"
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required:
+        - error
+        - code
+      properties:
+        error:
+          type: string
+          description: Human-readable error message
+        code:
+          type: string
+          description: Machine-readable error code
+          enum:
+            - not_found
+            - bad_request
+            - unauthorized
+            - forbidden
+            - method_not_allowed
+            - internal_error
+            - validation_failed
+            - resource_exists
+            - resource_not_found
+            - service_unavailable
+        details:
+          description: Additional error details
+          oneOf:
+            - type: object
+            - type: array
+
+    ListResponse:
+      type: object
+      required:
+        - items
+        - total_count
+        - offset
+        - limit
+      properties:
+        items:
+          type: array
+          description: List of items
+        total_count:
+          type: integer
+          description: Total number of items (before pagination)
+        offset:
+          type: integer
+          description: Current offset
+        limit:
+          type: integer
+          description: Current limit
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum: [healthy, unhealthy]
+
+    ReadyResponse:
+      type: object
+      required:
+        - ready
+      properties:
+        ready:
+          type: boolean
+
+    ServerInfo:
+      type: object
+      properties:
+        version:
+          type: string
+          description: Lattice version
+        state:
+          type: string
+          description: Server state
+          enum: [live, draining, pre_initializing, initializing]
+        uptime_sec:
+          type: integer
+          description: Server uptime in seconds
+        node_id:
+          type: string
+          description: Node identifier
+        cluster:
+          type: string
+          description: Cluster name
+
+    ClusterConfig:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          description: Cluster name
+        type:
+          type: string
+          description: Cluster type
+          enum: [static, strict_dns, logical_dns, eds]
+          default: static
+        load_balancer:
+          type: string
+          description: Load balancing algorithm
+          enum: [round_robin, least_request, random, ring_hash, maglev]
+          default: round_robin
+        connect_timeout:
+          type: string
+          description: Connection timeout (e.g., "5s")
+        endpoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/EndpointConfig'
+        health_check:
+          $ref: '#/components/schemas/HealthCheckConfig'
+        circuit_breaker:
+          $ref: '#/components/schemas/CircuitBreakerConfig'
+
+    ClusterInfo:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Cluster name
+        type:
+          type: string
+          description: Cluster type
+        load_balancer:
+          type: string
+          description: Load balancing algorithm
+        endpoint_count:
+          type: integer
+          description: Number of endpoints
+        healthy_count:
+          type: integer
+          description: Number of healthy endpoints
+        total_requests:
+          type: integer
+          description: Total requests processed
+
+    EndpointConfig:
+      type: object
+      required:
+        - address
+        - port
+      properties:
+        address:
+          type: string
+          description: Endpoint IP address or hostname
+        port:
+          type: integer
+          description: Endpoint port
+          minimum: 1
+          maximum: 65535
+        weight:
+          type: integer
+          description: Endpoint weight for load balancing
+          minimum: 0
+          default: 1
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+          description: Endpoint metadata
+
+    EndpointInfo:
+      type: object
+      properties:
+        address:
+          type: string
+          description: Endpoint address
+        port:
+          type: integer
+          description: Endpoint port
+        healthy:
+          type: boolean
+          description: Whether endpoint is healthy
+        weight:
+          type: integer
+          description: Endpoint weight
+        active_requests:
+          type: integer
+          description: Currently active requests
+        total_requests:
+          type: integer
+          description: Total requests processed
+        total_failures:
+          type: integer
+          description: Total failed requests
+
+    HealthCheckConfig:
+      type: object
+      properties:
+        timeout:
+          type: string
+          description: Health check timeout
+        interval:
+          type: string
+          description: Health check interval
+        unhealthy_threshold:
+          type: integer
+          description: Failures before marking unhealthy
+        healthy_threshold:
+          type: integer
+          description: Successes before marking healthy
+        http:
+          $ref: '#/components/schemas/HTTPHealthCheck'
+        grpc:
+          $ref: '#/components/schemas/GRPCHealthCheck'
+        tcp:
+          $ref: '#/components/schemas/TCPHealthCheck'
+
+    HTTPHealthCheck:
+      type: object
+      properties:
+        path:
+          type: string
+          description: HTTP path to check
+        host:
+          type: string
+          description: Host header value
+        expected_status:
+          type: array
+          items:
+            type: integer
+          description: Expected HTTP status codes
+
+    GRPCHealthCheck:
+      type: object
+      properties:
+        service_name:
+          type: string
+          description: gRPC service name
+
+    TCPHealthCheck:
+      type: object
+      properties:
+        send:
+          type: string
+          format: byte
+          description: Data to send (base64 encoded)
+        receive:
+          type: string
+          format: byte
+          description: Expected response (base64 encoded)
+
+    CircuitBreakerConfig:
+      type: object
+      properties:
+        max_connections:
+          type: integer
+          description: Maximum connections
+        max_pending_requests:
+          type: integer
+          description: Maximum pending requests
+        max_requests:
+          type: integer
+          description: Maximum concurrent requests
+        max_retries:
+          type: integer
+          description: Maximum retries
+
+    RouteInfo:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Route name
+        match:
+          $ref: '#/components/schemas/RouteMatch'
+        cluster:
+          type: string
+          description: Target cluster
+        timeout:
+          type: string
+          description: Request timeout
+
+    RouteMatch:
+      type: object
+      properties:
+        path_prefix:
+          type: string
+          description: Path prefix to match
+        path_exact:
+          type: string
+          description: Exact path to match
+        path_regex:
+          type: string
+          description: Path regex to match
+        headers:
+          type: object
+          additionalProperties:
+            type: string
+          description: Header exact matches
+        methods:
+          type: array
+          items:
+            type: string
+          description: HTTP methods to match
+
+    ListenerInfo:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Listener name
+        address:
+          type: string
+          description: Bind address
+        port:
+          type: integer
+          description: Bind port
+        protocol:
+          type: string
+          description: Protocol
+          enum: [HTTP/1.1, HTTP/2, gRPC, TCP]
+
+    Stats:
+      type: object
+      properties:
+        total_connections:
+          type: integer
+          description: Total connections received
+        active_connections:
+          type: integer
+          description: Currently active connections
+        total_requests:
+          type: integer
+          description: Total requests processed
+        success_count:
+          type: integer
+          description: Successful requests
+        error_count:
+          type: integer
+          description: Failed requests
+        bytes_sent:
+          type: integer
+          description: Total bytes sent
+        bytes_received:
+          type: integer
+          description: Total bytes received
+
+    ConfigDump:
+      type: object
+      properties:
+        version:
+          type: string
+          description: Configuration version
+        timestamp:
+          type: string
+          format: date-time
+          description: Dump timestamp
+        clusters:
+          type: array
+          items:
+            $ref: '#/components/schemas/ClusterConfig'
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/RouteInfo'
+        listeners:
+          type: array
+          items:
+            $ref: '#/components/schemas/ListenerInfo'
+
+    RuntimeInfo:
+      type: object
+      properties:
+        goroutines:
+          type: integer
+          description: Number of goroutines
+        memory_alloc:
+          type: integer
+          description: Allocated memory in bytes
+        memory_total_alloc:
+          type: integer
+          description: Total allocated memory in bytes
+        memory_sys:
+          type: integer
+          description: System memory in bytes
+        num_gc:
+          type: integer
+          description: Number of GC cycles
+        go_version:
+          type: string
+          description: Go runtime version
+        num_cpu:
+          type: integer
+          description: Number of CPUs
+
+    LogLevel:
+      type: object
+      required:
+        - level
+      properties:
+        level:
+          type: string
+          description: Log level
+          enum: [debug, info, warn, error]
