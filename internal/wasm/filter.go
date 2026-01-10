@@ -122,6 +122,7 @@ func (f *WasmFilter) OnRequest(ctx context.Context, reqCtx *types.RequestContext
 	}
 
 	wasmCtx := WithPluginContext(ctx, pc)
+	wasmCtx = WithSharedData(wasmCtx, f.runtime.SharedData())
 
 	// Get instance from pool
 	instance, err := f.pool.Get(wasmCtx)
@@ -182,6 +183,7 @@ func (f *WasmFilter) OnResponse(ctx context.Context, reqCtx *types.RequestContex
 	}
 
 	wasmCtx := WithPluginContext(ctx, pc)
+	wasmCtx = WithSharedData(wasmCtx, f.runtime.SharedData())
 
 	// Get instance from pool
 	instance, err := f.pool.Get(wasmCtx)

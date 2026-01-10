@@ -14,11 +14,12 @@ import (
 
 // Runtime manages WebAssembly execution.
 type Runtime struct {
-	runtime wazero.Runtime
-	modules map[string]*Module
-	mu      sync.RWMutex
-	ctx     context.Context
-	cancel  context.CancelFunc
+	runtime    wazero.Runtime
+	modules    map[string]*Module
+	mu         sync.RWMutex
+	ctx        context.Context
+	cancel     context.CancelFunc
+	sharedData *sharedData // Per-runtime shared data store for plugin isolation
 }
 
 // Module represents a loaded Wasm module.
@@ -55,10 +56,11 @@ func NewRuntime(ctx context.Context) (*Runtime, error) {
 	}
 
 	r := &Runtime{
-		runtime: rt,
-		modules: make(map[string]*Module),
-		ctx:     ctx,
-		cancel:  cancel,
+		runtime:    rt,
+		modules:    make(map[string]*Module),
+		ctx:        ctx,
+		cancel:     cancel,
+		sharedData: newSharedData(),
 	}
 
 	// Register host functions
@@ -302,4 +304,16 @@ func (r *Runtime) ListModules() []string {
 func (r *Runtime) Close() error {
 	r.cancel()
 	return r.runtime.Close(r.ctx)
+}
+
+// SharedData returns this runtime's shared data store.
+// Used by filters to pass runtime-specific state via context.
+func (r *Runtime) SharedData() *sharedData {
+	return r.sharedData
+}
+
+// ClearSharedData clears all shared data in this runtime.
+// Useful for test isolation.
+func (r *Runtime) ClearSharedData() {
+	r.sharedData.clear()
 }

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/lattice-proxy/lattice/internal/observability"
 )
 
 // PluginManager manages Wasm plugins with hot-reload support.
@@ -17,6 +19,7 @@ type PluginManager struct {
 	mu           sync.RWMutex
 	watchStop    chan struct{}
 	watchWg      sync.WaitGroup
+	logger       *observability.Logger
 }
 
 // Plugin represents a loaded Wasm plugin.
@@ -45,9 +48,18 @@ type PluginInfo struct {
 
 // NewPluginManager creates a new plugin manager.
 func NewPluginManager(ctx context.Context) (*PluginManager, error) {
+	return NewPluginManagerWithLogger(ctx, nil)
+}
+
+// NewPluginManagerWithLogger creates a new plugin manager with a specific logger.
+func NewPluginManagerWithLogger(ctx context.Context, logger *observability.Logger) (*PluginManager, error) {
 	runtime, err := NewRuntime(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("creating wasm runtime: %w", err)
+	}
+
+	if logger == nil {
+		logger = observability.NewLogger(observability.LevelInfo)
 	}
 
 	pm := &PluginManager{
@@ -55,6 +67,7 @@ func NewPluginManager(ctx context.Context) (*PluginManager, error) {
 		plugins:      make(map[string]*Plugin),
 		watchedPaths: make(map[string]time.Time),
 		watchStop:    make(chan struct{}),
+		logger:       logger,
 	}
 
 	return pm, nil
@@ -286,6 +299,10 @@ func (pm *PluginManager) checkForChanges() {
 	for path, lastMtime := range pathsToCheck {
 		info, err := os.Stat(path)
 		if err != nil {
+			pm.logger.Warn("failed to stat plugin file for hot-reload", map[string]any{
+				"path":  path,
+				"error": err.Error(),
+			})
 			continue
 		}
 
@@ -293,10 +310,16 @@ func (pm *PluginManager) checkForChanges() {
 			pluginName := pathToPlugin[path]
 			if pluginName != "" {
 				if err := pm.ReloadPlugin(pluginName); err != nil {
-					// Log error but continue
-					fmt.Printf("failed to hot-reload plugin %s: %v\n", pluginName, err)
+					pm.logger.Error("failed to hot-reload plugin", map[string]any{
+						"plugin": pluginName,
+						"path":   path,
+						"error":  err.Error(),
+					})
 				} else {
-					fmt.Printf("hot-reloaded plugin %s\n", pluginName)
+					pm.logger.Info("hot-reloaded plugin", map[string]any{
+						"plugin": pluginName,
+						"path":   path,
+					})
 				}
 			}
 		}

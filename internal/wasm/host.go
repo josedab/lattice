@@ -2,15 +2,18 @@ package wasm
 
 import (
 	"context"
-	"log"
 	"sync"
 	"time"
 
+	"github.com/lattice-proxy/lattice/internal/observability"
 	"github.com/tetratelabs/wazero/api"
 )
 
 // contextKey is used to store request context in wazero context.
 type contextKey struct{}
+
+// sharedDataKey is used to store runtime-specific shared data in context.
+type sharedDataKey struct{}
 
 // PluginContext holds data accessible to Wasm plugins during execution.
 type PluginContext struct {
@@ -30,16 +33,47 @@ type PluginContext struct {
 
 	// Results
 	ShouldContinue bool
+
+	// Logger for WASM plugin logs
+	Logger *observability.Logger
 }
 
-// sharedDataStore provides cross-request state storage for plugins.
-var sharedDataStore = &sharedData{
-	data: make(map[string][]byte),
-}
-
+// sharedData provides cross-request state storage for plugins.
 type sharedData struct {
 	data map[string][]byte
 	mu   sync.RWMutex
+}
+
+// newSharedData creates a new shared data store.
+func newSharedData() *sharedData {
+	return &sharedData{
+		data: make(map[string][]byte),
+	}
+}
+
+// clear removes all data from the store.
+func (sd *sharedData) clear() {
+	sd.mu.Lock()
+	sd.data = make(map[string][]byte)
+	sd.mu.Unlock()
+}
+
+// sharedDataStore provides a global fallback for backward compatibility.
+// New code should use runtime-specific shared data via context.
+var sharedDataStore = newSharedData()
+
+// WithSharedData adds a shared data store to the context.
+func WithSharedData(ctx context.Context, sd *sharedData) context.Context {
+	return context.WithValue(ctx, sharedDataKey{}, sd)
+}
+
+// getSharedData retrieves shared data from context, falling back to global if not found.
+func getSharedData(ctx context.Context) *sharedData {
+	if sd, ok := ctx.Value(sharedDataKey{}).(*sharedData); ok && sd != nil {
+		return sd
+	}
+	// Fallback to global for backward compatibility
+	return sharedDataStore
 }
 
 // WithPluginContext creates a context with plugin data.
@@ -106,22 +140,46 @@ const (
 // hostLog implements the log host function.
 func hostLog(ctx context.Context, m api.Module, level, msgPtr, msgLen uint32) {
 	msg := readString(m, msgPtr, msgLen)
+	pc := GetPluginContext(ctx)
 
-	levelStr := "INFO"
-	switch level {
-	case LogLevelTrace:
-		levelStr = "TRACE"
-	case LogLevelDebug:
-		levelStr = "DEBUG"
-	case LogLevelInfo:
-		levelStr = "INFO"
-	case LogLevelWarn:
-		levelStr = "WARN"
-	case LogLevelError:
-		levelStr = "ERROR"
+	// Use structured logging if available
+	if pc != nil && pc.Logger != nil {
+		fields := map[string]any{
+			"source": "wasm",
+			"msg":    msg,
+		}
+		switch level {
+		case LogLevelTrace, LogLevelDebug:
+			pc.Logger.Debug("[WASM] "+msg, fields)
+		case LogLevelInfo:
+			pc.Logger.Info("[WASM] "+msg, fields)
+		case LogLevelWarn:
+			pc.Logger.Warn("[WASM] "+msg, fields)
+		case LogLevelError:
+			pc.Logger.Error("[WASM] "+msg, fields)
+		default:
+			pc.Logger.Info("[WASM] "+msg, fields)
+		}
+		return
 	}
 
-	log.Printf("[WASM][%s] %s", levelStr, msg)
+	// Fallback to default logger if context doesn't have one
+	logger := observability.NewLogger(observability.LevelInfo)
+	fields := map[string]any{
+		"source": "wasm",
+	}
+	switch level {
+	case LogLevelTrace, LogLevelDebug:
+		logger.Debug("[WASM] "+msg, fields)
+	case LogLevelInfo:
+		logger.Info("[WASM] "+msg, fields)
+	case LogLevelWarn:
+		logger.Warn("[WASM] "+msg, fields)
+	case LogLevelError:
+		logger.Error("[WASM] "+msg, fields)
+	default:
+		logger.Info("[WASM] "+msg, fields)
+	}
 }
 
 // hostGetRequestHeader implements get_request_header host function.
@@ -245,10 +303,11 @@ func hostGetConfig(ctx context.Context, m api.Module, keyPtr, keyLen, valBufPtr,
 // hostGetSharedData implements get_shared_data host function.
 func hostGetSharedData(ctx context.Context, m api.Module, keyPtr, keyLen, valBufPtr, valBufLen uint32) uint32 {
 	key := readString(m, keyPtr, keyLen)
+	sd := getSharedData(ctx)
 
-	sharedDataStore.mu.RLock()
-	val, ok := sharedDataStore.data[key]
-	sharedDataStore.mu.RUnlock()
+	sd.mu.RLock()
+	val, ok := sd.data[key]
+	sd.mu.RUnlock()
 
 	if !ok {
 		return 0
@@ -269,9 +328,10 @@ func hostSetSharedData(ctx context.Context, m api.Module, keyPtr, keyLen, valPtr
 	valCopy := make([]byte, len(val))
 	copy(valCopy, val)
 
-	sharedDataStore.mu.Lock()
-	sharedDataStore.data[key] = valCopy
-	sharedDataStore.mu.Unlock()
+	sd := getSharedData(ctx)
+	sd.mu.Lock()
+	sd.data[key] = valCopy
+	sd.mu.Unlock()
 
 	return 1
 }
