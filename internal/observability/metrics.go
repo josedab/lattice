@@ -20,15 +20,20 @@ type Metrics struct {
 	ResponseSize      *prometheus.HistogramVec
 	ActiveRequests    *prometheus.GaugeVec
 
+	// Request latency summary (for direct percentile access)
+	RequestLatencySummary *prometheus.SummaryVec
+
 	// Upstream metrics
 	UpstreamRequestsTotal   *prometheus.CounterVec
 	UpstreamRequestDuration *prometheus.HistogramVec
 	UpstreamConnections     *prometheus.GaugeVec
 	UpstreamHealthy         *prometheus.GaugeVec
+	UpstreamLatencySummary  *prometheus.SummaryVec
 
 	// Circuit breaker metrics
-	CircuitBreakerState   *prometheus.GaugeVec
-	CircuitBreakerTrips   *prometheus.CounterVec
+	CircuitBreakerState        *prometheus.GaugeVec
+	CircuitBreakerTrips        *prometheus.CounterVec
+	CircuitBreakerStateChanges *prometheus.CounterVec
 
 	// Connection metrics
 	ConnectionsTotal    *prometheus.CounterVec
@@ -36,10 +41,24 @@ type Metrics struct {
 	ConnectionDuration  *prometheus.HistogramVec
 
 	// Connection pool metrics
-	ConnectionPoolSize   *prometheus.GaugeVec
-	ConnectionPoolActive *prometheus.GaugeVec
-	ConnectionPoolIdle   *prometheus.GaugeVec
-	ConnectionPoolWaits  *prometheus.CounterVec
+	ConnectionPoolSize     *prometheus.GaugeVec
+	ConnectionPoolActive   *prometheus.GaugeVec
+	ConnectionPoolIdle     *prometheus.GaugeVec
+	ConnectionPoolWaits    *prometheus.CounterVec
+	ConnectionPoolTimeouts *prometheus.CounterVec
+	ConnectionPoolErrors   *prometheus.CounterVec
+
+	// Retry metrics
+	RetryAttemptsTotal *prometheus.CounterVec
+	RetrySuccessTotal  *prometheus.CounterVec
+
+	// Rate limiter metrics
+	RateLimitedRequestsTotal *prometheus.CounterVec
+	RateLimitTokensRemaining *prometheus.GaugeVec
+
+	// Health check metrics
+	HealthCheckTotal    *prometheus.CounterVec
+	HealthCheckDuration *prometheus.HistogramVec
 
 	// TLS metrics
 	TLSHandshakesTotal    *prometheus.CounterVec
@@ -134,6 +153,18 @@ func NewMetrics(namespace string) *Metrics {
 		[]string{"listener"},
 	)
 
+	// Request latency summary with quantiles (P50, P95, P99)
+	m.RequestLatencySummary = prometheus.NewSummaryVec(
+		prometheus.SummaryOpts{
+			Namespace:  namespace,
+			Name:       "request_latency_seconds",
+			Help:       "Request latency in seconds with quantiles",
+			Objectives: map[float64]float64{0.5: 0.05, 0.95: 0.01, 0.99: 0.001},
+			MaxAge:     10 * time.Minute,
+		},
+		[]string{"listener", "route", "method"},
+	)
+
 	// Upstream metrics
 	m.UpstreamRequestsTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
@@ -172,6 +203,18 @@ func NewMetrics(namespace string) *Metrics {
 		[]string{"cluster", "endpoint"},
 	)
 
+	// Upstream latency summary with quantiles
+	m.UpstreamLatencySummary = prometheus.NewSummaryVec(
+		prometheus.SummaryOpts{
+			Namespace:  namespace,
+			Name:       "upstream_latency_seconds",
+			Help:       "Upstream request latency in seconds with quantiles",
+			Objectives: map[float64]float64{0.5: 0.05, 0.95: 0.01, 0.99: 0.001},
+			MaxAge:     10 * time.Minute,
+		},
+		[]string{"cluster", "endpoint"},
+	)
+
 	// Circuit breaker metrics
 	m.CircuitBreakerState = prometheus.NewGaugeVec(
 		prometheus.GaugeOpts{
@@ -189,6 +232,15 @@ func NewMetrics(namespace string) *Metrics {
 			Help:      "Total number of circuit breaker trips",
 		},
 		[]string{"cluster", "endpoint"},
+	)
+
+	m.CircuitBreakerStateChanges = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "circuit_breaker_state_changes_total",
+			Help:      "Total number of circuit breaker state transitions",
+		},
+		[]string{"cluster", "endpoint", "from_state", "to_state"},
 	)
 
 	// Connection metrics
@@ -255,6 +307,82 @@ func NewMetrics(namespace string) *Metrics {
 			Help:      "Number of times a request waited for a pool connection",
 		},
 		[]string{"cluster", "endpoint"},
+	)
+
+	m.ConnectionPoolTimeouts = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "connection_pool_timeouts_total",
+			Help:      "Number of connection pool timeout events",
+		},
+		[]string{"cluster", "endpoint"},
+	)
+
+	m.ConnectionPoolErrors = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "connection_pool_errors_total",
+			Help:      "Number of connection pool errors",
+		},
+		[]string{"cluster", "endpoint", "error_type"},
+	)
+
+	// Retry metrics
+	m.RetryAttemptsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "retry_attempts_total",
+			Help:      "Total number of retry attempts",
+		},
+		[]string{"cluster", "route", "attempt"},
+	)
+
+	m.RetrySuccessTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "retry_success_total",
+			Help:      "Total number of successful retries",
+		},
+		[]string{"cluster", "route"},
+	)
+
+	// Rate limiter metrics
+	m.RateLimitedRequestsTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "rate_limited_requests_total",
+			Help:      "Total number of rate-limited requests",
+		},
+		[]string{"limiter", "route"},
+	)
+
+	m.RateLimitTokensRemaining = prometheus.NewGaugeVec(
+		prometheus.GaugeOpts{
+			Namespace: namespace,
+			Name:      "rate_limit_tokens_remaining",
+			Help:      "Number of tokens remaining in the rate limiter bucket",
+		},
+		[]string{"limiter"},
+	)
+
+	// Health check metrics
+	m.HealthCheckTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "health_check_total",
+			Help:      "Total number of health checks performed",
+		},
+		[]string{"cluster", "endpoint", "check_type", "result"},
+	)
+
+	m.HealthCheckDuration = prometheus.NewHistogramVec(
+		prometheus.HistogramOpts{
+			Namespace: namespace,
+			Name:      "health_check_duration_seconds",
+			Help:      "Health check duration in seconds",
+			Buckets:   []float64{.001, .005, .01, .025, .05, .1, .25, .5, 1},
+		},
+		[]string{"cluster", "endpoint", "check_type"},
 	)
 
 	// TLS metrics
@@ -430,12 +558,15 @@ func NewMetrics(namespace string) *Metrics {
 		m.RequestSize,
 		m.ResponseSize,
 		m.ActiveRequests,
+		m.RequestLatencySummary,
 		m.UpstreamRequestsTotal,
 		m.UpstreamRequestDuration,
 		m.UpstreamConnections,
 		m.UpstreamHealthy,
+		m.UpstreamLatencySummary,
 		m.CircuitBreakerState,
 		m.CircuitBreakerTrips,
+		m.CircuitBreakerStateChanges,
 		m.ConnectionsTotal,
 		m.ConnectionsActive,
 		m.ConnectionDuration,
@@ -443,6 +574,14 @@ func NewMetrics(namespace string) *Metrics {
 		m.ConnectionPoolActive,
 		m.ConnectionPoolIdle,
 		m.ConnectionPoolWaits,
+		m.ConnectionPoolTimeouts,
+		m.ConnectionPoolErrors,
+		m.RetryAttemptsTotal,
+		m.RetrySuccessTotal,
+		m.RateLimitedRequestsTotal,
+		m.RateLimitTokensRemaining,
+		m.HealthCheckTotal,
+		m.HealthCheckDuration,
 		m.TLSHandshakesTotal,
 		m.TLSHandshakeDuration,
 		m.CertificateExpiry,
@@ -482,6 +621,7 @@ func (m *Metrics) RecordRequest(listener, route, method string, statusCode int, 
 
 	m.RequestsTotal.WithLabelValues(listener, route, method, status).Inc()
 	m.RequestDuration.WithLabelValues(listener, route, method).Observe(duration.Seconds())
+	m.RequestLatencySummary.WithLabelValues(listener, route, method).Observe(duration.Seconds())
 	m.RequestSize.WithLabelValues(listener, route).Observe(float64(reqSize))
 	m.ResponseSize.WithLabelValues(listener, route).Observe(float64(respSize))
 }
@@ -492,6 +632,7 @@ func (m *Metrics) RecordUpstreamRequest(cluster, endpoint string, statusCode int
 
 	m.UpstreamRequestsTotal.WithLabelValues(cluster, endpoint, status).Inc()
 	m.UpstreamRequestDuration.WithLabelValues(cluster, endpoint).Observe(duration.Seconds())
+	m.UpstreamLatencySummary.WithLabelValues(cluster, endpoint).Observe(duration.Seconds())
 }
 
 // RequestRecorder provides a convenient way to record request metrics.
@@ -594,4 +735,49 @@ func (m *Metrics) RecordTLSSessionReuse(cluster string, reused bool) {
 		reusedStr = "true"
 	}
 	m.TLSSessionReuse.WithLabelValues(cluster, reusedStr).Inc()
+}
+
+// RecordCircuitBreakerStateChange records circuit breaker state transitions.
+func (m *Metrics) RecordCircuitBreakerStateChange(cluster, endpoint, fromState, toState string) {
+	m.CircuitBreakerStateChanges.WithLabelValues(cluster, endpoint, fromState, toState).Inc()
+}
+
+// RecordConnectionPoolTimeout records connection pool timeout events.
+func (m *Metrics) RecordConnectionPoolTimeout(cluster, endpoint string) {
+	m.ConnectionPoolTimeouts.WithLabelValues(cluster, endpoint).Inc()
+}
+
+// RecordConnectionPoolError records connection pool errors.
+func (m *Metrics) RecordConnectionPoolError(cluster, endpoint, errorType string) {
+	m.ConnectionPoolErrors.WithLabelValues(cluster, endpoint, errorType).Inc()
+}
+
+// RecordRetryAttempt records retry attempt metrics.
+func (m *Metrics) RecordRetryAttempt(cluster, route string, attempt int) {
+	m.RetryAttemptsTotal.WithLabelValues(cluster, route, strconv.Itoa(attempt)).Inc()
+}
+
+// RecordRetrySuccess records successful retry metrics.
+func (m *Metrics) RecordRetrySuccess(cluster, route string) {
+	m.RetrySuccessTotal.WithLabelValues(cluster, route).Inc()
+}
+
+// RecordRateLimited records when a request is rate-limited.
+func (m *Metrics) RecordRateLimited(limiter, route string) {
+	m.RateLimitedRequestsTotal.WithLabelValues(limiter, route).Inc()
+}
+
+// SetRateLimitTokens sets the current token count for a rate limiter.
+func (m *Metrics) SetRateLimitTokens(limiter string, tokens float64) {
+	m.RateLimitTokensRemaining.WithLabelValues(limiter).Set(tokens)
+}
+
+// RecordHealthCheck records health check metrics.
+func (m *Metrics) RecordHealthCheck(cluster, endpoint, checkType string, success bool, duration time.Duration) {
+	result := "success"
+	if !success {
+		result = "failure"
+	}
+	m.HealthCheckTotal.WithLabelValues(cluster, endpoint, checkType, result).Inc()
+	m.HealthCheckDuration.WithLabelValues(cluster, endpoint, checkType).Observe(duration.Seconds())
 }

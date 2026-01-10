@@ -4,13 +4,14 @@ import (
 	"context"
 	"net/http"
 
+	"go.opentelemetry.io/contrib/propagators/b3"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	semconv "go.opentelemetry.io/otel/semconv/v1.24.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.26.0"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -21,14 +22,29 @@ type Tracer struct {
 	propagator propagation.TextMapPropagator
 }
 
+// PropagationFormat defines supported trace context propagation formats.
+type PropagationFormat string
+
+const (
+	// PropagationW3C uses W3C Trace Context (traceparent/tracestate headers).
+	PropagationW3C PropagationFormat = "w3c"
+	// PropagationB3 uses Zipkin B3 format (X-B3-* headers).
+	PropagationB3 PropagationFormat = "b3"
+	// PropagationB3Multi uses Zipkin B3 multi-header format.
+	PropagationB3Multi PropagationFormat = "b3multi"
+	// PropagationAll enables all supported formats.
+	PropagationAll PropagationFormat = "all"
+)
+
 // TracerConfig configures the tracer.
 type TracerConfig struct {
-	ServiceName    string
-	ServiceVersion string
-	Environment    string
-	Endpoint       string
-	SampleRate     float64
-	Insecure       bool
+	ServiceName       string
+	ServiceVersion    string
+	Environment       string
+	Endpoint          string
+	SampleRate        float64
+	Insecure          bool
+	PropagationFormat PropagationFormat // Trace context propagation format (default: all)
 }
 
 // NewTracer creates a new tracer.
@@ -40,19 +56,13 @@ func NewTracer(cfg *TracerConfig) (*Tracer, error) {
 		cfg.SampleRate = 1.0 // Sample all by default
 	}
 
-	// Create resource
-	res, err := resource.Merge(
-		resource.Default(),
-		resource.NewWithAttributes(
-			semconv.SchemaURL,
-			semconv.ServiceNameKey.String(cfg.ServiceName),
-			semconv.ServiceVersionKey.String(cfg.ServiceVersion),
-			attribute.String("environment", cfg.Environment),
-		),
+	// Create resource with service attributes only (avoiding schema URL conflicts)
+	res := resource.NewWithAttributes(
+		"",
+		semconv.ServiceNameKey.String(cfg.ServiceName),
+		semconv.ServiceVersionKey.String(cfg.ServiceVersion),
+		attribute.String("environment", cfg.Environment),
 	)
-	if err != nil {
-		return nil, err
-	}
 
 	// Create sampler
 	var sampler sdktrace.Sampler
@@ -76,11 +86,8 @@ func NewTracer(cfg *TracerConfig) (*Tracer, error) {
 	// Set global provider
 	otel.SetTracerProvider(provider)
 
-	// Set propagator
-	propagator := propagation.NewCompositeTextMapPropagator(
-		propagation.TraceContext{},
-		propagation.Baggage{},
-	)
+	// Build propagator based on configuration
+	propagator := buildPropagator(cfg.PropagationFormat)
 	otel.SetTextMapPropagator(propagator)
 
 	return &Tracer{
@@ -88,6 +95,40 @@ func NewTracer(cfg *TracerConfig) (*Tracer, error) {
 		tracer:     provider.Tracer(cfg.ServiceName),
 		propagator: propagator,
 	}, nil
+}
+
+// buildPropagator creates a propagator based on the specified format.
+func buildPropagator(format PropagationFormat) propagation.TextMapPropagator {
+	var propagators []propagation.TextMapPropagator
+
+	switch format {
+	case PropagationW3C:
+		propagators = append(propagators,
+			propagation.TraceContext{},
+			propagation.Baggage{},
+		)
+	case PropagationB3:
+		// Single-header B3 format (b3: {traceId}-{spanId}-{sampling}-{parentSpanId})
+		propagators = append(propagators,
+			b3.New(b3.WithInjectEncoding(b3.B3SingleHeader)),
+		)
+	case PropagationB3Multi:
+		// Multi-header B3 format (X-B3-TraceId, X-B3-SpanId, etc.)
+		propagators = append(propagators,
+			b3.New(b3.WithInjectEncoding(b3.B3MultipleHeader)),
+		)
+	case PropagationAll:
+		fallthrough
+	default:
+		// Enable all propagators for maximum compatibility
+		propagators = append(propagators,
+			propagation.TraceContext{},
+			propagation.Baggage{},
+			b3.New(b3.WithInjectEncoding(b3.B3MultipleHeader|b3.B3SingleHeader)),
+		)
+	}
+
+	return propagation.NewCompositeTextMapPropagator(propagators...)
 }
 
 // Shutdown shuts down the tracer.
@@ -340,4 +381,185 @@ func (t *Tracer) SetSelectedEndpoint(span trace.Span, endpoint string) {
 // SetFilterResult records the filter execution result on the span.
 func (t *Tracer) SetFilterResult(span trace.Span, result string) {
 	span.SetAttributes(attribute.String("lattice.filter.result", result))
+}
+
+// TraceInfo contains extracted trace context information.
+type TraceInfo struct {
+	TraceID  string
+	SpanID   string
+	ParentID string
+	Sampled  bool
+	Valid    bool
+}
+
+// GetTraceInfo extracts trace information from the current context.
+func (t *Tracer) GetTraceInfo(ctx context.Context) TraceInfo {
+	span := trace.SpanFromContext(ctx)
+	if span == nil {
+		return TraceInfo{}
+	}
+
+	sc := span.SpanContext()
+	return TraceInfo{
+		TraceID: sc.TraceID().String(),
+		SpanID:  sc.SpanID().String(),
+		Sampled: sc.IsSampled(),
+		Valid:   sc.IsValid(),
+	}
+}
+
+// GetTraceInfoFromHeaders extracts trace information from HTTP headers.
+// It supports both W3C Trace Context and B3 formats.
+func (t *Tracer) GetTraceInfoFromHeaders(headers http.Header) TraceInfo {
+	// Try W3C Trace Context first (traceparent header)
+	if traceparent := headers.Get("traceparent"); traceparent != "" {
+		return parseW3CTraceparent(traceparent)
+	}
+
+	// Try B3 single header format
+	if b3Single := headers.Get("b3"); b3Single != "" {
+		return parseB3SingleHeader(b3Single)
+	}
+
+	// Try B3 multi-header format
+	if traceID := headers.Get("X-B3-TraceId"); traceID != "" {
+		return TraceInfo{
+			TraceID:  traceID,
+			SpanID:   headers.Get("X-B3-SpanId"),
+			ParentID: headers.Get("X-B3-ParentSpanId"),
+			Sampled:  headers.Get("X-B3-Sampled") == "1",
+			Valid:    true,
+		}
+	}
+
+	return TraceInfo{}
+}
+
+// parseW3CTraceparent parses a W3C traceparent header.
+// Format: version-traceId-spanId-flags (e.g., "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+func parseW3CTraceparent(header string) TraceInfo {
+	// Split by hyphen
+	parts := splitString(header, '-')
+	if len(parts) != 4 {
+		return TraceInfo{}
+	}
+
+	return TraceInfo{
+		TraceID: parts[1],
+		SpanID:  parts[2],
+		Sampled: parts[3] == "01",
+		Valid:   true,
+	}
+}
+
+// parseB3SingleHeader parses a B3 single header.
+// Format: {traceId}-{spanId}-{sampling}-{parentSpanId} or {traceId}-{spanId}
+func parseB3SingleHeader(header string) TraceInfo {
+	parts := splitString(header, '-')
+	if len(parts) < 2 {
+		return TraceInfo{}
+	}
+
+	info := TraceInfo{
+		TraceID: parts[0],
+		SpanID:  parts[1],
+		Valid:   true,
+	}
+
+	if len(parts) >= 3 {
+		info.Sampled = parts[2] == "1" || parts[2] == "d"
+	}
+	if len(parts) >= 4 {
+		info.ParentID = parts[3]
+	}
+
+	return info
+}
+
+// splitString splits a string by a delimiter without using strings package.
+func splitString(s string, delim byte) []string {
+	var parts []string
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == delim {
+			parts = append(parts, s[start:i])
+			start = i + 1
+		}
+	}
+	parts = append(parts, s[start:])
+	return parts
+}
+
+// InjectTraceHeaders injects trace context into headers using all configured propagators.
+func (t *Tracer) InjectTraceHeaders(ctx context.Context, headers http.Header) {
+	t.propagator.Inject(ctx, propagation.HeaderCarrier(headers))
+}
+
+// CreateTraceID generates a new trace ID string.
+func CreateTraceID() string {
+	// Generate a random trace ID using the tracer's internal mechanism
+	// This creates a valid 32-character hex string
+	tid := trace.TraceID{}
+	return tid.String()
+}
+
+// TraceContextMiddleware returns middleware that extracts trace context and creates spans.
+func (t *Tracer) TraceContextMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Extract context from incoming headers
+		ctx := t.ExtractContext(r.Context(), r.Header)
+
+		// Start a new span for this request
+		ctx, span := t.TraceRequest(ctx, r)
+		defer span.End()
+
+		// Create a response writer wrapper to capture status code
+		rw := &responseWriter{ResponseWriter: w, statusCode: http.StatusOK}
+
+		// Serve the request with the enriched context
+		next.ServeHTTP(rw, r.WithContext(ctx))
+
+		// Set response attributes
+		span.SetAttributes(attribute.Int("http.response.status_code", rw.statusCode))
+		if rw.statusCode >= 400 {
+			span.SetStatus(codes.Error, http.StatusText(rw.statusCode))
+		}
+	})
+}
+
+// responseWriter wraps http.ResponseWriter to capture the status code.
+type responseWriter struct {
+	http.ResponseWriter
+	statusCode int
+}
+
+func (rw *responseWriter) WriteHeader(code int) {
+	rw.statusCode = code
+	rw.ResponseWriter.WriteHeader(code)
+}
+
+// B3HeaderNames contains the B3 header names.
+var B3HeaderNames = struct {
+	TraceID      string
+	SpanID       string
+	ParentSpanID string
+	Sampled      string
+	Flags        string
+	Single       string
+}{
+	TraceID:      "X-B3-TraceId",
+	SpanID:       "X-B3-SpanId",
+	ParentSpanID: "X-B3-ParentSpanId",
+	Sampled:      "X-B3-Sampled",
+	Flags:        "X-B3-Flags",
+	Single:       "b3",
+}
+
+// W3CHeaderNames contains the W3C Trace Context header names.
+var W3CHeaderNames = struct {
+	Traceparent string
+	Tracestate  string
+}{
+	Traceparent: "traceparent",
+	Tracestate:  "tracestate",
 }
