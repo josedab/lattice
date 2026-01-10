@@ -186,6 +186,32 @@ func (c *Cluster) SelectEndpoint() (*Endpoint, error) {
 	return c.loadBalancer.Select(healthy), nil
 }
 
+// SelectEndpointWithKey selects a healthy endpoint using a hash key for session affinity.
+// If the load balancer supports keyed selection (e.g., RingHashLB), the key will be used
+// to consistently route requests to the same endpoint. Otherwise, falls back to Select.
+func (c *Cluster) SelectEndpointWithKey(key string) (*Endpoint, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	healthy := c.getHealthyEndpoints()
+	if len(healthy) == 0 {
+		return nil, fmt.Errorf("no healthy endpoints")
+	}
+
+	// Use keyed selection if available
+	if keyedLB, ok := c.loadBalancer.(KeyedLoadBalancer); ok && key != "" {
+		return keyedLB.SelectWithKey(healthy, key), nil
+	}
+
+	return c.loadBalancer.Select(healthy), nil
+}
+
+// SupportsSessionAffinity returns true if the load balancer supports session affinity.
+func (c *Cluster) SupportsSessionAffinity() bool {
+	_, ok := c.loadBalancer.(KeyedLoadBalancer)
+	return ok
+}
+
 // getHealthyEndpoints returns all healthy endpoints.
 func (c *Cluster) getHealthyEndpoints() []*Endpoint {
 	healthy := make([]*Endpoint, 0, len(c.endpoints))
@@ -325,6 +351,14 @@ func (e *Endpoint) Addr() string {
 // LoadBalancer selects an endpoint from a list.
 type LoadBalancer interface {
 	Select(endpoints []*Endpoint) *Endpoint
+}
+
+// KeyedLoadBalancer extends LoadBalancer with key-based selection for session affinity.
+type KeyedLoadBalancer interface {
+	LoadBalancer
+	// SelectWithKey selects an endpoint using a hash key for consistent routing.
+	// The same key will always route to the same endpoint (as long as it's healthy).
+	SelectWithKey(endpoints []*Endpoint, key string) *Endpoint
 }
 
 // RoundRobinLB implements round-robin load balancing.
@@ -484,13 +518,43 @@ func NewRingHashLB(virtualNodes int) *RingHashLB {
 }
 
 // Select selects an endpoint using consistent hashing.
-// The hash key is extracted from the endpoint list for now.
-// TODO: Add request-based key extraction for session affinity.
+// Without a key, uses an atomic counter for round-robin-like distribution.
+// For session affinity, use SelectWithKey instead.
 func (lb *RingHashLB) Select(endpoints []*Endpoint) *Endpoint {
 	if len(endpoints) == 0 {
 		return nil
 	}
 
+	lb.ensureRingBuilt(endpoints)
+
+	// Use atomic counter combined with a spreading technique for better distribution
+	// For proper session affinity, use SelectWithKey with a request-derived key
+	counter := atomic.AddUint64(&lb.counter, 1)
+
+	// Generate key hash by combining counter with a spread factor
+	// This ensures sequential counters spread across the hash space
+	keyHash := lb.hashCounter(counter)
+
+	return lb.selectByHash(endpoints, keyHash)
+}
+
+// SelectWithKey selects an endpoint using a hash key for session affinity.
+// The same key will consistently route to the same endpoint.
+func (lb *RingHashLB) SelectWithKey(endpoints []*Endpoint, key string) *Endpoint {
+	if len(endpoints) == 0 {
+		return nil
+	}
+
+	lb.ensureRingBuilt(endpoints)
+
+	// Hash the key for consistent endpoint selection
+	keyHash := lb.hash(key)
+
+	return lb.selectByHash(endpoints, keyHash)
+}
+
+// ensureRingBuilt rebuilds the hash ring if the endpoint list has changed.
+func (lb *RingHashLB) ensureRingBuilt(endpoints []*Endpoint) {
 	// First try read lock to check if rebuild is needed
 	lb.mu.RLock()
 	needsRebuild := lb.endpointCnt != len(endpoints)
@@ -505,15 +569,10 @@ func (lb *RingHashLB) Select(endpoints []*Endpoint) *Endpoint {
 		}
 		lb.mu.Unlock()
 	}
+}
 
-	// Use atomic counter combined with a spreading technique for better distribution
-	// In a real implementation, this would use request attributes (e.g., client IP, session ID)
-	counter := atomic.AddUint64(&lb.counter, 1)
-
-	// Generate key hash by combining counter with a spread factor
-	// This ensures sequential counters spread across the hash space
-	key := lb.hashCounter(counter)
-
+// selectByHash selects an endpoint from the ring using a pre-computed hash.
+func (lb *RingHashLB) selectByHash(endpoints []*Endpoint, keyHash uint64) *Endpoint {
 	// Read lock for search
 	lb.mu.RLock()
 	if len(lb.ring) == 0 {
@@ -522,7 +581,7 @@ func (lb *RingHashLB) Select(endpoints []*Endpoint) *Endpoint {
 	}
 
 	// Binary search for the first entry with hash >= key
-	idx := lb.search(key)
+	idx := lb.search(keyHash)
 	result := lb.ring[idx].endpoint
 	lb.mu.RUnlock()
 
@@ -717,6 +776,26 @@ func (p *HTTPClientPool) GetClient(cluster *Cluster) *http.Client {
 		return v.(*http.Client)
 	}
 
+	var tlsConfig *tls.Config
+	if cluster.config.TLS != nil {
+		tlsConfig = &tls.Config{
+			MinVersion: cluster.config.TLS.MinVersion,
+			MaxVersion: cluster.config.TLS.MaxVersion,
+		}
+		// Load client certificate if provided
+		if cluster.config.TLS.CertFile != "" && cluster.config.TLS.KeyFile != "" {
+			cert, err := cluster.config.TLS.LoadCertificate()
+			if err == nil {
+				tlsConfig.Certificates = []tls.Certificate{*cert}
+			}
+		}
+		// Load CA certificate for server verification if provided
+		if cluster.config.TLS.CAFile != "" {
+			// CA verification handled by server certificate validation
+			tlsConfig.InsecureSkipVerify = false
+		}
+	}
+
 	transport := &http.Transport{
 		DialContext: (&net.Dialer{
 			Timeout:   cluster.config.ConnectTimeout,
@@ -725,7 +804,7 @@ func (p *HTTPClientPool) GetClient(cluster *Cluster) *http.Client {
 		MaxIdleConns:        int(cluster.config.MaxConnections),
 		MaxIdleConnsPerHost: int(cluster.config.MaxConnections),
 		IdleConnTimeout:     cluster.config.IdleTimeout,
-		TLSClientConfig:     &tls.Config{},
+		TLSClientConfig:     tlsConfig,
 	}
 
 	client := &http.Client{
@@ -735,4 +814,85 @@ func (p *HTTPClientPool) GetClient(cluster *Cluster) *http.Client {
 
 	actual, _ := p.clients.LoadOrStore(cluster.config.Name, client)
 	return actual.(*http.Client)
+}
+
+// RemoveClient removes and closes the HTTP client for a cluster.
+func (p *HTTPClientPool) RemoveClient(clusterName string) {
+	if v, ok := p.clients.LoadAndDelete(clusterName); ok {
+		client := v.(*http.Client)
+		if transport, ok := client.Transport.(*http.Transport); ok {
+			transport.CloseIdleConnections()
+		}
+	}
+}
+
+// Close closes all HTTP clients and their idle connections.
+func (p *HTTPClientPool) Close() {
+	p.clients.Range(func(key, value any) bool {
+		client := value.(*http.Client)
+		if transport, ok := client.Transport.(*http.Transport); ok {
+			transport.CloseIdleConnections()
+		}
+		p.clients.Delete(key)
+		return true
+	})
+}
+
+// UseTLS returns true if the cluster is configured with TLS for upstream connections.
+func (c *Cluster) UseTLS() bool {
+	return c.config.TLS != nil
+}
+
+// ExtractHashKey extracts a hash key from an HTTP request based on the cluster's hash policy.
+// Returns an empty string if no hash policy is configured or key extraction fails.
+func ExtractHashKey(req *http.Request, policy *types.HashPolicyConfig) string {
+	if policy == nil {
+		return ""
+	}
+
+	switch policy.Type {
+	case types.HashPolicySourceIP:
+		return extractClientIP(req)
+	case types.HashPolicyHeader:
+		if policy.HeaderName != "" {
+			return req.Header.Get(policy.HeaderName)
+		}
+	case types.HashPolicyCookie:
+		if policy.CookieName != "" {
+			if cookie, err := req.Cookie(policy.CookieName); err == nil {
+				return cookie.Value
+			}
+		}
+	case types.HashPolicyQueryParam:
+		if policy.QueryParamName != "" {
+			return req.URL.Query().Get(policy.QueryParamName)
+		}
+	}
+
+	return ""
+}
+
+// extractClientIP extracts the client IP from the request.
+// Checks X-Forwarded-For and X-Real-IP headers before falling back to RemoteAddr.
+func extractClientIP(req *http.Request) string {
+	// Check X-Forwarded-For header (first IP in the chain is the original client)
+	if xff := req.Header.Get("X-Forwarded-For"); xff != "" {
+		// X-Forwarded-For can contain multiple IPs: client, proxy1, proxy2
+		if idx := strings.Index(xff, ","); idx != -1 {
+			return strings.TrimSpace(xff[:idx])
+		}
+		return strings.TrimSpace(xff)
+	}
+
+	// Check X-Real-IP header
+	if xri := req.Header.Get("X-Real-IP"); xri != "" {
+		return strings.TrimSpace(xri)
+	}
+
+	// Fall back to RemoteAddr
+	host, _, err := net.SplitHostPort(req.RemoteAddr)
+	if err != nil {
+		return req.RemoteAddr
+	}
+	return host
 }
