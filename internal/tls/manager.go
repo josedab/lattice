@@ -18,6 +18,14 @@ import (
 	"golang.org/x/crypto/ocsp"
 )
 
+// Logger defines the logging interface for the certificate manager.
+type Logger interface {
+	Debug(msg string, fields map[string]any)
+	Info(msg string, fields ...map[string]any)
+	Warn(msg string, fields map[string]any)
+	Error(msg string, fields map[string]any)
+}
+
 // CertificateManager manages TLS certificates with automatic rotation.
 type CertificateManager struct {
 	config       *Config
@@ -27,6 +35,7 @@ type CertificateManager struct {
 	mu           sync.RWMutex
 	stopRotation chan struct{}
 	callbacks    []RotationCallback
+	logger       Logger
 
 	// OCSP stapling support
 	ocspResponse  atomic.Pointer[[]byte]
@@ -65,6 +74,9 @@ type Config struct {
 	OCSPStaplingEnabled bool          // Enable OCSP stapling
 	OCSPRefreshInterval time.Duration // How often to refresh OCSP response (default: 1 hour)
 	OCSPTimeout         time.Duration // Timeout for OCSP requests (default: 10 seconds)
+
+	// Logger for certificate manager events (optional)
+	Logger Logger
 }
 
 // RotationCallback is called when certificates are rotated.
@@ -86,6 +98,7 @@ func NewCertificateManager(cfg *Config) (*CertificateManager, error) {
 		httpClient: &http.Client{
 			Timeout: cfg.OCSPTimeout,
 		},
+		logger: cfg.Logger,
 	}
 
 	// Load initial certificate
@@ -101,7 +114,11 @@ func NewCertificateManager(cfg *Config) (*CertificateManager, error) {
 	// Fetch initial OCSP response if enabled
 	if cfg.OCSPStaplingEnabled {
 		// Try to fetch OCSP response, but don't fail if it doesn't work
-		_ = cm.refreshOCSPResponse()
+		if err := cm.refreshOCSPResponse(); err != nil {
+			cm.logWarn("failed to fetch initial OCSP response", map[string]any{
+				"error": err.Error(),
+			})
+		}
 	}
 
 	return cm, nil
@@ -112,6 +129,26 @@ func (cm *CertificateManager) loadCertificate() error {
 	cert, err := tls.LoadX509KeyPair(cm.config.CertFile, cm.config.KeyFile)
 	if err != nil {
 		return err
+	}
+
+	// Validate certificate is not empty
+	if len(cert.Certificate) == 0 {
+		return fmt.Errorf("certificate file contains no certificates")
+	}
+
+	// Parse and validate the leaf certificate
+	x509Cert, err := x509.ParseCertificate(cert.Certificate[0])
+	if err != nil {
+		return fmt.Errorf("parsing certificate: %w", err)
+	}
+
+	// Validate certificate validity period
+	now := time.Now()
+	if now.Before(x509Cert.NotBefore) {
+		return fmt.Errorf("certificate is not yet valid (NotBefore: %s)", x509Cert.NotBefore.Format(time.RFC3339))
+	}
+	if now.After(x509Cert.NotAfter) {
+		return fmt.Errorf("certificate has expired (NotAfter: %s)", x509Cert.NotAfter.Format(time.RFC3339))
 	}
 
 	cm.certificate.Store(&cert)
@@ -306,8 +343,13 @@ func (cm *CertificateManager) StopRotation() {
 func (cm *CertificateManager) rotateCertificate() {
 	if err := cm.loadCertificate(); err != nil {
 		// Log error but don't fail - keep using existing certificate
+		cm.logError("failed to rotate certificate", map[string]any{
+			"error": err.Error(),
+		})
 		return
 	}
+
+	cm.logInfo("certificate rotated successfully")
 
 	// Notify callbacks
 	cert := cm.certificate.Load()
@@ -328,6 +370,8 @@ func (cm *CertificateManager) ForceRotation() error {
 	if err := cm.loadCertificate(); err != nil {
 		return err
 	}
+
+	cm.logInfo("certificate rotated successfully")
 
 	cert := cm.certificate.Load()
 	for _, cb := range cm.callbacks {
@@ -374,7 +418,11 @@ func (cm *CertificateManager) StartOCSPRefresh(ctx context.Context) {
 		case <-cm.stopRotation:
 			return
 		case <-ticker.C:
-			_ = cm.refreshOCSPResponse()
+			if err := cm.refreshOCSPResponse(); err != nil {
+				cm.logWarn("failed to refresh OCSP response", map[string]any{
+					"error": err.Error(),
+				})
+			}
 		}
 	}
 }
@@ -440,6 +488,10 @@ func (cm *CertificateManager) refreshOCSPResponse() error {
 	cm.ocspResponse.Store(&resp)
 	cm.ocspNextCheck = ocspResp.NextUpdate
 
+	cm.logDebug("OCSP response refreshed", map[string]any{
+		"next_update": ocspResp.NextUpdate.Format(time.RFC3339),
+	})
+
 	return nil
 }
 
@@ -500,4 +552,30 @@ func (cm *CertificateManager) IsOCSPValid() bool {
 	cm.ocspMu.Unlock()
 
 	return time.Now().Before(nextCheck)
+}
+
+// Logging helpers - only log if logger is configured
+
+func (cm *CertificateManager) logDebug(msg string, fields map[string]any) {
+	if cm.logger != nil {
+		cm.logger.Debug(msg, fields)
+	}
+}
+
+func (cm *CertificateManager) logInfo(msg string, fields ...map[string]any) {
+	if cm.logger != nil {
+		cm.logger.Info(msg, fields...)
+	}
+}
+
+func (cm *CertificateManager) logWarn(msg string, fields map[string]any) {
+	if cm.logger != nil {
+		cm.logger.Warn(msg, fields)
+	}
+}
+
+func (cm *CertificateManager) logError(msg string, fields map[string]any) {
+	if cm.logger != nil {
+		cm.logger.Error(msg, fields)
+	}
 }
