@@ -33,6 +33,9 @@ type Config struct {
 
 	// Logging configuration
 	Logging LoggingConfig `yaml:"logging"`
+
+	// Next-generation features configuration
+	NextGen NextGenConfig `yaml:"nextgen"`
 }
 
 // ServerConfig configures the proxy server behavior.
