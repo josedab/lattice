@@ -19,6 +19,9 @@ type Config struct {
 	// Admin server configuration
 	Admin AdminConfig `yaml:"admin"`
 
+	// Server configuration
+	Server ServerConfig `yaml:"server"`
+
 	// Static configuration
 	StaticResources StaticResources `yaml:"static_resources"`
 
@@ -30,6 +33,12 @@ type Config struct {
 
 	// Logging configuration
 	Logging LoggingConfig `yaml:"logging"`
+}
+
+// ServerConfig configures the proxy server behavior.
+type ServerConfig struct {
+	// ShutdownTimeout is the maximum time to wait for graceful shutdown (default: 30s)
+	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
 }
 
 // NodeConfig identifies this node.
@@ -218,6 +227,11 @@ func (c *Config) Validate() error {
 		c.Admin.Address = ":15000"
 	}
 
+	// Validate server config
+	if c.Server.ShutdownTimeout < 0 {
+		return fmt.Errorf("server: shutdown_timeout must be non-negative")
+	}
+
 	// Validate listeners
 	for i, l := range c.StaticResources.Listeners {
 		if l.Name == "" {
@@ -226,6 +240,17 @@ func (c *Config) Validate() error {
 		if l.Port == 0 {
 			return fmt.Errorf("listener %s: port required", l.Name)
 		}
+		// Port is uint16, so max is 65535; validate it's in valid range (1-65535)
+		// Port 0 already checked above
+
+		// Validate TLS configuration if present
+		for j, fc := range l.FilterChains {
+			if fc.TLS != nil {
+				if err := validateTLSConfig(fc.TLS, fmt.Sprintf("listener %s filter_chain %d", l.Name, j)); err != nil {
+					return err
+				}
+			}
+		}
 	}
 
 	// Validate clusters
@@ -233,8 +258,145 @@ func (c *Config) Validate() error {
 		if cl.Name == "" {
 			return fmt.Errorf("cluster %d: name required", i)
 		}
+
+		// Validate connect timeout
+		if cl.ConnectTimeout < 0 {
+			return fmt.Errorf("cluster %s: connect_timeout must be non-negative", cl.Name)
+		}
+
+		// Validate health checks
+		for j, hc := range cl.HealthChecks {
+			if err := validateHealthCheck(&hc, fmt.Sprintf("cluster %s health_check %d", cl.Name, j)); err != nil {
+				return err
+			}
+		}
+
+		// Validate circuit breakers
+		if cl.CircuitBreakers != nil {
+			if err := validateCircuitBreaker(cl.CircuitBreakers, fmt.Sprintf("cluster %s", cl.Name)); err != nil {
+				return err
+			}
+		}
+
+		// Validate endpoints
+		if cl.LoadAssignment != nil {
+			for j, ep := range cl.LoadAssignment.Endpoints {
+				if err := validateEndpoint(&ep, fmt.Sprintf("cluster %s endpoint %d", cl.Name, j)); err != nil {
+					return err
+				}
+			}
+		}
 	}
 
+	// Validate tracing
+	if err := validateTracing(&c.Tracing); err != nil {
+		return err
+	}
+
+	// Validate dynamic resources
+	if c.DynamicResources.ADS != nil {
+		for i, grpc := range c.DynamicResources.ADS.GRPCServices {
+			if grpc.TLS != nil {
+				if err := validateTLSConfig(grpc.TLS, fmt.Sprintf("ads grpc_service %d", i)); err != nil {
+					return err
+				}
+			}
+			if grpc.Timeout < 0 {
+				return fmt.Errorf("ads grpc_service %d: timeout must be non-negative", i)
+			}
+		}
+	}
+
+	return nil
+}
+
+// validateTLSConfig validates TLS configuration and checks file existence.
+func validateTLSConfig(tls *TLSConfig, context string) error {
+	if tls.CertFile != "" {
+		if _, err := os.Stat(tls.CertFile); os.IsNotExist(err) {
+			return fmt.Errorf("%s: cert_file does not exist: %s", context, tls.CertFile)
+		}
+	}
+	if tls.KeyFile != "" {
+		if _, err := os.Stat(tls.KeyFile); os.IsNotExist(err) {
+			return fmt.Errorf("%s: key_file does not exist: %s", context, tls.KeyFile)
+		}
+	}
+	if tls.CAFile != "" {
+		if _, err := os.Stat(tls.CAFile); os.IsNotExist(err) {
+			return fmt.Errorf("%s: ca_file does not exist: %s", context, tls.CAFile)
+		}
+	}
+	// Validate that cert and key are both provided or both absent
+	if (tls.CertFile != "" && tls.KeyFile == "") || (tls.CertFile == "" && tls.KeyFile != "") {
+		return fmt.Errorf("%s: cert_file and key_file must both be provided or both be empty", context)
+	}
+	// Validate min version
+	if tls.MinVersion != "" {
+		validVersions := map[string]bool{"1.0": true, "1.1": true, "1.2": true, "1.3": true}
+		if !validVersions[tls.MinVersion] {
+			return fmt.Errorf("%s: invalid min_version %q, must be one of: 1.0, 1.1, 1.2, 1.3", context, tls.MinVersion)
+		}
+	}
+	return nil
+}
+
+// validateHealthCheck validates health check configuration.
+func validateHealthCheck(hc *HealthCheckConfig, context string) error {
+	if hc.Timeout < 0 {
+		return fmt.Errorf("%s: timeout must be non-negative", context)
+	}
+	if hc.Interval < 0 {
+		return fmt.Errorf("%s: interval must be non-negative", context)
+	}
+	if hc.Interval > 0 && hc.Timeout > hc.Interval {
+		return fmt.Errorf("%s: timeout (%v) should not exceed interval (%v)", context, hc.Timeout, hc.Interval)
+	}
+	// Count configured check types
+	checkTypes := 0
+	if hc.HTTP != nil {
+		checkTypes++
+	}
+	if hc.GRPC != nil {
+		checkTypes++
+	}
+	if hc.TCP != nil {
+		checkTypes++
+	}
+	if checkTypes > 1 {
+		return fmt.Errorf("%s: only one health check type (http, grpc, tcp) can be configured", context)
+	}
+	return nil
+}
+
+// validateCircuitBreaker validates circuit breaker configuration.
+func validateCircuitBreaker(cb *CircuitBreakerConfig, context string) error {
+	// All values are uint32, so they can't be negative
+	// Validate that at least one limit is set if circuit breaker is configured
+	if cb.MaxConnections == 0 && cb.MaxPendingRequests == 0 && cb.MaxRequests == 0 && cb.MaxRetries == 0 {
+		return fmt.Errorf("%s circuit_breakers: at least one limit must be configured", context)
+	}
+	return nil
+}
+
+// validateEndpoint validates endpoint configuration.
+func validateEndpoint(ep *EndpointConfig, context string) error {
+	if ep.Address == "" {
+		return fmt.Errorf("%s: address required", context)
+	}
+	if ep.Port == 0 {
+		return fmt.Errorf("%s: port required", context)
+	}
+	// Port is uint16, so it's already in range 0-65535; 0 is checked above
+	// Weight of 0 is valid (means endpoint is disabled/standby)
+	return nil
+}
+
+// validateTracing validates tracing configuration.
+func validateTracing(t *TracingConfig) error {
+	if t.SampleRate < 0 || t.SampleRate > 1 {
+		return fmt.Errorf("tracing: sample_rate must be between 0 and 1, got %v", t.SampleRate)
+	}
 	return nil
 }
 
