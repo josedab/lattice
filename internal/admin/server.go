@@ -4,6 +4,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/pprof"
@@ -212,6 +213,9 @@ func (s *Server) getClientIP(r *http.Request) string {
 func (s *Server) isIPAllowed(clientIP string) bool {
 	ip := net.ParseIP(clientIP)
 	if ip == nil {
+		s.logger.Warn("failed to parse client IP", map[string]any{
+			"client_ip": clientIP,
+		})
 		return false
 	}
 
@@ -220,6 +224,10 @@ func (s *Server) isIPAllowed(clientIP string) bool {
 		if strings.Contains(allowed, "/") {
 			_, cidr, err := net.ParseCIDR(allowed)
 			if err != nil {
+				s.logger.Warn("invalid CIDR in allowlist config", map[string]any{
+					"cidr":  allowed,
+					"error": err.Error(),
+				})
 				continue
 			}
 			if cidr.Contains(ip) {
@@ -227,7 +235,14 @@ func (s *Server) isIPAllowed(clientIP string) bool {
 			}
 		} else {
 			// Check exact IP match
-			if net.ParseIP(allowed) != nil && allowed == clientIP {
+			allowedIP := net.ParseIP(allowed)
+			if allowedIP == nil {
+				s.logger.Warn("invalid IP in allowlist config", map[string]any{
+					"ip": allowed,
+				})
+				continue
+			}
+			if allowed == clientIP {
 				return true
 			}
 		}
@@ -330,7 +345,11 @@ func (s *Server) handleClusters(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	params := parseQueryParams(r)
+	params, err := parseQueryParams(r)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, "invalid_query_params", err.Error())
+		return
+	}
 
 	// Get all clusters from manager
 	var clusters []ClusterInfo
@@ -554,7 +573,8 @@ const DefaultLimit = 100
 const MaxLimit = 1000
 
 // parseQueryParams parses pagination and filter parameters from the request.
-func parseQueryParams(r *http.Request) QueryParams {
+// Returns an error if limit or offset values are invalid.
+func parseQueryParams(r *http.Request) (QueryParams, error) {
 	q := QueryParams{
 		Limit:   DefaultLimit,
 		Offset:  0,
@@ -565,19 +585,29 @@ func parseQueryParams(r *http.Request) QueryParams {
 
 	// Parse limit
 	if limitStr := r.URL.Query().Get("limit"); limitStr != "" {
-		if limit, err := strconv.Atoi(limitStr); err == nil && limit > 0 {
-			if limit > MaxLimit {
-				limit = MaxLimit
-			}
-			q.Limit = limit
+		limit, err := strconv.Atoi(limitStr)
+		if err != nil {
+			return q, fmt.Errorf("invalid limit parameter: %q is not a valid integer", limitStr)
 		}
+		if limit <= 0 {
+			return q, fmt.Errorf("invalid limit parameter: must be positive, got %d", limit)
+		}
+		if limit > MaxLimit {
+			limit = MaxLimit
+		}
+		q.Limit = limit
 	}
 
 	// Parse offset
 	if offsetStr := r.URL.Query().Get("offset"); offsetStr != "" {
-		if offset, err := strconv.Atoi(offsetStr); err == nil && offset >= 0 {
-			q.Offset = offset
+		offset, err := strconv.Atoi(offsetStr)
+		if err != nil {
+			return q, fmt.Errorf("invalid offset parameter: %q is not a valid integer", offsetStr)
 		}
+		if offset < 0 {
+			return q, fmt.Errorf("invalid offset parameter: must be non-negative, got %d", offset)
+		}
+		q.Offset = offset
 	}
 
 	// Parse sort
@@ -596,7 +626,7 @@ func parseQueryParams(r *http.Request) QueryParams {
 		}
 	}
 
-	return q
+	return q, nil
 }
 
 // paginate applies pagination to a slice and returns the ListResponse.
