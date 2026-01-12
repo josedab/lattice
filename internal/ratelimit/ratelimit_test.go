@@ -697,3 +697,605 @@ func BenchmarkConsistentHash_GetNode(b *testing.B) {
 		ch.GetNode("test-key-" + string(rune(i%100)))
 	}
 }
+
+// Additional distributed rate limiter tests
+
+func TestLimiter_ScopePerRoute(t *testing.T) {
+	config := DefaultLimiterConfig()
+	config.Scope = ScopePerRoute
+	config.BurstSize = 1
+
+	limiter := NewLimiter(config)
+	ctx := context.Background()
+
+	req1 := &Request{Service: "svc-a", Route: "/api/v1"}
+	req2 := &Request{Service: "svc-a", Route: "/api/v2"}
+
+	limiter.Allow(ctx, req1)
+	resp1 := limiter.Allow(ctx, req1)
+	resp2 := limiter.Allow(ctx, req2)
+
+	if resp1.Allowed {
+		t.Error("same route should share limits")
+	}
+	if !resp2.Allowed {
+		t.Error("different route should have separate limits")
+	}
+}
+
+func TestLimiter_ScopePerAPI(t *testing.T) {
+	config := DefaultLimiterConfig()
+	config.Scope = ScopePerAPI
+	config.BurstSize = 1
+
+	limiter := NewLimiter(config)
+	ctx := context.Background()
+
+	req1 := &Request{APIKey: "api-key-1"}
+	req2 := &Request{APIKey: "api-key-2"}
+
+	limiter.Allow(ctx, req1)
+	resp1 := limiter.Allow(ctx, req1)
+	resp2 := limiter.Allow(ctx, req2)
+
+	if resp1.Allowed {
+		t.Error("same API key should share limits")
+	}
+	if !resp2.Allowed {
+		t.Error("different API key should have separate limits")
+	}
+}
+
+func TestLimiter_DoubleStart(t *testing.T) {
+	limiter := NewLimiter(nil)
+	ctx := context.Background()
+
+	err := limiter.Start(ctx)
+	if err != nil {
+		t.Fatalf("first start should succeed: %v", err)
+	}
+	defer limiter.Stop()
+
+	err = limiter.Start(ctx)
+	if err == nil {
+		t.Error("second start should return error")
+	}
+}
+
+func TestLimiter_DoubleStop(t *testing.T) {
+	limiter := NewLimiter(nil)
+	ctx := context.Background()
+
+	limiter.Start(ctx)
+
+	err := limiter.Stop()
+	if err != nil {
+		t.Fatalf("first stop should succeed: %v", err)
+	}
+
+	err = limiter.Stop()
+	if err == nil {
+		t.Error("second stop should return error")
+	}
+}
+
+func TestLimiter_StopWithoutStart(t *testing.T) {
+	limiter := NewLimiter(nil)
+
+	err := limiter.Stop()
+	if err == nil {
+		t.Error("stop without start should return error")
+	}
+}
+
+func TestLimiter_CustomKeyExtractor(t *testing.T) {
+	config := DefaultLimiterConfig()
+	config.BurstSize = 1
+	config.KeyExtractor = func(req *Request) string {
+		return req.Headers["X-Custom-ID"]
+	}
+
+	limiter := NewLimiter(config)
+	ctx := context.Background()
+
+	req1 := &Request{Headers: map[string]string{"X-Custom-ID": "id-1"}}
+	req2 := &Request{Headers: map[string]string{"X-Custom-ID": "id-2"}}
+
+	limiter.Allow(ctx, req1)
+	resp1 := limiter.Allow(ctx, req1)
+	resp2 := limiter.Allow(ctx, req2)
+
+	if resp1.Allowed {
+		t.Error("same custom ID should share limits")
+	}
+	if !resp2.Allowed {
+		t.Error("different custom ID should have separate limits")
+	}
+}
+
+func TestLimiter_WithQuotaAndAdaptive(t *testing.T) {
+	config := DefaultLimiterConfig()
+	config.BurstSize = 10
+	config.QuotaConfig = &QuotaConfig{
+		DefaultQuota: 5,
+		QuotaPeriod:  time.Hour,
+	}
+	config.AdaptiveConfig = &AdaptiveConfig{
+		TargetLatency:     50 * time.Millisecond,
+		TargetErrorRate:   0.05,
+		AdjustmentFactor:  0.1,
+		MinLimit:          10,
+		MaxLimit:          1000,
+		MeasurementWindow: 10 * time.Millisecond,
+	}
+
+	limiter := NewLimiter(config)
+	ctx := context.Background()
+
+	req := &Request{UserID: "user-1"}
+
+	// First 5 should be allowed (quota limit)
+	for i := 0; i < 5; i++ {
+		resp := limiter.Allow(ctx, req)
+		if !resp.Allowed {
+			t.Errorf("request %d should be allowed (within quota)", i)
+		}
+	}
+
+	// 6th should be denied (quota exhausted)
+	resp := limiter.Allow(ctx, req)
+	if resp.Allowed {
+		t.Error("6th request should be denied (quota exceeded)")
+	}
+}
+
+func TestQuotaManager_ServiceQuota(t *testing.T) {
+	config := &QuotaConfig{
+		DefaultQuota: 100,
+		QuotaPeriod:  time.Hour,
+		ServiceQuotas: map[string]int64{
+			"premium-service": 1000,
+		},
+	}
+
+	qm := NewQuotaManager(config)
+
+	req := &Request{Service: "premium-service"}
+
+	// Should allow up to 1000 requests
+	for i := 0; i < 1000; i++ {
+		if !qm.CheckQuota(req) {
+			t.Errorf("should have quota at request %d", i)
+		}
+		qm.Consume(req)
+	}
+
+	if qm.CheckQuota(req) {
+		t.Error("should be out of quota")
+	}
+}
+
+func TestQuotaManager_APIKeyQuota(t *testing.T) {
+	config := &QuotaConfig{
+		DefaultQuota: 10,
+		QuotaPeriod:  time.Hour,
+	}
+
+	qm := NewQuotaManager(config)
+
+	req := &Request{APIKey: "test-api-key"}
+
+	for i := 0; i < 10; i++ {
+		qm.Consume(req)
+	}
+
+	if qm.CheckQuota(req) {
+		t.Error("should be out of quota")
+	}
+
+	// TimeToReset should return positive duration
+	ttl := qm.TimeToReset(req)
+	if ttl <= 0 {
+		t.Errorf("expected positive time to reset, got %v", ttl)
+	}
+}
+
+func TestQuotaManager_QuotaReset(t *testing.T) {
+	config := &QuotaConfig{
+		DefaultQuota: 5,
+		QuotaPeriod:  50 * time.Millisecond, // Very short for testing
+	}
+
+	qm := NewQuotaManager(config)
+
+	req := &Request{UserID: "user-reset"}
+
+	// Exhaust quota
+	for i := 0; i < 5; i++ {
+		qm.Consume(req)
+	}
+
+	if qm.CheckQuota(req) {
+		t.Error("should be out of quota")
+	}
+
+	// Wait for reset
+	time.Sleep(60 * time.Millisecond)
+
+	if !qm.CheckQuota(req) {
+		t.Error("quota should be reset after period")
+	}
+}
+
+func TestAdaptiveController_RecordError(t *testing.T) {
+	config := &AdaptiveConfig{
+		TargetLatency:     50 * time.Millisecond,
+		TargetErrorRate:   0.05,
+		AdjustmentFactor:  0.2,
+		MinLimit:          10,
+		MaxLimit:          100,
+		MeasurementWindow: 10 * time.Millisecond,
+	}
+
+	ac := NewAdaptiveController(config)
+	key := "error-test"
+
+	// Set initial limit
+	ac.limits.Store(key, 100.0)
+
+	// Record high error rate (100% errors)
+	for i := 0; i < 10; i++ {
+		ac.RecordError(key)
+	}
+
+	ac.adjust()
+
+	newLimit := ac.GetAdjustedLimit(key)
+	if newLimit >= 100 {
+		t.Errorf("limit should decrease with high error rate, got %f", newLimit)
+	}
+}
+
+func TestAdaptiveController_GoodMetrics(t *testing.T) {
+	config := &AdaptiveConfig{
+		TargetLatency:     50 * time.Millisecond,
+		TargetErrorRate:   0.05,
+		AdjustmentFactor:  0.1,
+		MinLimit:          10,
+		MaxLimit:          100,
+		MeasurementWindow: 10 * time.Millisecond,
+	}
+
+	ac := NewAdaptiveController(config)
+	key := "good-metrics"
+
+	// Set initial limit below max
+	ac.limits.Store(key, 50.0)
+
+	// Record good latencies (below target)
+	for i := 0; i < 10; i++ {
+		ac.RecordLatency(key, 10*time.Millisecond)
+	}
+
+	ac.adjust()
+
+	newLimit := ac.GetAdjustedLimit(key)
+	if newLimit <= 50 {
+		t.Errorf("limit should increase with good metrics, got %f", newLimit)
+	}
+}
+
+func TestAdaptiveController_LimitBounds(t *testing.T) {
+	config := &AdaptiveConfig{
+		TargetLatency:     50 * time.Millisecond,
+		TargetErrorRate:   0.05,
+		AdjustmentFactor:  0.9, // Very aggressive
+		MinLimit:          10,
+		MaxLimit:          100,
+		MeasurementWindow: 10 * time.Millisecond,
+	}
+
+	ac := NewAdaptiveController(config)
+	key := "bounds-test"
+
+	// Set limit at minimum
+	ac.limits.Store(key, 10.0)
+
+	// Record bad metrics
+	for i := 0; i < 10; i++ {
+		ac.RecordError(key)
+	}
+
+	ac.adjust()
+
+	newLimit := ac.GetAdjustedLimit(key)
+	if newLimit < config.MinLimit {
+		t.Errorf("limit should not go below min, got %f", newLimit)
+	}
+}
+
+func TestConsistentHash_EmptyRing(t *testing.T) {
+	ch := NewConsistentHash(100)
+
+	node := ch.GetNode("any-key")
+	if node != "" {
+		t.Errorf("expected empty string for empty ring, got %s", node)
+	}
+}
+
+func TestConsistentHash_SingleNode(t *testing.T) {
+	ch := NewConsistentHash(100)
+	ch.AddNode("only-node")
+
+	// All keys should go to the single node
+	for i := 0; i < 100; i++ {
+		node := ch.GetNode(fmt.Sprintf("key-%d", i))
+		if node != "only-node" {
+			t.Errorf("expected only-node, got %s", node)
+		}
+	}
+}
+
+func TestConsistentHash_Distribution(t *testing.T) {
+	ch := NewConsistentHash(150) // More replicas for better distribution
+
+	ch.AddNode("node-1")
+	ch.AddNode("node-2")
+	ch.AddNode("node-3")
+
+	counts := make(map[string]int)
+	totalKeys := 10000
+
+	for i := 0; i < totalKeys; i++ {
+		node := ch.GetNode(fmt.Sprintf("distributed-key-%d", i))
+		counts[node]++
+	}
+
+	// Verify all nodes receive at least some traffic (5% minimum)
+	minTraffic := totalKeys * 5 / 100
+
+	for _, node := range []string{"node-1", "node-2", "node-3"} {
+		if counts[node] < minTraffic {
+			t.Errorf("node %s received too little traffic: %d (expected at least %d)", node, counts[node], minTraffic)
+		}
+	}
+
+	// Verify consistent hashing property - same keys always go to same node
+	for i := 0; i < 100; i++ {
+		key := fmt.Sprintf("distributed-key-%d", i)
+		node1 := ch.GetNode(key)
+		node2 := ch.GetNode(key)
+		if node1 != node2 {
+			t.Error("consistent hash should return same node for same key")
+		}
+	}
+}
+
+func TestInMemoryStore_ConcurrentIncrement(t *testing.T) {
+	store := NewInMemoryStore()
+	ctx := context.Background()
+
+	var wg sync.WaitGroup
+	concurrency := 100
+
+	for i := 0; i < concurrency; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			store.Increment(ctx, "concurrent-key", 1, time.Minute)
+		}()
+	}
+
+	wg.Wait()
+
+	val, err := store.Get(ctx, "concurrent-key")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if val != int64(concurrency) {
+		t.Errorf("expected %d, got %d", concurrency, val)
+	}
+}
+
+func TestGenerateKey(t *testing.T) {
+	// Same inputs should produce same key
+	key1 := generateKey("part1", "part2", "part3")
+	key2 := generateKey("part1", "part2", "part3")
+
+	if key1 != key2 {
+		t.Error("same inputs should produce same key")
+	}
+
+	// Different inputs should produce different keys
+	key3 := generateKey("part1", "part2", "part4")
+	if key1 == key3 {
+		t.Error("different inputs should produce different keys")
+	}
+
+	// Key should be 16 characters
+	if len(key1) != 16 {
+		t.Errorf("expected key length 16, got %d", len(key1))
+	}
+}
+
+func TestLimiter_Release_NonConcurrent(t *testing.T) {
+	config := DefaultLimiterConfig()
+	config.Algorithm = AlgorithmTokenBucket
+
+	limiter := NewLimiter(config)
+	ctx := context.Background()
+
+	req := &Request{ClientIP: "127.0.0.1"}
+	key := config.KeyExtractor(req)
+
+	// Release should be no-op for non-concurrent algorithm
+	limiter.Allow(ctx, req)
+	limiter.Release(key) // Should not panic or cause issues
+}
+
+func TestLimiter_WithStore_Fallback(t *testing.T) {
+	// Create a store that returns errors
+	errorStore := &errorStore{}
+
+	config := DefaultLimiterConfig()
+	config.Algorithm = AlgorithmSlidingWindow
+	config.WindowSize = 100 * time.Millisecond
+	config.Store = errorStore
+
+	limiter := NewLimiter(config)
+	ctx := context.Background()
+
+	req := &Request{ClientIP: "127.0.0.1"}
+
+	// Should fall back to local state when store fails
+	resp := limiter.Allow(ctx, req)
+	if !resp.Allowed {
+		t.Error("should allow request even when store fails (fallback to local)")
+	}
+}
+
+// errorStore is a store that always returns errors
+type errorStore struct{}
+
+func (s *errorStore) Get(ctx context.Context, key string) (int64, error) {
+	return 0, fmt.Errorf("store error")
+}
+
+func (s *errorStore) Increment(ctx context.Context, key string, delta int64, ttl time.Duration) (int64, error) {
+	return 0, fmt.Errorf("store error")
+}
+
+func (s *errorStore) Set(ctx context.Context, key string, value int64, ttl time.Duration) error {
+	return fmt.Errorf("store error")
+}
+
+func (s *errorStore) GetMulti(ctx context.Context, keys []string) (map[string]int64, error) {
+	return nil, fmt.Errorf("store error")
+}
+
+func TestLimiterStats_AllFields(t *testing.T) {
+	stats := &LimiterStats{}
+	stats.TotalRequests.Store(1000)
+	stats.AllowedRequests.Store(900)
+	stats.DeniedRequests.Store(100)
+	stats.ThrottledKeys.Store(50)
+	stats.CurrentLoad.Store(25)
+	stats.AvgLatency.Store(10)
+
+	snapshot := stats.Snapshot()
+
+	expected := map[string]int64{
+		"total_requests":   1000,
+		"allowed_requests": 900,
+		"denied_requests":  100,
+		"throttled_keys":   50,
+		"current_load":     25,
+		"avg_latency":      10,
+	}
+
+	for key, expectedVal := range expected {
+		if snapshot[key] != expectedVal {
+			t.Errorf("expected %s=%d, got %d", key, expectedVal, snapshot[key])
+		}
+	}
+}
+
+func TestResponse_EncodeHeaders_Allowed(t *testing.T) {
+	resp := &Response{
+		Allowed:    true,
+		Remaining:  50,
+		Limit:      100,
+		ResetAfter: 30 * time.Second,
+	}
+
+	headers := resp.EncodeHeaders()
+
+	if headers["X-RateLimit-Limit"] != "100" {
+		t.Errorf("unexpected limit header: %s", headers["X-RateLimit-Limit"])
+	}
+	if headers["X-RateLimit-Remaining"] != "50" {
+		t.Errorf("unexpected remaining header: %s", headers["X-RateLimit-Remaining"])
+	}
+	// Retry-After should not be set when allowed
+	if _, ok := headers["Retry-After"]; ok {
+		t.Error("Retry-After should not be set when request is allowed")
+	}
+}
+
+func TestDefaultLimiterConfig_Values(t *testing.T) {
+	config := DefaultLimiterConfig()
+
+	if config.Algorithm != AlgorithmTokenBucket {
+		t.Errorf("expected token_bucket, got %s", config.Algorithm)
+	}
+	if config.Scope != ScopePerClient {
+		t.Errorf("expected per_client, got %s", config.Scope)
+	}
+	if config.RequestsPerSecond != 100 {
+		t.Errorf("expected 100 RPS, got %f", config.RequestsPerSecond)
+	}
+	if config.BurstSize != 200 {
+		t.Errorf("expected burst 200, got %d", config.BurstSize)
+	}
+	if config.WindowSize != time.Minute {
+		t.Errorf("expected 1 minute window, got %v", config.WindowSize)
+	}
+	if config.CleanupInterval != time.Minute {
+		t.Errorf("expected 1 minute cleanup, got %v", config.CleanupInterval)
+	}
+	if config.SyncInterval != 100*time.Millisecond {
+		t.Errorf("expected 100ms sync, got %v", config.SyncInterval)
+	}
+}
+
+func TestLimiter_CleanupOldEntries(t *testing.T) {
+	config := DefaultLimiterConfig()
+	config.WindowSize = 10 * time.Millisecond
+	config.CleanupInterval = 5 * time.Millisecond
+
+	limiter := NewLimiter(config)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	req := &Request{ClientIP: "127.0.0.1"}
+
+	// Create some state
+	limiter.Allow(ctx, req)
+
+	// Verify state exists
+	key := config.KeyExtractor(req)
+	if _, ok := limiter.localState.Load(key); !ok {
+		t.Fatal("state should exist after request")
+	}
+
+	// Start the limiter to run cleanup loop
+	limiter.Start(ctx)
+	defer limiter.Stop()
+
+	// Wait long enough for cleanup to run
+	time.Sleep(50 * time.Millisecond)
+
+	// State should be cleaned up (2x window size = 20ms has passed)
+	if _, ok := limiter.localState.Load(key); ok {
+		t.Error("old state should be cleaned up")
+	}
+}
+
+func TestMax(t *testing.T) {
+	tests := []struct {
+		a, b, expected int64
+	}{
+		{1, 2, 2},
+		{2, 1, 2},
+		{0, 0, 0},
+		{-1, 1, 1},
+		{100, 100, 100},
+	}
+
+	for _, tt := range tests {
+		result := max(tt.a, tt.b)
+		if result != tt.expected {
+			t.Errorf("max(%d, %d) = %d, expected %d", tt.a, tt.b, result, tt.expected)
+		}
+	}
+}

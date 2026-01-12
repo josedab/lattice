@@ -614,6 +614,431 @@ func TestWriteFrame_LengthVariations(t *testing.T) {
 	}
 }
 
+func TestHandler_Upgrade_WildcardOrigin(t *testing.T) {
+	h := NewHandler(&Config{
+		AllowedOrigins: []string{"*"},
+	})
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/ws", nil)
+	r.Header.Set(HeaderUpgrade, "websocket")
+	r.Header.Set(HeaderConnection, "Upgrade")
+	r.Header.Set(HeaderSecWebSocketKey, "dGhlIHNhbXBsZSBub25jZQ==")
+	r.Header.Set(HeaderSecWebSocketVersion, "13")
+	r.Header.Set("Origin", "https://any-origin.com")
+
+	// Can't fully upgrade without hijacker, but origin check should pass
+	_, err := h.Upgrade(w, r)
+	// Error will be hijacking not supported, not origin error
+	if err == nil {
+		t.Error("expected error (hijacking not supported)")
+	}
+	if strings.Contains(err.Error(), "origin") {
+		t.Errorf("origin should be allowed with wildcard, got: %v", err)
+	}
+}
+
+func TestHandler_Upgrade_AllowedOrigin(t *testing.T) {
+	h := NewHandler(&Config{
+		AllowedOrigins: []string{"https://allowed.com"},
+	})
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/ws", nil)
+	r.Header.Set(HeaderUpgrade, "websocket")
+	r.Header.Set(HeaderConnection, "Upgrade")
+	r.Header.Set(HeaderSecWebSocketKey, "dGhlIHNhbXBsZSBub25jZQ==")
+	r.Header.Set(HeaderSecWebSocketVersion, "13")
+	r.Header.Set("Origin", "https://allowed.com")
+
+	// Can't fully upgrade without hijacker, but origin check should pass
+	_, err := h.Upgrade(w, r)
+	// Error will be hijacking not supported, not origin error
+	if err == nil {
+		t.Error("expected error (hijacking not supported)")
+	}
+	if strings.Contains(err.Error(), "origin") {
+		t.Errorf("origin should be allowed, got: %v", err)
+	}
+}
+
+func TestReadFrame_SmallPayload(t *testing.T) {
+	// Create a simple frame: FIN=1, Opcode=1 (text), unmasked, 5 byte payload
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	handler := NewHandler(&Config{MaxMessageSize: 1024})
+	conn := &Conn{
+		conn:    server,
+		bufrw:   bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server)),
+		config:  handler.config,
+		handler: handler,
+	}
+
+	// Write frame data from client side
+	go func() {
+		// FIN=1, Opcode=1 (text)
+		client.Write([]byte{0x81})
+		// Payload length = 5, unmasked
+		client.Write([]byte{0x05})
+		// Payload "hello"
+		client.Write([]byte("hello"))
+	}()
+
+	frame, err := conn.readFrame()
+	if err != nil {
+		t.Fatalf("readFrame error: %v", err)
+	}
+
+	if !frame.Fin {
+		t.Error("expected FIN to be true")
+	}
+	if frame.Opcode != 1 {
+		t.Errorf("expected opcode 1, got %d", frame.Opcode)
+	}
+	if string(frame.Payload) != "hello" {
+		t.Errorf("expected payload 'hello', got %q", frame.Payload)
+	}
+}
+
+func TestReadFrame_MaskedPayload(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	handler := NewHandler(&Config{MaxMessageSize: 1024})
+	conn := &Conn{
+		conn:    server,
+		bufrw:   bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server)),
+		config:  handler.config,
+		handler: handler,
+	}
+
+	// Write masked frame data from client side
+	go func() {
+		// FIN=1, Opcode=1 (text)
+		client.Write([]byte{0x81})
+		// Payload length = 5, masked (0x80)
+		client.Write([]byte{0x85})
+		// Mask key
+		mask := []byte{0x01, 0x02, 0x03, 0x04}
+		client.Write(mask)
+		// Payload "hello" XOR with mask
+		payload := []byte("hello")
+		masked := make([]byte, len(payload))
+		for i, b := range payload {
+			masked[i] = b ^ mask[i%4]
+		}
+		client.Write(masked)
+	}()
+
+	frame, err := conn.readFrame()
+	if err != nil {
+		t.Fatalf("readFrame error: %v", err)
+	}
+
+	if string(frame.Payload) != "hello" {
+		t.Errorf("expected unmasked payload 'hello', got %q", frame.Payload)
+	}
+}
+
+func TestReadFrame_ExtendedLength126(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	handler := NewHandler(&Config{MaxMessageSize: 65536})
+	conn := &Conn{
+		conn:    server,
+		bufrw:   bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server)),
+		config:  handler.config,
+		handler: handler,
+	}
+
+	payloadLen := 200 // > 125, uses 126 extended length
+	payload := strings.Repeat("a", payloadLen)
+
+	go func() {
+		// FIN=1, Opcode=1
+		client.Write([]byte{0x81})
+		// Length marker = 126, then 2 bytes for actual length
+		client.Write([]byte{126, byte(payloadLen >> 8), byte(payloadLen)})
+		client.Write([]byte(payload))
+	}()
+
+	frame, err := conn.readFrame()
+	if err != nil {
+		t.Fatalf("readFrame error: %v", err)
+	}
+
+	if len(frame.Payload) != payloadLen {
+		t.Errorf("expected payload length %d, got %d", payloadLen, len(frame.Payload))
+	}
+}
+
+func TestReadFrame_MessageTooLarge(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	handler := NewHandler(&Config{MaxMessageSize: 100})
+	conn := &Conn{
+		conn:    server,
+		bufrw:   bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server)),
+		config:  handler.config,
+		handler: handler,
+	}
+
+	go func() {
+		// FIN=1, Opcode=1
+		client.Write([]byte{0x81})
+		// Length = 200 (> MaxMessageSize of 100), uses extended length
+		client.Write([]byte{126, 0x00, 0xC8}) // 200
+		// Don't bother writing payload since we should error
+	}()
+
+	_, err := conn.readFrame()
+	if err != ErrMessageTooLarge {
+		t.Errorf("expected ErrMessageTooLarge, got %v", err)
+	}
+}
+
+func TestHandleCloseFrame(t *testing.T) {
+	tests := []struct {
+		name           string
+		payload        []byte
+		expectedCode   int
+		expectedReason string
+	}{
+		{
+			name:           "empty payload",
+			payload:        nil,
+			expectedCode:   1000,
+			expectedReason: "",
+		},
+		{
+			name:           "just code",
+			payload:        []byte{0x03, 0xE8}, // 1000
+			expectedCode:   1000,
+			expectedReason: "",
+		},
+		{
+			name:           "code and reason",
+			payload:        append([]byte{0x03, 0xE9}, []byte("going away")...), // 1001
+			expectedCode:   1001,
+			expectedReason: "going away",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server, client := net.Pipe()
+
+			handler := NewHandler(nil)
+			conn := &Conn{
+				conn:    server,
+				bufrw:   bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server)),
+				config:  handler.config,
+				handler: handler,
+			}
+
+			// Consume close response in background
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				buf := make([]byte, 1024)
+				for {
+					_, err := client.Read(buf)
+					if err != nil {
+						return
+					}
+				}
+			}()
+
+			frame := &Frame{Payload: tt.payload}
+			conn.handleCloseFrame(frame)
+
+			if conn.closeCode != tt.expectedCode {
+				t.Errorf("expected close code %d, got %d", tt.expectedCode, conn.closeCode)
+			}
+			if conn.closeReason != tt.expectedReason {
+				t.Errorf("expected close reason %q, got %q", tt.expectedReason, conn.closeReason)
+			}
+
+			server.Close()
+			client.Close()
+			<-done
+		})
+	}
+}
+
+func TestHandlePingFrame(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	handler := NewHandler(nil)
+	conn := &Conn{
+		conn:    server,
+		bufrw:   bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server)),
+		config:  handler.config,
+		handler: handler,
+	}
+
+	// Consume pong response in background
+	gotPong := make(chan []byte)
+	go func() {
+		buf := make([]byte, 1024)
+		n, _ := client.Read(buf)
+		gotPong <- buf[:n]
+	}()
+
+	frame := &Frame{Payload: []byte("ping data")}
+	conn.handlePingFrame(frame)
+
+	// Should receive pong with same payload
+	pongData := <-gotPong
+	// Check pong frame (opcode should be 0x8A for pong)
+	if len(pongData) > 0 && pongData[0]&0x0F != 10 {
+		t.Errorf("expected pong opcode 10, got %d", pongData[0]&0x0F)
+	}
+}
+
+func TestReadMessage_ControlFrames(t *testing.T) {
+	// Test reading ping message
+	server, client := net.Pipe()
+	defer server.Close()
+
+	handler := NewHandler(&Config{MaxMessageSize: 1024})
+	conn := &Conn{
+		conn:    server,
+		bufrw:   bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server)),
+		config:  handler.config,
+		handler: handler,
+	}
+
+	// Consume any responses in background
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			_, err := client.Read(buf)
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	// Write ping frame from client
+	go func() {
+		// FIN=1, Opcode=9 (ping)
+		client.Write([]byte{0x89})
+		// Length = 4
+		client.Write([]byte{0x04})
+		client.Write([]byte("ping"))
+	}()
+
+	msgType, data, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("ReadMessage error: %v", err)
+	}
+
+	if msgType != PingMessage {
+		t.Errorf("expected PingMessage, got %v", msgType)
+	}
+	if string(data) != "ping" {
+		t.Errorf("expected 'ping', got %q", data)
+	}
+
+	client.Close()
+}
+
+func TestReadMessage_PongFrame(t *testing.T) {
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	handler := NewHandler(&Config{MaxMessageSize: 1024})
+	conn := &Conn{
+		conn:    server,
+		bufrw:   bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server)),
+		config:  handler.config,
+		handler: handler,
+	}
+
+	// Write pong frame from client
+	go func() {
+		// FIN=1, Opcode=10 (pong)
+		client.Write([]byte{0x8A})
+		// Length = 4
+		client.Write([]byte{0x04})
+		client.Write([]byte("pong"))
+	}()
+
+	msgType, data, err := conn.ReadMessage()
+	if err != nil {
+		t.Fatalf("ReadMessage error: %v", err)
+	}
+
+	if msgType != PongMessage {
+		t.Errorf("expected PongMessage, got %v", msgType)
+	}
+	if string(data) != "pong" {
+		t.Errorf("expected 'pong', got %q", data)
+	}
+}
+
+func TestWriteFrame_LargePayload(t *testing.T) {
+	server, client := net.Pipe()
+
+	handler := NewHandler(nil)
+	conn := &Conn{
+		conn:    server,
+		bufrw:   bufio.NewReadWriter(bufio.NewReader(server), bufio.NewWriter(server)),
+		config:  handler.config,
+		handler: handler,
+	}
+
+	// Large payload that requires 8-byte extended length (>65535)
+	payloadSize := 70000
+	payload := strings.Repeat("x", payloadSize)
+
+	// Consume data from client side in background
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		buf := make([]byte, 8192)
+		for {
+			_, err := client.Read(buf)
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- conn.WriteMessage(BinaryMessage, []byte(payload))
+		server.Close()
+	}()
+
+	if err := <-done; err != nil {
+		t.Errorf("WriteMessage error: %v", err)
+	}
+
+	client.Close()
+	<-readerDone
+}
+
+func TestDefaultConfig_AllFields(t *testing.T) {
+	cfg := DefaultConfig()
+
+	if cfg.PongTimeout != 10*time.Second {
+		t.Errorf("unexpected pong timeout: %v", cfg.PongTimeout)
+	}
+	if cfg.AllowedOrigins != nil {
+		t.Errorf("expected nil allowed origins, got %v", cfg.AllowedOrigins)
+	}
+}
+
 // Benchmark tests
 func BenchmarkIsWebSocketRequest(b *testing.B) {
 	req := httptest.NewRequest("GET", "/ws", nil)

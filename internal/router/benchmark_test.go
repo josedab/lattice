@@ -171,3 +171,151 @@ func BenchmarkRoute_Parallel(b *testing.B) {
 		}
 	})
 }
+
+// BenchmarkRouteRegexPath benchmarks regex path matching.
+func BenchmarkRouteRegexPath(b *testing.B) {
+	rt := NewRouteTable()
+	rt.Update([]*types.VirtualHost{
+		{
+			Name:    "bench",
+			Domains: []string{"*"},
+			Routes: []*types.RouteConfig{
+				{Name: "regex", Match: &types.RouteMatch{PathRegex: "^/api/v[0-9]+/users/[0-9]+$"}, Action: &types.RouteAction{Cluster: "users"}},
+			},
+		},
+	})
+
+	req := httptest.NewRequest("GET", "/api/v1/users/12345", nil)
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		rt.Route(req)
+	}
+}
+
+// BenchmarkRouteRegexPath_Complex benchmarks complex regex path matching.
+func BenchmarkRouteRegexPath_Complex(b *testing.B) {
+	rt := NewRouteTable()
+	rt.Update([]*types.VirtualHost{
+		{
+			Name:    "bench",
+			Domains: []string{"*"},
+			Routes: []*types.RouteConfig{
+				{Name: "regex", Match: &types.RouteMatch{PathRegex: "^/api/(users|products|orders)/[a-z0-9-]{36}/(details|summary)$"}, Action: &types.RouteAction{Cluster: "api"}},
+			},
+		},
+	})
+
+	req := httptest.NewRequest("GET", "/api/users/550e8400-e29b-41d4-a716-446655440000/details", nil)
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		rt.Route(req)
+	}
+}
+
+// BenchmarkRouteRegexPath_Parallel benchmarks concurrent regex path matching.
+func BenchmarkRouteRegexPath_Parallel(b *testing.B) {
+	rt := NewRouteTable()
+	rt.Update([]*types.VirtualHost{
+		{
+			Name:    "bench",
+			Domains: []string{"*"},
+			Routes: []*types.RouteConfig{
+				{Name: "regex", Match: &types.RouteMatch{PathRegex: "^/api/v[0-9]+/users/[0-9]+$"}, Action: &types.RouteAction{Cluster: "users"}},
+			},
+		},
+	})
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	b.RunParallel(func(pb *testing.PB) {
+		req := httptest.NewRequest("GET", "/api/v1/users/12345", nil)
+		for pb.Next() {
+			rt.Route(req)
+		}
+	})
+}
+
+// BenchmarkRoute_PrefixVsRegex compares prefix and regex performance.
+func BenchmarkRoute_PrefixVsRegex(b *testing.B) {
+	b.Run("Prefix", func(b *testing.B) {
+		rt := NewRouteTable()
+		rt.Update([]*types.VirtualHost{
+			{
+				Name:    "bench",
+				Domains: []string{"*"},
+				Routes: []*types.RouteConfig{
+					{Name: "prefix", Match: &types.RouteMatch{PathPrefix: "/api/v1/users/"}, Action: &types.RouteAction{Cluster: "users"}},
+				},
+			},
+		})
+
+		req := httptest.NewRequest("GET", "/api/v1/users/12345", nil)
+
+		b.ResetTimer()
+		b.ReportAllocs()
+
+		for i := 0; i < b.N; i++ {
+			rt.Route(req)
+		}
+	})
+
+	b.Run("Regex", func(b *testing.B) {
+		rt := NewRouteTable()
+		rt.Update([]*types.VirtualHost{
+			{
+				Name:    "bench",
+				Domains: []string{"*"},
+				Routes: []*types.RouteConfig{
+					{Name: "regex", Match: &types.RouteMatch{PathRegex: "^/api/v1/users/[0-9]+$"}, Action: &types.RouteAction{Cluster: "users"}},
+				},
+			},
+		})
+
+		req := httptest.NewRequest("GET", "/api/v1/users/12345", nil)
+
+		b.ResetTimer()
+		b.ReportAllocs()
+
+		for i := 0; i < b.N; i++ {
+			rt.Route(req)
+		}
+	})
+}
+
+// BenchmarkRouteHeaderRegex benchmarks regex header matching.
+func BenchmarkRouteHeaderRegex(b *testing.B) {
+	rt := NewRouteTable()
+	rt.Update([]*types.VirtualHost{
+		{
+			Name:    "bench",
+			Domains: []string{"*"},
+			Routes: []*types.RouteConfig{
+				{
+					Name: "header-regex",
+					Match: &types.RouteMatch{
+						PathPrefix:  "/api/",
+						HeaderRegex: map[string]string{"X-Request-ID": "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"},
+					},
+					Action: &types.RouteAction{Cluster: "api"},
+				},
+			},
+		},
+	})
+
+	req := httptest.NewRequest("GET", "/api/users", nil)
+	req.Header.Set("X-Request-ID", "550e8400-e29b-41d4-a716-446655440000")
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		rt.Route(req)
+	}
+}

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -180,38 +181,7 @@ static_resources:
 				}
 			},
 		},
-		{
-			name: "config with TLS",
-			yaml: `
-node:
-  id: test-node
-static_resources:
-  listeners:
-    - name: https
-      port: 443
-      filter_chains:
-        - name: tls
-          tls:
-            cert_file: /etc/certs/cert.pem
-            key_file: /etc/certs/key.pem
-            ca_file: /etc/certs/ca.pem
-            require_client_cert: true
-            min_version: "TLS1.2"
-`,
-			wantErr: false,
-			check: func(t *testing.T, cfg *Config) {
-				fc := cfg.StaticResources.Listeners[0].FilterChains[0]
-				if fc.TLS == nil {
-					t.Fatal("expected TLS config")
-				}
-				if fc.TLS.CertFile != "/etc/certs/cert.pem" {
-					t.Errorf("expected cert_file, got %s", fc.TLS.CertFile)
-				}
-				if !fc.TLS.RequireClientCert {
-					t.Error("expected require_client_cert true")
-				}
-			},
-		},
+		// Note: TLS config with file validation is tested separately in TestParseTLSWithFiles
 		{
 			name: "config with tracing",
 			yaml: `
@@ -943,4 +913,392 @@ func TestNewSecretResolverFromConfig(t *testing.T) {
 			t.Error("expected EnvSecretResolver for empty priority")
 		}
 	})
+}
+
+// Tests for enhanced validation
+
+func TestParseTLSWithFiles(t *testing.T) {
+	tmpDir := t.TempDir()
+	certFile := filepath.Join(tmpDir, "cert.pem")
+	keyFile := filepath.Join(tmpDir, "key.pem")
+	caFile := filepath.Join(tmpDir, "ca.pem")
+
+	// Create temp certificate files
+	for _, f := range []string{certFile, keyFile, caFile} {
+		if err := os.WriteFile(f, []byte("test content"), 0600); err != nil {
+			t.Fatalf("failed to write file: %v", err)
+		}
+	}
+
+	yamlContent := `
+node:
+  id: test-node
+static_resources:
+  listeners:
+    - name: https
+      port: 443
+      filter_chains:
+        - name: tls
+          tls:
+            cert_file: %s
+            key_file: %s
+            ca_file: %s
+            require_client_cert: true
+            min_version: "1.2"
+`
+	yaml := fmt.Sprintf(yamlContent, certFile, keyFile, caFile)
+
+	cfg, err := Parse([]byte(yaml))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	fc := cfg.StaticResources.Listeners[0].FilterChains[0]
+	if fc.TLS == nil {
+		t.Fatal("expected TLS config")
+	}
+	if fc.TLS.CertFile != certFile {
+		t.Errorf("expected cert_file %s, got %s", certFile, fc.TLS.CertFile)
+	}
+	if !fc.TLS.RequireClientCert {
+		t.Error("expected require_client_cert true")
+	}
+}
+
+func TestValidateTLSConfig(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	t.Run("cert_file does not exist", func(t *testing.T) {
+		tls := &TLSConfig{
+			CertFile: "/nonexistent/cert.pem",
+			KeyFile:  "/nonexistent/key.pem",
+		}
+		err := validateTLSConfig(tls, "test")
+		if err == nil {
+			t.Error("expected error for nonexistent cert_file")
+		}
+		if err != nil && !contains(err.Error(), "cert_file does not exist") {
+			t.Errorf("expected cert_file error, got: %v", err)
+		}
+	})
+
+	t.Run("key_file does not exist", func(t *testing.T) {
+		certFile := filepath.Join(tmpDir, "cert.pem")
+		os.WriteFile(certFile, []byte("test"), 0600)
+
+		tls := &TLSConfig{
+			CertFile: certFile,
+			KeyFile:  "/nonexistent/key.pem",
+		}
+		err := validateTLSConfig(tls, "test")
+		if err == nil {
+			t.Error("expected error for nonexistent key_file")
+		}
+	})
+
+	t.Run("ca_file does not exist", func(t *testing.T) {
+		certFile := filepath.Join(tmpDir, "cert2.pem")
+		keyFile := filepath.Join(tmpDir, "key2.pem")
+		os.WriteFile(certFile, []byte("test"), 0600)
+		os.WriteFile(keyFile, []byte("test"), 0600)
+
+		tls := &TLSConfig{
+			CertFile: certFile,
+			KeyFile:  keyFile,
+			CAFile:   "/nonexistent/ca.pem",
+		}
+		err := validateTLSConfig(tls, "test")
+		if err == nil {
+			t.Error("expected error for nonexistent ca_file")
+		}
+	})
+
+	t.Run("cert without key", func(t *testing.T) {
+		certFile := filepath.Join(tmpDir, "cert3.pem")
+		os.WriteFile(certFile, []byte("test"), 0600)
+
+		tls := &TLSConfig{
+			CertFile: certFile,
+		}
+		err := validateTLSConfig(tls, "test")
+		if err == nil {
+			t.Error("expected error when cert_file provided without key_file")
+		}
+	})
+
+	t.Run("key without cert", func(t *testing.T) {
+		keyFile := filepath.Join(tmpDir, "key3.pem")
+		os.WriteFile(keyFile, []byte("test"), 0600)
+
+		tls := &TLSConfig{
+			KeyFile: keyFile,
+		}
+		err := validateTLSConfig(tls, "test")
+		if err == nil {
+			t.Error("expected error when key_file provided without cert_file")
+		}
+	})
+
+	t.Run("invalid min_version", func(t *testing.T) {
+		tls := &TLSConfig{
+			MinVersion: "invalid",
+		}
+		err := validateTLSConfig(tls, "test")
+		if err == nil {
+			t.Error("expected error for invalid min_version")
+		}
+	})
+
+	t.Run("valid min_versions", func(t *testing.T) {
+		for _, v := range []string{"1.0", "1.1", "1.2", "1.3"} {
+			tls := &TLSConfig{
+				MinVersion: v,
+			}
+			err := validateTLSConfig(tls, "test")
+			if err != nil {
+				t.Errorf("expected no error for min_version %s, got: %v", v, err)
+			}
+		}
+	})
+
+	t.Run("valid config with all files", func(t *testing.T) {
+		certFile := filepath.Join(tmpDir, "valid_cert.pem")
+		keyFile := filepath.Join(tmpDir, "valid_key.pem")
+		caFile := filepath.Join(tmpDir, "valid_ca.pem")
+		for _, f := range []string{certFile, keyFile, caFile} {
+			os.WriteFile(f, []byte("test"), 0600)
+		}
+
+		tls := &TLSConfig{
+			CertFile:   certFile,
+			KeyFile:    keyFile,
+			CAFile:     caFile,
+			MinVersion: "1.2",
+		}
+		err := validateTLSConfig(tls, "test")
+		if err != nil {
+			t.Errorf("expected no error, got: %v", err)
+		}
+	})
+}
+
+func TestValidateHealthCheck(t *testing.T) {
+	t.Run("negative timeout", func(t *testing.T) {
+		hc := &HealthCheckConfig{
+			Timeout: -1 * time.Second,
+		}
+		err := validateHealthCheck(hc, "test")
+		if err == nil {
+			t.Error("expected error for negative timeout")
+		}
+	})
+
+	t.Run("negative interval", func(t *testing.T) {
+		hc := &HealthCheckConfig{
+			Interval: -1 * time.Second,
+		}
+		err := validateHealthCheck(hc, "test")
+		if err == nil {
+			t.Error("expected error for negative interval")
+		}
+	})
+
+	t.Run("timeout exceeds interval", func(t *testing.T) {
+		hc := &HealthCheckConfig{
+			Timeout:  10 * time.Second,
+			Interval: 5 * time.Second,
+		}
+		err := validateHealthCheck(hc, "test")
+		if err == nil {
+			t.Error("expected error when timeout exceeds interval")
+		}
+	})
+
+	t.Run("multiple health check types", func(t *testing.T) {
+		hc := &HealthCheckConfig{
+			HTTP: &HTTPCheckConfig{Path: "/health"},
+			GRPC: &GRPCCheckConfig{ServiceName: "test"},
+		}
+		err := validateHealthCheck(hc, "test")
+		if err == nil {
+			t.Error("expected error for multiple health check types")
+		}
+	})
+
+	t.Run("valid health check", func(t *testing.T) {
+		hc := &HealthCheckConfig{
+			Timeout:  5 * time.Second,
+			Interval: 10 * time.Second,
+			HTTP:     &HTTPCheckConfig{Path: "/health"},
+		}
+		err := validateHealthCheck(hc, "test")
+		if err != nil {
+			t.Errorf("expected no error, got: %v", err)
+		}
+	})
+}
+
+func TestValidateCircuitBreaker(t *testing.T) {
+	t.Run("all zeros", func(t *testing.T) {
+		cb := &CircuitBreakerConfig{
+			MaxConnections:     0,
+			MaxPendingRequests: 0,
+			MaxRequests:        0,
+			MaxRetries:         0,
+		}
+		err := validateCircuitBreaker(cb, "test")
+		if err == nil {
+			t.Error("expected error when all limits are zero")
+		}
+	})
+
+	t.Run("valid with one limit", func(t *testing.T) {
+		cb := &CircuitBreakerConfig{
+			MaxConnections: 100,
+		}
+		err := validateCircuitBreaker(cb, "test")
+		if err != nil {
+			t.Errorf("expected no error, got: %v", err)
+		}
+	})
+}
+
+func TestValidateEndpoint(t *testing.T) {
+	t.Run("missing address", func(t *testing.T) {
+		ep := &EndpointConfig{
+			Port: 8080,
+		}
+		err := validateEndpoint(ep, "test")
+		if err == nil {
+			t.Error("expected error for missing address")
+		}
+	})
+
+	t.Run("missing port", func(t *testing.T) {
+		ep := &EndpointConfig{
+			Address: "127.0.0.1",
+		}
+		err := validateEndpoint(ep, "test")
+		if err == nil {
+			t.Error("expected error for missing port")
+		}
+	})
+
+	t.Run("valid endpoint", func(t *testing.T) {
+		ep := &EndpointConfig{
+			Address: "127.0.0.1",
+			Port:    8080,
+			Weight:  100,
+		}
+		err := validateEndpoint(ep, "test")
+		if err != nil {
+			t.Errorf("expected no error, got: %v", err)
+		}
+	})
+
+	t.Run("zero weight is valid", func(t *testing.T) {
+		ep := &EndpointConfig{
+			Address: "127.0.0.1",
+			Port:    8080,
+			Weight:  0,
+		}
+		err := validateEndpoint(ep, "test")
+		if err != nil {
+			t.Errorf("expected no error for zero weight, got: %v", err)
+		}
+	})
+}
+
+func TestValidateTracing(t *testing.T) {
+	t.Run("negative sample rate", func(t *testing.T) {
+		tr := &TracingConfig{
+			SampleRate: -0.1,
+		}
+		err := validateTracing(tr)
+		if err == nil {
+			t.Error("expected error for negative sample rate")
+		}
+	})
+
+	t.Run("sample rate above 1", func(t *testing.T) {
+		tr := &TracingConfig{
+			SampleRate: 1.5,
+		}
+		err := validateTracing(tr)
+		if err == nil {
+			t.Error("expected error for sample rate above 1")
+		}
+	})
+
+	t.Run("valid sample rates", func(t *testing.T) {
+		for _, rate := range []float64{0, 0.5, 1} {
+			tr := &TracingConfig{
+				SampleRate: rate,
+			}
+			err := validateTracing(tr)
+			if err != nil {
+				t.Errorf("expected no error for sample rate %v, got: %v", rate, err)
+			}
+		}
+	})
+}
+
+func TestValidateEndpointInCluster(t *testing.T) {
+	yaml := `
+node:
+  id: test-node
+static_resources:
+  clusters:
+    - name: backend
+      load_assignment:
+        endpoints:
+          - address: ""
+            port: 8080
+`
+	_, err := Parse([]byte(yaml))
+	if err == nil {
+		t.Error("expected error for empty endpoint address")
+	}
+}
+
+func TestValidateNegativeConnectTimeout(t *testing.T) {
+	yaml := `
+node:
+  id: test-node
+static_resources:
+  clusters:
+    - name: backend
+      connect_timeout: -5s
+`
+	_, err := Parse([]byte(yaml))
+	if err == nil {
+		t.Error("expected error for negative connect_timeout")
+	}
+}
+
+func TestValidateInvalidTracingSampleRate(t *testing.T) {
+	yaml := `
+node:
+  id: test-node
+tracing:
+  sample_rate: 2.0
+`
+	_, err := Parse([]byte(yaml))
+	if err == nil {
+		t.Error("expected error for invalid sample_rate")
+	}
+}
+
+// Helper function
+func contains(s, substr string) bool {
+	return len(s) >= len(substr) && (s == substr || len(s) > 0 && containsImpl(s, substr))
+}
+
+func containsImpl(s, substr string) bool {
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if s[i:i+len(substr)] == substr {
+			return true
+		}
+	}
+	return false
 }

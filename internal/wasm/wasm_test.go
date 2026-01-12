@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lattice-proxy/lattice/internal/observability"
 	"github.com/lattice-proxy/lattice/pkg/types"
+	"github.com/tetratelabs/wazero/api"
 )
 
 // TestPluginContext tests the plugin context functionality.
@@ -62,20 +64,24 @@ func TestPluginContextModification(t *testing.T) {
 
 // TestSharedData tests the shared data store.
 func TestSharedData(t *testing.T) {
-	// Reset shared data for test isolation
-	sharedDataStore.mu.Lock()
-	sharedDataStore.data = make(map[string][]byte)
-	sharedDataStore.mu.Unlock()
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	sd := runtime.SharedData()
 
 	// Set some data
-	sharedDataStore.mu.Lock()
-	sharedDataStore.data["test-key"] = []byte("test-value")
-	sharedDataStore.mu.Unlock()
+	sd.mu.Lock()
+	sd.data["test-key"] = []byte("test-value")
+	sd.mu.Unlock()
 
 	// Read it back
-	sharedDataStore.mu.RLock()
-	val, ok := sharedDataStore.data["test-key"]
-	sharedDataStore.mu.RUnlock()
+	sd.mu.RLock()
+	val, ok := sd.data["test-key"]
+	sd.mu.RUnlock()
 
 	if !ok {
 		t.Fatal("expected to find test-key")
@@ -83,6 +89,16 @@ func TestSharedData(t *testing.T) {
 
 	if string(val) != "test-value" {
 		t.Errorf("expected test-value, got %s", string(val))
+	}
+
+	// Test clear
+	runtime.ClearSharedData()
+	sd.mu.RLock()
+	_, ok = sd.data["test-key"]
+	sd.mu.RUnlock()
+
+	if ok {
+		t.Error("expected key to be cleared after ClearSharedData")
 	}
 }
 
@@ -500,10 +516,14 @@ func TestInstancePool(t *testing.T) {
 
 // TestSharedDataConcurrency tests concurrent access to shared data.
 func TestSharedDataConcurrency(t *testing.T) {
-	// Reset shared data for test isolation
-	sharedDataStore.mu.Lock()
-	sharedDataStore.data = make(map[string][]byte)
-	sharedDataStore.mu.Unlock()
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	sd := runtime.SharedData()
 
 	var wg sync.WaitGroup
 	numGoroutines := 100
@@ -517,9 +537,9 @@ func TestSharedDataConcurrency(t *testing.T) {
 			for j := 0; j < numOps; j++ {
 				key := "key"
 				value := []byte("value")
-				sharedDataStore.mu.Lock()
-				sharedDataStore.data[key] = value
-				sharedDataStore.mu.Unlock()
+				sd.mu.Lock()
+				sd.data[key] = value
+				sd.mu.Unlock()
 			}
 		}(i)
 	}
@@ -531,9 +551,9 @@ func TestSharedDataConcurrency(t *testing.T) {
 			defer wg.Done()
 			for j := 0; j < numOps; j++ {
 				key := "key"
-				sharedDataStore.mu.RLock()
-				_ = sharedDataStore.data[key]
-				sharedDataStore.mu.RUnlock()
+				sd.mu.RLock()
+				_ = sd.data[key]
+				sd.mu.RUnlock()
 			}
 		}(i)
 	}
@@ -547,6 +567,111 @@ func TestPluginContextNilCheck(t *testing.T) {
 	pc := GetPluginContext(ctx)
 	if pc != nil {
 		t.Error("expected nil plugin context from empty context")
+	}
+}
+
+// TestSharedDataIsolation tests that different runtimes have isolated shared data.
+func TestSharedDataIsolation(t *testing.T) {
+	ctx := context.Background()
+
+	// Create two runtimes
+	runtime1, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime 1 failed: %v", err)
+	}
+	defer runtime1.Close()
+
+	runtime2, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime 2 failed: %v", err)
+	}
+	defer runtime2.Close()
+
+	// Set data in runtime1
+	sd1 := runtime1.SharedData()
+	sd1.mu.Lock()
+	sd1.data["test-key"] = []byte("value-from-runtime1")
+	sd1.mu.Unlock()
+
+	// Set different data in runtime2
+	sd2 := runtime2.SharedData()
+	sd2.mu.Lock()
+	sd2.data["test-key"] = []byte("value-from-runtime2")
+	sd2.mu.Unlock()
+
+	// Verify data is isolated
+	sd1.mu.RLock()
+	val1 := sd1.data["test-key"]
+	sd1.mu.RUnlock()
+
+	sd2.mu.RLock()
+	val2 := sd2.data["test-key"]
+	sd2.mu.RUnlock()
+
+	if string(val1) != "value-from-runtime1" {
+		t.Errorf("runtime1 should have its own value, got %s", string(val1))
+	}
+
+	if string(val2) != "value-from-runtime2" {
+		t.Errorf("runtime2 should have its own value, got %s", string(val2))
+	}
+
+	// Verify clearing one runtime doesn't affect another
+	runtime1.ClearSharedData()
+
+	sd1.mu.RLock()
+	_, ok := sd1.data["test-key"]
+	sd1.mu.RUnlock()
+
+	if ok {
+		t.Error("runtime1 data should be cleared")
+	}
+
+	sd2.mu.RLock()
+	val2After := sd2.data["test-key"]
+	sd2.mu.RUnlock()
+
+	if string(val2After) != "value-from-runtime2" {
+		t.Errorf("runtime2 data should be unaffected, got %s", string(val2After))
+	}
+}
+
+// TestWithSharedDataContext tests the WithSharedData context function.
+func TestWithSharedDataContext(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	sd := runtime.SharedData()
+	sd.mu.Lock()
+	sd.data["context-key"] = []byte("context-value")
+	sd.mu.Unlock()
+
+	// Create context with shared data
+	ctxWithSD := WithSharedData(ctx, sd)
+
+	// Verify getSharedData returns the runtime's shared data
+	retrievedSD := getSharedData(ctxWithSD)
+	if retrievedSD != sd {
+		t.Error("expected getSharedData to return runtime's shared data")
+	}
+
+	// Verify data is accessible
+	retrievedSD.mu.RLock()
+	val, ok := retrievedSD.data["context-key"]
+	retrievedSD.mu.RUnlock()
+
+	if !ok || string(val) != "context-value" {
+		t.Errorf("expected context-value, got %s", string(val))
+	}
+
+	// Verify fallback to global when no shared data in context
+	globalFallback := getSharedData(context.Background())
+	if globalFallback != sharedDataStore {
+		t.Error("expected fallback to global sharedDataStore")
 	}
 }
 
@@ -937,19 +1062,25 @@ func TestPluginContextRequestBody(t *testing.T) {
 
 // BenchmarkSharedDataAccess benchmarks shared data access.
 func BenchmarkSharedDataAccess(b *testing.B) {
-	// Reset shared data for test isolation
-	sharedDataStore.mu.Lock()
-	sharedDataStore.data = make(map[string][]byte)
-	sharedDataStore.data["bench-key"] = []byte("bench-value")
-	sharedDataStore.mu.Unlock()
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		b.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	sd := runtime.SharedData()
+	sd.mu.Lock()
+	sd.data["bench-key"] = []byte("bench-value")
+	sd.mu.Unlock()
 
 	b.ResetTimer()
 	b.ReportAllocs()
 
 	for i := 0; i < b.N; i++ {
-		sharedDataStore.mu.RLock()
-		_ = sharedDataStore.data["bench-key"]
-		sharedDataStore.mu.RUnlock()
+		sd.mu.RLock()
+		_ = sd.data["bench-key"]
+		sd.mu.RUnlock()
 	}
 }
 
@@ -966,5 +1097,1222 @@ func BenchmarkPluginContextAllocation(b *testing.B) {
 			Config:          make(map[string]string, 5),
 		}
 		_ = pc
+	}
+}
+
+// TestRuntimeClearSharedData tests clearing shared data in runtime.
+func TestRuntimeClearSharedData(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Get shared data and set a value
+	sd := runtime.SharedData()
+	if sd == nil {
+		t.Fatal("expected SharedData to not be nil")
+	}
+
+	sd.mu.Lock()
+	sd.data["test-key"] = []byte("test-value")
+	sd.mu.Unlock()
+
+	// Verify value exists
+	sd.mu.RLock()
+	val, ok := sd.data["test-key"]
+	sd.mu.RUnlock()
+	if !ok || string(val) != "test-value" {
+		t.Errorf("expected to get test-value, got %v", val)
+	}
+
+	// Clear and verify
+	runtime.ClearSharedData()
+	sd.mu.RLock()
+	_, ok = sd.data["test-key"]
+	sd.mu.RUnlock()
+	if ok {
+		t.Error("expected key to be cleared")
+	}
+}
+
+// TestSharedDataOperations tests shared data operations.
+func TestSharedDataOperations(t *testing.T) {
+	sd := newSharedData()
+
+	// Test set and get via direct data access (same package)
+	sd.mu.Lock()
+	sd.data["key1"] = []byte("value1")
+	sd.mu.Unlock()
+
+	sd.mu.RLock()
+	val, ok := sd.data["key1"]
+	sd.mu.RUnlock()
+	if !ok {
+		t.Error("expected key1 to exist")
+	}
+	if string(val) != "value1" {
+		t.Errorf("expected value1, got %s", string(val))
+	}
+
+	// Test overwrite
+	sd.mu.Lock()
+	sd.data["key1"] = []byte("updated")
+	sd.mu.Unlock()
+
+	sd.mu.RLock()
+	val, ok = sd.data["key1"]
+	sd.mu.RUnlock()
+	if !ok {
+		t.Error("expected key1 to exist after overwrite")
+	}
+	if string(val) != "updated" {
+		t.Errorf("expected updated, got %s", string(val))
+	}
+
+	// Test missing key
+	sd.mu.RLock()
+	_, ok = sd.data["nonexistent"]
+	sd.mu.RUnlock()
+	if ok {
+		t.Error("expected nonexistent key to not exist")
+	}
+
+	// Test clear
+	sd.clear()
+	sd.mu.RLock()
+	_, ok = sd.data["key1"]
+	sd.mu.RUnlock()
+	if ok {
+		t.Error("expected key1 to not exist after clear")
+	}
+}
+
+// TestNewPluginManagerWithLogger tests plugin manager creation with logger.
+func TestNewPluginManagerWithLogger(t *testing.T) {
+	ctx := context.Background()
+	logger := observability.NewLogger(observability.LevelDebug)
+
+	pm, err := NewPluginManagerWithLogger(ctx, logger)
+	if err != nil {
+		t.Fatalf("NewPluginManagerWithLogger failed: %v", err)
+	}
+	defer pm.Close()
+
+	// Verify plugin manager was created correctly
+	plugins := pm.ListPlugins()
+	if plugins == nil {
+		t.Error("expected ListPlugins to return non-nil slice")
+	}
+}
+
+// TestNewPluginManagerWithNilLogger tests plugin manager creation with nil logger.
+func TestNewPluginManagerWithNilLogger(t *testing.T) {
+	ctx := context.Background()
+
+	pm, err := NewPluginManagerWithLogger(ctx, nil)
+	if err != nil {
+		t.Fatalf("NewPluginManagerWithLogger with nil logger failed: %v", err)
+	}
+	defer pm.Close()
+
+	// Should have default logger
+	plugins := pm.ListPlugins()
+	if plugins == nil {
+		t.Error("expected ListPlugins to return non-nil slice")
+	}
+}
+
+// TestRuntimeListModulesAfterLoad tests ListModules returns correct info.
+func TestRuntimeListModulesAfterLoad(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Initially empty
+	modules := runtime.ListModules()
+	if len(modules) != 0 {
+		t.Errorf("expected 0 modules initially, got %d", len(modules))
+	}
+}
+
+// TestPluginManagerListPluginsAfterOps tests ListPlugins returns correct info.
+func TestPluginManagerListPluginsAfterOps(t *testing.T) {
+	ctx := context.Background()
+	pm, err := NewPluginManager(ctx)
+	if err != nil {
+		t.Fatalf("NewPluginManager failed: %v", err)
+	}
+	defer pm.Close()
+
+	// Initially empty
+	plugins := pm.ListPlugins()
+	if len(plugins) != 0 {
+		t.Errorf("expected 0 plugins initially, got %d", len(plugins))
+	}
+}
+
+// TestWasmFilterFactoryWithConfig tests factory with plugin config.
+func TestWasmFilterFactoryWithConfig(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	factory := NewWasmFilterFactory(runtime)
+
+	// Test with name but missing module
+	_, err = factory.Create(map[string]any{
+		"name": "my-filter",
+	})
+	if err == nil {
+		t.Error("expected error when module not specified")
+	}
+
+	// Test with config section but missing module
+	_, err = factory.Create(map[string]any{
+		"name": "my-filter",
+		"config": map[string]any{
+			"key": "value",
+		},
+	})
+	if err == nil {
+		t.Error("expected error when module not specified")
+	}
+}
+
+// TestPluginContextShouldContinue tests plugin context ShouldContinue field.
+func TestPluginContextShouldContinue(t *testing.T) {
+	pc := &PluginContext{
+		ShouldContinue: true,
+	}
+
+	if !pc.ShouldContinue {
+		t.Error("expected ShouldContinue to be true")
+	}
+
+	pc.ShouldContinue = false
+	if pc.ShouldContinue {
+		t.Error("expected ShouldContinue to be false after setting")
+	}
+}
+
+// TestPluginContextResponseStatus tests plugin context ResponseStatus field.
+func TestPluginContextResponseStatus(t *testing.T) {
+	pc := &PluginContext{
+		ResponseStatus: 0,
+	}
+
+	if pc.ResponseStatus != 0 {
+		t.Errorf("expected ResponseStatus 0, got %d", pc.ResponseStatus)
+	}
+
+	pc.ResponseStatus = 401
+	if pc.ResponseStatus != 401 {
+		t.Errorf("expected ResponseStatus 401, got %d", pc.ResponseStatus)
+	}
+}
+
+// TestModuleFields tests Module struct fields.
+func TestModuleFields(t *testing.T) {
+	config := &ModuleConfig{
+		Name:         "test-module",
+		Path:         "/path/to/module.wasm",
+		MemoryPages:  256,
+		AllowedHosts: []string{"example.com"},
+		Environment:  map[string]string{"KEY": "value"},
+	}
+	module := &Module{
+		name:   "test-module",
+		config: config,
+	}
+
+	if module.name != "test-module" {
+		t.Errorf("expected name test-module, got %s", module.name)
+	}
+	if module.config.Path != "/path/to/module.wasm" {
+		t.Errorf("expected path /path/to/module.wasm, got %s", module.config.Path)
+	}
+	if module.config.MemoryPages != 256 {
+		t.Errorf("expected MemoryPages 256, got %d", module.config.MemoryPages)
+	}
+}
+
+// TestPluginManagerHotReload tests plugin manager hot reload functionality.
+func TestPluginManagerHotReload(t *testing.T) {
+	ctx := context.Background()
+	pm, err := NewPluginManager(ctx)
+	if err != nil {
+		t.Fatalf("NewPluginManager failed: %v", err)
+	}
+
+	// Start and stop hot reload without any plugins
+	pm.StartHotReload(10 * time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
+	// Close() will stop hot reload, so don't call StopHotReload separately
+	pm.Close()
+}
+
+// TestInstancePoolPutWhenFull tests pool behavior when full.
+func TestInstancePoolPutWhenFull(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	module := &Module{name: "test", config: &ModuleConfig{Name: "test"}}
+	pool := newInstancePool(module, runtime, 1) // maxSize of 1
+
+	// Pool should handle Put calls gracefully even with no instances
+	// Since we don't have actual instances, just verify the pool is created
+	if pool.maxSize != 1 {
+		t.Errorf("expected maxSize 1, got %d", pool.maxSize)
+	}
+	if len(pool.free) != 0 {
+		t.Errorf("expected 0 free instances, got %d", len(pool.free))
+	}
+}
+
+// TestRuntimeWithConfig tests runtime with module config.
+func TestRuntimeWithConfig(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Test LoadModule with config that has environment variables
+	config := &ModuleConfig{
+		Name:        "env-test",
+		Path:        "/nonexistent/module.wasm",
+		MemoryPages: 256,
+		Environment: map[string]string{
+			"ENV_VAR": "value",
+		},
+	}
+
+	err = runtime.LoadModule(config)
+	// Should fail because file doesn't exist, but config should be processed
+	if err == nil {
+		t.Error("expected error for non-existent file")
+	}
+}
+
+// TestSharedDataStoreGlobal tests the global shared data store.
+func TestSharedDataStoreGlobal(t *testing.T) {
+	// The global sharedDataStore should exist
+	if sharedDataStore == nil {
+		t.Error("expected global sharedDataStore to be initialized")
+	}
+
+	// Test getSharedData with context that has no shared data
+	ctx := context.Background()
+	sd := getSharedData(ctx)
+	if sd != sharedDataStore {
+		t.Error("expected getSharedData to return global store when context has no data")
+	}
+}
+
+// minimalValidWasm returns a minimal valid WebAssembly module (just the header).
+// This is the simplest valid WASM module: (module)
+func minimalValidWasm() []byte {
+	return []byte{
+		0x00, 0x61, 0x73, 0x6d, // Magic number "\0asm"
+		0x01, 0x00, 0x00, 0x00, // Version 1
+	}
+}
+
+// minimalWasmWithExport returns a WASM module that exports a simple function.
+// Exports an "on_request" function that returns 0 (continue).
+func minimalWasmWithExport() []byte {
+	return []byte{
+		// Magic number and version
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+		// Type section (1 type: () -> i32)
+		0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f,
+		// Function section (1 function of type 0)
+		0x03, 0x02, 0x01, 0x00,
+		// Export section (export "on_request" as function 0)
+		0x07, 0x0e, 0x01, 0x0a, 0x6f, 0x6e, 0x5f, 0x72, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x00, 0x00,
+		// Code section (function body: return 0)
+		0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x00, 0x0b,
+	}
+}
+
+// minimalWasmWithOnResponse returns a WASM module that exports on_response.
+func minimalWasmWithOnResponse() []byte {
+	return []byte{
+		// Magic number and version
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+		// Type section (1 type: () -> i32)
+		0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f,
+		// Function section (1 function of type 0)
+		0x03, 0x02, 0x01, 0x00,
+		// Export section (export "on_response" as function 0)
+		0x07, 0x0f, 0x01, 0x0b, 0x6f, 0x6e, 0x5f, 0x72, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x00, 0x00,
+		// Code section (function body: return 0)
+		0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x00, 0x0b,
+	}
+}
+
+// minimalWasmStopResponse returns a WASM module where on_request returns 1 (stop).
+func minimalWasmStopResponse() []byte {
+	return []byte{
+		// Magic number and version
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+		// Type section (1 type: () -> i32)
+		0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f,
+		// Function section (1 function of type 0)
+		0x03, 0x02, 0x01, 0x00,
+		// Export section (export "on_request" as function 0)
+		0x07, 0x0e, 0x01, 0x0a, 0x6f, 0x6e, 0x5f, 0x72, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x00, 0x00,
+		// Code section (function body: return 1)
+		0x0a, 0x06, 0x01, 0x04, 0x00, 0x41, 0x01, 0x0b,
+	}
+}
+
+// TestRuntime_LoadModuleFromBytes_ValidWasm tests loading a valid minimal WASM module.
+func TestRuntime_LoadModuleFromBytes_ValidWasm(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Load a valid minimal WASM module
+	err = runtime.LoadModuleFromBytes("minimal", minimalValidWasm(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed for valid wasm: %v", err)
+	}
+
+	// Verify module is listed
+	modules := runtime.ListModules()
+	if len(modules) != 1 {
+		t.Errorf("expected 1 module, got %d", len(modules))
+	}
+
+	found := false
+	for _, name := range modules {
+		if name == "minimal" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected to find 'minimal' in module list")
+	}
+
+	// Get the module
+	module, err := runtime.GetModule("minimal")
+	if err != nil {
+		t.Fatalf("GetModule failed: %v", err)
+	}
+	if module.name != "minimal" {
+		t.Errorf("expected module name 'minimal', got %s", module.name)
+	}
+}
+
+// TestRuntime_UnloadModule_ValidWasm tests unloading a loaded module.
+func TestRuntime_UnloadModule_ValidWasm(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Load a valid module
+	err = runtime.LoadModuleFromBytes("to-unload", minimalValidWasm(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	// Verify it's loaded
+	if len(runtime.ListModules()) != 1 {
+		t.Error("expected 1 module after load")
+	}
+
+	// Unload it
+	err = runtime.UnloadModule("to-unload")
+	if err != nil {
+		t.Errorf("UnloadModule failed: %v", err)
+	}
+
+	// Verify it's gone
+	if len(runtime.ListModules()) != 0 {
+		t.Error("expected 0 modules after unload")
+	}
+
+	// GetModule should fail now
+	_, err = runtime.GetModule("to-unload")
+	if err == nil {
+		t.Error("expected error getting unloaded module")
+	}
+}
+
+// TestRuntime_LoadDuplicateModule tests loading a module with the same name fails.
+func TestRuntime_LoadDuplicateModule(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Load first module
+	err = runtime.LoadModuleFromBytes("dup-test", minimalValidWasm(), nil)
+	if err != nil {
+		t.Fatalf("First LoadModuleFromBytes failed: %v", err)
+	}
+
+	// Try to load duplicate
+	err = runtime.LoadModuleFromBytes("dup-test", minimalValidWasm(), nil)
+	if err == nil {
+		t.Error("expected error loading duplicate module")
+	}
+}
+
+// TestWasmFilter_OnRequest_WithValidModule tests OnRequest with a valid WASM module.
+func TestWasmFilter_OnRequest_WithValidModule(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Load a module with on_request export
+	err = runtime.LoadModuleFromBytes("filter-test", minimalWasmWithExport(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	module, err := runtime.GetModule("filter-test")
+	if err != nil {
+		t.Fatalf("GetModule failed: %v", err)
+	}
+
+	// Create filter
+	config := map[string]string{"key": "value"}
+	filter := NewWasmFilter("test-filter", module, runtime, config)
+	defer filter.Close()
+
+	// Create request context
+	req := httptest.NewRequest("GET", "/api/test", nil)
+	req.Header.Set("Content-Type", "application/json")
+	reqCtx := &types.RequestContext{
+		Request:  req,
+		Metadata: make(map[string]any),
+	}
+
+	// Call OnRequest
+	status := filter.OnRequest(ctx, reqCtx)
+
+	// Should return Continue (module returns 0)
+	if status != types.FilterContinue {
+		t.Errorf("expected FilterContinue, got %v", status)
+	}
+}
+
+// TestWasmFilter_OnRequest_Stop tests OnRequest when module returns 1 (stop).
+func TestWasmFilter_OnRequest_Stop(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Load a module that returns 1 (stop)
+	err = runtime.LoadModuleFromBytes("stop-test", minimalWasmStopResponse(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	module, err := runtime.GetModule("stop-test")
+	if err != nil {
+		t.Fatalf("GetModule failed: %v", err)
+	}
+
+	filter := NewWasmFilter("stop-filter", module, runtime, nil)
+	defer filter.Close()
+
+	req := httptest.NewRequest("GET", "/api/test", nil)
+	reqCtx := &types.RequestContext{
+		Request:  req,
+		Metadata: make(map[string]any),
+	}
+
+	status := filter.OnRequest(ctx, reqCtx)
+
+	// Should return Stop (module returns 1)
+	if status != types.FilterStop {
+		t.Errorf("expected FilterStop, got %v", status)
+	}
+}
+
+// TestWasmFilter_OnResponse_WithValidModule tests OnResponse with a valid WASM module.
+func TestWasmFilter_OnResponse_WithValidModule(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	err = runtime.LoadModuleFromBytes("response-test", minimalWasmWithOnResponse(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	module, err := runtime.GetModule("response-test")
+	if err != nil {
+		t.Fatalf("GetModule failed: %v", err)
+	}
+
+	filter := NewWasmFilter("response-filter", module, runtime, nil)
+	defer filter.Close()
+
+	req := httptest.NewRequest("GET", "/api/test", nil)
+	resp := &http.Response{
+		StatusCode: 200,
+		Header:     make(http.Header),
+	}
+	reqCtx := &types.RequestContext{
+		Request:  req,
+		Response: resp,
+		Metadata: make(map[string]any),
+	}
+
+	status := filter.OnResponse(ctx, reqCtx)
+
+	if status != types.FilterContinue {
+		t.Errorf("expected FilterContinue, got %v", status)
+	}
+}
+
+// TestWasmFilter_OnResponse_NilResponse tests OnResponse with nil response.
+func TestWasmFilter_OnResponse_NilResponse(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	module := &Module{name: "test"}
+	filter := NewWasmFilter("nil-resp-filter", module, runtime, nil)
+	defer filter.Close()
+
+	req := httptest.NewRequest("GET", "/api/test", nil)
+	reqCtx := &types.RequestContext{
+		Request:  req,
+		Response: nil, // No response
+		Metadata: make(map[string]any),
+	}
+
+	// Should return Continue early when response is nil
+	status := filter.OnResponse(ctx, reqCtx)
+	if status != types.FilterContinue {
+		t.Errorf("expected FilterContinue for nil response, got %v", status)
+	}
+}
+
+// TestWasmFilter_OnRequest_WithBody tests OnRequest with request body.
+func TestWasmFilter_OnRequest_WithBody(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	err = runtime.LoadModuleFromBytes("body-test", minimalWasmWithExport(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	module, err := runtime.GetModule("body-test")
+	if err != nil {
+		t.Fatalf("GetModule failed: %v", err)
+	}
+
+	filter := NewWasmFilter("body-filter", module, runtime, nil)
+	defer filter.Close()
+
+	body := bytes.NewReader([]byte(`{"message": "hello"}`))
+	req := httptest.NewRequest("POST", "/api/test", body)
+	req.Header.Set("Content-Type", "application/json")
+	reqCtx := &types.RequestContext{
+		Request:  req,
+		Metadata: make(map[string]any),
+	}
+
+	status := filter.OnRequest(ctx, reqCtx)
+	if status != types.FilterContinue {
+		t.Errorf("expected FilterContinue, got %v", status)
+	}
+}
+
+// TestWasmFilter_NoExportedFunction tests OnRequest when module has no on_request export.
+func TestWasmFilter_NoExportedFunction(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Load minimal module without exports
+	err = runtime.LoadModuleFromBytes("no-export", minimalValidWasm(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	module, err := runtime.GetModule("no-export")
+	if err != nil {
+		t.Fatalf("GetModule failed: %v", err)
+	}
+
+	filter := NewWasmFilter("no-export-filter", module, runtime, nil)
+	defer filter.Close()
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	reqCtx := &types.RequestContext{
+		Request:  req,
+		Metadata: make(map[string]any),
+	}
+
+	// Should return Continue when function not found
+	status := filter.OnRequest(ctx, reqCtx)
+	if status != types.FilterContinue {
+		t.Errorf("expected FilterContinue when no export, got %v", status)
+	}
+}
+
+// TestInstancePool_GetPut tests instance pool get and put operations.
+func TestInstancePool_GetPut(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Load a valid module
+	err = runtime.LoadModuleFromBytes("pool-test", minimalValidWasm(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	module, err := runtime.GetModule("pool-test")
+	if err != nil {
+		t.Fatalf("GetModule failed: %v", err)
+	}
+
+	pool := newInstancePool(module, runtime, 3)
+	defer pool.Close()
+
+	// Get an instance
+	instance, err := pool.Get(ctx)
+	if err != nil {
+		t.Fatalf("pool.Get failed: %v", err)
+	}
+
+	// Verify we got an instance
+	if instance == nil {
+		t.Fatal("expected non-nil instance")
+	}
+
+	// Put it back
+	pool.Put(instance)
+
+	// Verify pool has one free instance
+	pool.mu.Lock()
+	freeCount := len(pool.free)
+	pool.mu.Unlock()
+
+	if freeCount != 1 {
+		t.Errorf("expected 1 free instance, got %d", freeCount)
+	}
+
+	// Get it again - should reuse the pooled instance
+	instance2, err := pool.Get(ctx)
+	if err != nil {
+		t.Fatalf("second pool.Get failed: %v", err)
+	}
+
+	// Put it back
+	pool.Put(instance2)
+}
+
+// TestInstancePool_MaxSize tests pool respects max size.
+func TestInstancePool_MaxSize(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	err = runtime.LoadModuleFromBytes("maxsize-test", minimalValidWasm(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	module, err := runtime.GetModule("maxsize-test")
+	if err != nil {
+		t.Fatalf("GetModule failed: %v", err)
+	}
+
+	pool := newInstancePool(module, runtime, 2) // Small max size
+	defer pool.Close()
+
+	// Get 3 instances
+	instances := make([]api.Module, 3)
+	for i := 0; i < 3; i++ {
+		inst, err := pool.Get(ctx)
+		if err != nil {
+			t.Fatalf("pool.Get %d failed: %v", i, err)
+		}
+		instances[i] = inst
+	}
+
+	// Put all back
+	for _, inst := range instances {
+		pool.Put(inst)
+	}
+
+	// Should only have 2 in pool (max size)
+	pool.mu.Lock()
+	freeCount := len(pool.free)
+	pool.mu.Unlock()
+
+	if freeCount != 2 {
+		t.Errorf("expected 2 free instances (max), got %d", freeCount)
+	}
+}
+
+// TestInstancePool_Concurrent tests concurrent pool access.
+func TestInstancePool_Concurrent(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	err = runtime.LoadModuleFromBytes("concurrent-test", minimalValidWasm(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	module, err := runtime.GetModule("concurrent-test")
+	if err != nil {
+		t.Fatalf("GetModule failed: %v", err)
+	}
+
+	pool := newInstancePool(module, runtime, 10)
+	defer pool.Close()
+
+	var wg sync.WaitGroup
+	numGoroutines := 20
+	numOps := 10
+
+	for i := 0; i < numGoroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < numOps; j++ {
+				inst, err := pool.Get(ctx)
+				if err != nil {
+					t.Errorf("pool.Get failed: %v", err)
+					return
+				}
+				// Simulate some work
+				time.Sleep(time.Microsecond)
+				pool.Put(inst)
+			}
+		}()
+	}
+
+	wg.Wait()
+}
+
+// TestWasmFilterFactory_WithValidModule tests factory with a valid module.
+func TestWasmFilterFactory_WithValidModule(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Load a module first
+	err = runtime.LoadModuleFromBytes("factory-module", minimalWasmWithExport(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	factory := NewWasmFilterFactory(runtime)
+
+	// Create filter for the loaded module
+	filter, err := factory.Create(map[string]any{
+		"name":   "my-factory-filter",
+		"module": "factory-module",
+		"config": map[string]any{
+			"setting1": "value1",
+		},
+	})
+	if err != nil {
+		t.Fatalf("factory.Create failed: %v", err)
+	}
+
+	if filter.Name() != "my-factory-filter" {
+		t.Errorf("expected name 'my-factory-filter', got %s", filter.Name())
+	}
+}
+
+// TestWasmFilterFactory_DefaultName tests factory uses default name.
+func TestWasmFilterFactory_DefaultName(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	err = runtime.LoadModuleFromBytes("default-name-module", minimalValidWasm(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	factory := NewWasmFilterFactory(runtime)
+
+	// Create filter without name
+	filter, err := factory.Create(map[string]any{
+		"module": "default-name-module",
+	})
+	if err != nil {
+		t.Fatalf("factory.Create failed: %v", err)
+	}
+
+	expectedName := "wasm_default-name-module"
+	if filter.Name() != expectedName {
+		t.Errorf("expected default name '%s', got %s", expectedName, filter.Name())
+	}
+}
+
+// TestPluginManager_LoadAndCreateFilter tests full flow with plugin manager.
+func TestPluginManager_LoadAndCreateFilter(t *testing.T) {
+	ctx := context.Background()
+
+	// Create a temporary file with valid WASM
+	tmpDir := t.TempDir()
+	wasmPath := filepath.Join(tmpDir, "test.wasm")
+	err := os.WriteFile(wasmPath, minimalWasmWithExport(), 0644)
+	if err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	pm, err := NewPluginManager(ctx)
+	if err != nil {
+		t.Fatalf("NewPluginManager failed: %v", err)
+	}
+	defer pm.Close()
+
+	// Load the plugin
+	err = pm.LoadPlugin("test-plugin", wasmPath, map[string]string{"key": "value"}, false)
+	if err != nil {
+		t.Fatalf("LoadPlugin failed: %v", err)
+	}
+
+	// Get plugin info
+	info, err := pm.GetPlugin("test-plugin")
+	if err != nil {
+		t.Fatalf("GetPlugin failed: %v", err)
+	}
+
+	if info.Name != "test-plugin" {
+		t.Errorf("expected name 'test-plugin', got %s", info.Name)
+	}
+	if info.Config["key"] != "value" {
+		t.Errorf("expected config key=value, got %s", info.Config["key"])
+	}
+
+	// Create filter
+	filter, err := pm.CreateFilter("test-plugin", map[string]string{"extra": "config"})
+	if err != nil {
+		t.Fatalf("CreateFilter failed: %v", err)
+	}
+
+	if filter.Name() != "test-plugin" {
+		t.Errorf("expected filter name 'test-plugin', got %s", filter.Name())
+	}
+
+	// Verify filter works
+	req := httptest.NewRequest("GET", "/test", nil)
+	reqCtx := &types.RequestContext{
+		Request:  req,
+		Metadata: make(map[string]any),
+	}
+
+	status := filter.OnRequest(ctx, reqCtx)
+	if status != types.FilterContinue {
+		t.Errorf("expected FilterContinue, got %v", status)
+	}
+
+	// Unload plugin
+	err = pm.UnloadPlugin("test-plugin")
+	if err != nil {
+		t.Errorf("UnloadPlugin failed: %v", err)
+	}
+
+	// Verify plugin is gone
+	plugins := pm.ListPlugins()
+	if len(plugins) != 0 {
+		t.Errorf("expected 0 plugins after unload, got %d", len(plugins))
+	}
+}
+
+// TestPluginManager_HotReloadWithFile tests hot reload with actual file changes.
+func TestPluginManager_HotReloadWithFile(t *testing.T) {
+	ctx := context.Background()
+
+	tmpDir := t.TempDir()
+	wasmPath := filepath.Join(tmpDir, "hot-reload.wasm")
+	err := os.WriteFile(wasmPath, minimalWasmWithExport(), 0644)
+	if err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	pm, err := NewPluginManager(ctx)
+	if err != nil {
+		t.Fatalf("NewPluginManager failed: %v", err)
+	}
+
+	// Load with hot reload enabled
+	err = pm.LoadPlugin("hot-plugin", wasmPath, nil, true)
+	if err != nil {
+		pm.Close()
+		t.Fatalf("LoadPlugin failed: %v", err)
+	}
+
+	// Start hot reload
+	pm.StartHotReload(50 * time.Millisecond)
+
+	// Modify the file to trigger reload
+	time.Sleep(100 * time.Millisecond)
+	err = os.WriteFile(wasmPath, minimalWasmWithExport(), 0644)
+	if err != nil {
+		t.Logf("WriteFile for reload failed: %v", err)
+	}
+
+	// Wait for hot reload to detect
+	time.Sleep(150 * time.Millisecond)
+
+	pm.Close()
+}
+
+// TestPluginManager_ReloadPlugin tests manual reload.
+func TestPluginManager_ReloadPlugin_Valid(t *testing.T) {
+	ctx := context.Background()
+
+	tmpDir := t.TempDir()
+	wasmPath := filepath.Join(tmpDir, "reload.wasm")
+	err := os.WriteFile(wasmPath, minimalWasmWithExport(), 0644)
+	if err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	pm, err := NewPluginManager(ctx)
+	if err != nil {
+		t.Fatalf("NewPluginManager failed: %v", err)
+	}
+	defer pm.Close()
+
+	err = pm.LoadPlugin("reload-plugin", wasmPath, nil, false)
+	if err != nil {
+		t.Fatalf("LoadPlugin failed: %v", err)
+	}
+
+	// Reload the plugin
+	err = pm.ReloadPlugin("reload-plugin")
+	if err != nil {
+		t.Errorf("ReloadPlugin failed: %v", err)
+	}
+
+	// Verify plugin still works
+	info, err := pm.GetPlugin("reload-plugin")
+	if err != nil {
+		t.Fatalf("GetPlugin after reload failed: %v", err)
+	}
+	if info.LastReload.IsZero() {
+		t.Error("expected LastReload to be set after reload")
+	}
+}
+
+// TestPluginManager_LoadDuplicatePlugin tests loading duplicate plugin.
+func TestPluginManager_LoadDuplicatePlugin(t *testing.T) {
+	ctx := context.Background()
+
+	tmpDir := t.TempDir()
+	wasmPath := filepath.Join(tmpDir, "dup.wasm")
+	err := os.WriteFile(wasmPath, minimalValidWasm(), 0644)
+	if err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	pm, err := NewPluginManager(ctx)
+	if err != nil {
+		t.Fatalf("NewPluginManager failed: %v", err)
+	}
+	defer pm.Close()
+
+	err = pm.LoadPlugin("dup-plugin", wasmPath, nil, false)
+	if err != nil {
+		t.Fatalf("First LoadPlugin failed: %v", err)
+	}
+
+	err = pm.LoadPlugin("dup-plugin", wasmPath, nil, false)
+	if err == nil {
+		t.Error("expected error loading duplicate plugin")
+	}
+}
+
+// TestRuntime_ReloadModule_Valid tests reloading a module from file.
+func TestRuntime_ReloadModule_Valid(t *testing.T) {
+	ctx := context.Background()
+
+	tmpDir := t.TempDir()
+	wasmPath := filepath.Join(tmpDir, "reload-module.wasm")
+	err := os.WriteFile(wasmPath, minimalValidWasm(), 0644)
+	if err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	config := &ModuleConfig{
+		Name: "reload-mod",
+		Path: wasmPath,
+	}
+	err = runtime.LoadModule(config)
+	if err != nil {
+		t.Fatalf("LoadModule failed: %v", err)
+	}
+
+	// Reload the module
+	err = runtime.ReloadModule("reload-mod")
+	if err != nil {
+		t.Errorf("ReloadModule failed: %v", err)
+	}
+}
+
+// TestRuntime_ReloadModule_NoPath tests reloading a module loaded from bytes.
+func TestRuntime_ReloadModule_NoPath(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Load from bytes (no path)
+	err = runtime.LoadModuleFromBytes("bytes-mod", minimalValidWasm(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	// Reload should fail - no path
+	err = runtime.ReloadModule("bytes-mod")
+	if err == nil {
+		t.Error("expected error reloading module with no path")
+	}
+}
+
+// BenchmarkWasmFilter_OnRequest benchmarks filter request processing.
+func BenchmarkWasmFilter_OnRequest(b *testing.B) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		b.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	err = runtime.LoadModuleFromBytes("bench-module", minimalWasmWithExport(), nil)
+	if err != nil {
+		b.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	module, err := runtime.GetModule("bench-module")
+	if err != nil {
+		b.Fatalf("GetModule failed: %v", err)
+	}
+
+	filter := NewWasmFilter("bench-filter", module, runtime, nil)
+	defer filter.Close()
+
+	req := httptest.NewRequest("GET", "/api/test", nil)
+	req.Header.Set("Content-Type", "application/json")
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		reqCtx := &types.RequestContext{
+			Request:  req,
+			Metadata: make(map[string]any),
+		}
+		filter.OnRequest(ctx, reqCtx)
+	}
+}
+
+// BenchmarkInstancePool_GetPut benchmarks pool operations.
+func BenchmarkInstancePool_GetPut(b *testing.B) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		b.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	err = runtime.LoadModuleFromBytes("pool-bench", minimalValidWasm(), nil)
+	if err != nil {
+		b.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	module, err := runtime.GetModule("pool-bench")
+	if err != nil {
+		b.Fatalf("GetModule failed: %v", err)
+	}
+
+	pool := newInstancePool(module, runtime, 100)
+	defer pool.Close()
+
+	// Pre-warm the pool
+	inst, _ := pool.Get(ctx)
+	pool.Put(inst)
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		inst, _ := pool.Get(ctx)
+		pool.Put(inst)
 	}
 }

@@ -2,6 +2,7 @@ package hotrestart
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"os"
 	"sync"
@@ -486,6 +487,436 @@ func TestGetGeneration(t *testing.T) {
 	gen = getGeneration()
 	if gen != 5 {
 		t.Errorf("expected 5, got %d", gen)
+	}
+}
+
+func TestManager_StartDraining(t *testing.T) {
+	m := NewManager(&Config{
+		DrainTimeout:    50 * time.Millisecond,
+		ShutdownTimeout: 100 * time.Millisecond,
+	})
+
+	var drainCalled bool
+	m.OnDrain(func() {
+		drainCalled = true
+	})
+
+	var shutdownCalled bool
+	m.OnShutdown(func() {
+		shutdownCalled = true
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	// Start draining in a goroutine since it blocks
+	go m.startDraining(ctx)
+
+	// Wait for callbacks
+	time.Sleep(150 * time.Millisecond)
+
+	if !drainCalled {
+		t.Error("drain callback should have been called")
+	}
+	if !shutdownCalled {
+		t.Error("shutdown callback should have been called after drain")
+	}
+	if m.State() != StateShuttingDown {
+		t.Errorf("expected StateShuttingDown, got %v", m.State())
+	}
+}
+
+func TestManager_StartShutdown(t *testing.T) {
+	socketPath := "/tmp/lattice-test-shutdown-" + time.Now().Format("20060102150405.000") + ".sock"
+	defer os.Remove(socketPath)
+
+	m := NewManager(&Config{
+		SocketPath: socketPath,
+	})
+
+	// Create a test listener and register it
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to create listener: %v", err)
+	}
+	m.RegisterListener("test", ln)
+
+	// Create a server socket
+	serverSock, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatalf("failed to create server socket: %v", err)
+	}
+	m.serverSock = serverSock
+
+	var shutdownCalled bool
+	m.OnShutdown(func() {
+		shutdownCalled = true
+	})
+
+	ctx := context.Background()
+	m.startShutdown(ctx)
+
+	if !shutdownCalled {
+		t.Error("shutdown callback should have been called")
+	}
+	if m.State() != StateShuttingDown {
+		t.Errorf("expected StateShuttingDown, got %v", m.State())
+	}
+}
+
+func TestManager_Shutdown(t *testing.T) {
+	m := NewManager(&Config{
+		DrainTimeout:    10 * time.Millisecond,
+		ShutdownTimeout: 50 * time.Millisecond,
+	})
+
+	ctx := context.Background()
+	err := m.Shutdown(ctx)
+
+	// Shutdown should complete without error within timeout
+	if err != nil && err != ErrShutdownTimeout {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestManager_Shutdown_Timeout(t *testing.T) {
+	m := NewManager(&Config{
+		DrainTimeout:    1 * time.Second, // Long drain
+		ShutdownTimeout: 50 * time.Millisecond,
+	})
+
+	ctx := context.Background()
+
+	// Start shutdown in background and let it time out
+	done := make(chan error, 1)
+	go func() {
+		done <- m.Shutdown(ctx)
+	}()
+
+	select {
+	case err := <-done:
+		// The error could be ErrShutdownTimeout or context.DeadlineExceeded
+		if err != nil && err != ErrShutdownTimeout && err != context.DeadlineExceeded {
+			t.Errorf("expected timeout error, got: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("shutdown should have timed out")
+	}
+}
+
+func TestManager_SendListenerInfo(t *testing.T) {
+	m := NewManager(nil)
+
+	// Register some listeners
+	ln1, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to create listener: %v", err)
+	}
+	defer ln1.Close()
+
+	ln2, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to create listener: %v", err)
+	}
+	defer ln2.Close()
+
+	m.RegisterListener("http", ln1)
+	m.RegisterListener("https", ln2)
+
+	// Create a pipe to capture output
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	// Send listener info
+	go func() {
+		encoder := json.NewEncoder(server)
+		m.sendListenerInfo(server, encoder)
+	}()
+
+	// Read the message
+	var msg Message
+	decoder := json.NewDecoder(client)
+	err = decoder.Decode(&msg)
+	if err != nil {
+		t.Fatalf("failed to decode message: %v", err)
+	}
+
+	if msg.Type != MsgListenerInfo {
+		t.Errorf("expected MsgListenerInfo, got %v", msg.Type)
+	}
+	if len(msg.Listeners) != 2 {
+		t.Errorf("expected 2 listeners, got %d", len(msg.Listeners))
+	}
+}
+
+func TestManager_PerformHandshake(t *testing.T) {
+	m := NewManager(nil)
+
+	// Create a pipe for testing
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	m.parentConn = client
+
+	// Start handshake in background
+	done := make(chan error, 1)
+	go func() {
+		done <- m.performHandshake()
+	}()
+
+	// Simulate parent response
+	decoder := json.NewDecoder(server)
+	encoder := json.NewEncoder(server)
+
+	// Read handshake request
+	var msg Message
+	err := decoder.Decode(&msg)
+	if err != nil {
+		t.Fatalf("failed to decode: %v", err)
+	}
+	if msg.Type != MsgHandshake {
+		t.Errorf("expected MsgHandshake, got %v", msg.Type)
+	}
+
+	// Send ack
+	response := Message{Type: MsgHandshakeAck, Generation: 0}
+	err = encoder.Encode(response)
+	if err != nil {
+		t.Fatalf("failed to encode: %v", err)
+	}
+
+	// Wait for handshake to complete
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("handshake failed: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("handshake timeout")
+	}
+}
+
+func TestManager_PerformHandshake_Failed(t *testing.T) {
+	m := NewManager(nil)
+
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	m.parentConn = client
+
+	done := make(chan error, 1)
+	go func() {
+		done <- m.performHandshake()
+	}()
+
+	// Simulate wrong response
+	decoder := json.NewDecoder(server)
+	encoder := json.NewEncoder(server)
+
+	var msg Message
+	_ = decoder.Decode(&msg)
+
+	// Send wrong type
+	response := Message{Type: MsgDrain}
+	_ = encoder.Encode(response)
+
+	select {
+	case err := <-done:
+		if err != ErrHandshakeFailed {
+			t.Errorf("expected ErrHandshakeFailed, got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("timeout")
+	}
+}
+
+func TestManager_TakeoverListeners(t *testing.T) {
+	m := NewManager(nil)
+
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	m.parentConn = client
+
+	done := make(chan error, 1)
+	go func() {
+		done <- m.takeoverListeners()
+	}()
+
+	decoder := json.NewDecoder(server)
+	encoder := json.NewEncoder(server)
+
+	// Read takeover request
+	var msg Message
+	err := decoder.Decode(&msg)
+	if err != nil {
+		t.Fatalf("failed to decode: %v", err)
+	}
+	if msg.Type != MsgTakeoverRequest {
+		t.Errorf("expected MsgTakeoverRequest, got %v", msg.Type)
+	}
+
+	// Send listener info
+	response := Message{
+		Type: MsgListenerInfo,
+		Listeners: []ListenerInfo{
+			{Name: "http", Address: ":8080", Network: "tcp"},
+		},
+	}
+	err = encoder.Encode(response)
+	if err != nil {
+		t.Fatalf("failed to encode: %v", err)
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("takeover failed: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("timeout")
+	}
+}
+
+func TestManager_TakeoverListeners_WrongMessage(t *testing.T) {
+	m := NewManager(nil)
+
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	m.parentConn = client
+
+	done := make(chan error, 1)
+	go func() {
+		done <- m.takeoverListeners()
+	}()
+
+	decoder := json.NewDecoder(server)
+	encoder := json.NewEncoder(server)
+
+	var msg Message
+	_ = decoder.Decode(&msg)
+
+	// Send wrong type
+	response := Message{Type: MsgDrain}
+	_ = encoder.Encode(response)
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("expected error for wrong message type")
+		}
+	case <-time.After(time.Second):
+		t.Error("timeout")
+	}
+}
+
+func TestManager_SignalParentToDrain(t *testing.T) {
+	m := NewManager(nil)
+
+	server, client := net.Pipe()
+	defer server.Close()
+	defer client.Close()
+
+	m.parentConn = client
+
+	done := make(chan error, 1)
+	go func() {
+		done <- m.signalParentToDrain()
+	}()
+
+	// Read drain signal
+	var msg Message
+	decoder := json.NewDecoder(server)
+	err := decoder.Decode(&msg)
+	if err != nil {
+		t.Fatalf("failed to decode: %v", err)
+	}
+
+	if msg.Type != MsgDrain {
+		t.Errorf("expected MsgDrain, got %v", msg.Type)
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("signal failed: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("timeout")
+	}
+}
+
+func TestDrainHelper_WaitForDrain_AlreadyDrained(t *testing.T) {
+	d := NewDrainHelper()
+
+	// Start draining with no connections
+	d.StartDraining()
+
+	// Should return immediately since already drained
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+
+	err := d.WaitForDrain(ctx)
+	if err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestGracefulListener_AcceptAfterClose(t *testing.T) {
+	drain := NewDrainHelper()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to create listener: %v", err)
+	}
+
+	graceful := NewGracefulListener(ln, drain)
+
+	// Close the listener
+	_ = graceful.Close()
+
+	// Accept should return ErrClosed
+	_, err = graceful.Accept()
+	if err != net.ErrClosed {
+		t.Errorf("expected net.ErrClosed, got %v", err)
+	}
+}
+
+func TestMessageTypes(t *testing.T) {
+	tests := []struct {
+		msgType MessageType
+		str     string
+	}{
+		{MsgHandshake, "handshake"},
+		{MsgHandshakeAck, "handshake_ack"},
+		{MsgTakeoverRequest, "takeover_request"},
+		{MsgListenerInfo, "listener_info"},
+		{MsgDrain, "drain"},
+		{MsgShutdownAck, "shutdown_ack"},
+	}
+
+	for _, tt := range tests {
+		if string(tt.msgType) != tt.str {
+			t.Errorf("MessageType %v != %q", tt.msgType, tt.str)
+		}
+	}
+}
+
+func TestErrors(t *testing.T) {
+	if ErrShutdownTimeout.Error() != "shutdown timeout exceeded" {
+		t.Error("ErrShutdownTimeout message mismatch")
+	}
+	if ErrNoParent.Error() != "no parent process available" {
+		t.Error("ErrNoParent message mismatch")
+	}
+	if ErrHandshakeFailed.Error() != "handshake with parent failed" {
+		t.Error("ErrHandshakeFailed message mismatch")
 	}
 }
 

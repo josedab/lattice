@@ -1,6 +1,10 @@
 package cluster
 
 import (
+	"context"
+	"net"
+	"net/http"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -314,4 +318,1094 @@ func TestCluster_ConcurrentAccess(t *testing.T) {
 	}
 
 	wg.Wait()
+}
+
+func TestHTTPClientPool_GetClient(t *testing.T) {
+	pool := NewHTTPClientPool()
+
+	cfg := types.ClusterConfig{
+		Name:           "test-cluster",
+		ConnectTimeout: 5 * time.Second,
+		MaxConnections: 100,
+		IdleTimeout:    30 * time.Second,
+		Endpoints: []types.EndpointConfig{
+			{Address: "127.0.0.1", Port: 8001},
+		},
+	}
+
+	cluster, err := NewCluster(cfg)
+	if err != nil {
+		t.Fatalf("NewCluster failed: %v", err)
+	}
+
+	// Get client should create one
+	client1 := pool.GetClient(cluster)
+	if client1 == nil {
+		t.Fatal("GetClient returned nil")
+	}
+
+	// Getting again should return same client
+	client2 := pool.GetClient(cluster)
+	if client1 != client2 {
+		t.Error("GetClient should return same client for same cluster")
+	}
+}
+
+func TestHTTPClientPool_RemoveClient(t *testing.T) {
+	pool := NewHTTPClientPool()
+
+	cfg := types.ClusterConfig{
+		Name:           "test-cluster",
+		ConnectTimeout: 5 * time.Second,
+		Endpoints: []types.EndpointConfig{
+			{Address: "127.0.0.1", Port: 8001},
+		},
+	}
+
+	cluster, _ := NewCluster(cfg)
+
+	// Get client to create it
+	client1 := pool.GetClient(cluster)
+	if client1 == nil {
+		t.Fatal("GetClient returned nil")
+	}
+
+	// Remove client
+	pool.RemoveClient("test-cluster")
+
+	// Getting again should create new client
+	client2 := pool.GetClient(cluster)
+	if client1 == client2 {
+		t.Error("GetClient should return new client after removal")
+	}
+}
+
+func TestHTTPClientPool_RemoveClient_NonExistent(t *testing.T) {
+	pool := NewHTTPClientPool()
+
+	// Should not panic
+	pool.RemoveClient("non-existent")
+}
+
+func TestHTTPClientPool_Close(t *testing.T) {
+	pool := NewHTTPClientPool()
+
+	// Create multiple clients
+	clusters := []types.ClusterConfig{
+		{
+			Name:           "cluster-1",
+			ConnectTimeout: 5 * time.Second,
+			Endpoints:      []types.EndpointConfig{{Address: "127.0.0.1", Port: 8001}},
+		},
+		{
+			Name:           "cluster-2",
+			ConnectTimeout: 5 * time.Second,
+			Endpoints:      []types.EndpointConfig{{Address: "127.0.0.1", Port: 8002}},
+		},
+	}
+
+	for _, cfg := range clusters {
+		cluster, _ := NewCluster(cfg)
+		pool.GetClient(cluster)
+	}
+
+	// Close all clients
+	pool.Close()
+
+	// Verify clients are removed (getting will create new ones)
+	cfg := types.ClusterConfig{
+		Name:           "cluster-1",
+		ConnectTimeout: 5 * time.Second,
+		Endpoints:      []types.EndpointConfig{{Address: "127.0.0.1", Port: 8001}},
+	}
+	cluster, _ := NewCluster(cfg)
+	client := pool.GetClient(cluster)
+	if client == nil {
+		t.Fatal("GetClient should create new client after Close")
+	}
+}
+
+func TestHTTPClientPool_WithTLS(t *testing.T) {
+	pool := NewHTTPClientPool()
+
+	cfg := types.ClusterConfig{
+		Name:           "tls-cluster",
+		ConnectTimeout: 5 * time.Second,
+		TLS: &types.TLSConfig{
+			MinVersion: 0x0303, // TLS 1.2
+		},
+		Endpoints: []types.EndpointConfig{
+			{Address: "127.0.0.1", Port: 8001},
+		},
+	}
+
+	cluster, err := NewCluster(cfg)
+	if err != nil {
+		t.Fatalf("NewCluster failed: %v", err)
+	}
+
+	client := pool.GetClient(cluster)
+	if client == nil {
+		t.Fatal("GetClient returned nil")
+	}
+
+	// Verify cluster reports TLS enabled
+	if !cluster.UseTLS() {
+		t.Error("UseTLS should return true for cluster with TLS config")
+	}
+}
+
+func TestCluster_UseTLS(t *testing.T) {
+	t.Run("without TLS", func(t *testing.T) {
+		cfg := types.ClusterConfig{
+			Name:      "no-tls",
+			Endpoints: []types.EndpointConfig{{Address: "127.0.0.1", Port: 8001}},
+		}
+
+		cluster, _ := NewCluster(cfg)
+		if cluster.UseTLS() {
+			t.Error("UseTLS should return false without TLS config")
+		}
+	})
+
+	t.Run("with TLS", func(t *testing.T) {
+		cfg := types.ClusterConfig{
+			Name: "with-tls",
+			TLS:  &types.TLSConfig{MinVersion: 0x0303},
+			Endpoints: []types.EndpointConfig{{Address: "127.0.0.1", Port: 8001}},
+		}
+
+		cluster, _ := NewCluster(cfg)
+		if !cluster.UseTLS() {
+			t.Error("UseTLS should return true with TLS config")
+		}
+	})
+}
+
+// Session Affinity Tests
+
+func TestRingHashLB_SelectWithKey(t *testing.T) {
+	lb := NewRingHashLB(100)
+
+	endpoints := []*Endpoint{
+		{Address: "a", Port: 1, addrCache: "a:1"},
+		{Address: "b", Port: 2, addrCache: "b:2"},
+		{Address: "c", Port: 3, addrCache: "c:3"},
+	}
+
+	t.Run("same key returns same endpoint", func(t *testing.T) {
+		// Same key should always return the same endpoint
+		key := "user-session-123"
+		first := lb.SelectWithKey(endpoints, key)
+
+		for i := 0; i < 100; i++ {
+			ep := lb.SelectWithKey(endpoints, key)
+			if ep != first {
+				t.Errorf("iteration %d: expected %s, got %s", i, first.Address, ep.Address)
+			}
+		}
+	})
+
+	t.Run("different keys may route to different endpoints", func(t *testing.T) {
+		// Test with many different keys to verify distribution
+		// Using truly unique keys for each iteration
+		distribution := make(map[string]int)
+		for i := 0; i < 1000; i++ {
+			key := "unique-user-key-" + strconv.Itoa(i)
+			ep := lb.SelectWithKey(endpoints, key)
+			distribution[ep.Address]++
+		}
+
+		// All endpoints should receive some traffic
+		// With 1000 keys across 3 endpoints, each should get meaningful traffic
+		for _, addr := range []string{"a", "b", "c"} {
+			if distribution[addr] == 0 {
+				t.Errorf("endpoint %s received no traffic", addr)
+			}
+		}
+	})
+
+	t.Run("empty endpoints returns nil", func(t *testing.T) {
+		ep := lb.SelectWithKey([]*Endpoint{}, "some-key")
+		if ep != nil {
+			t.Error("expected nil for empty endpoints")
+		}
+	})
+}
+
+func TestRingHashLB_KeyConsistency(t *testing.T) {
+	lb := NewRingHashLB(100)
+
+	endpoints := []*Endpoint{
+		{Address: "server1", Port: 8001, addrCache: "server1:8001"},
+		{Address: "server2", Port: 8002, addrCache: "server2:8002"},
+		{Address: "server3", Port: 8003, addrCache: "server3:8003"},
+		{Address: "server4", Port: 8004, addrCache: "server4:8004"},
+	}
+
+	// Build initial ring
+	lb.SelectWithKey(endpoints, "test")
+
+	// Store mappings for various keys
+	keyToEndpoint := make(map[string]*Endpoint)
+	keys := []string{
+		"192.168.1.1",
+		"192.168.1.2",
+		"user-alice",
+		"user-bob",
+		"session-abc123",
+		"session-xyz789",
+	}
+
+	for _, key := range keys {
+		keyToEndpoint[key] = lb.SelectWithKey(endpoints, key)
+	}
+
+	// Verify consistency across multiple calls
+	for i := 0; i < 10; i++ {
+		for _, key := range keys {
+			ep := lb.SelectWithKey(endpoints, key)
+			expected := keyToEndpoint[key]
+			if ep != expected {
+				t.Errorf("key %q: iteration %d returned %s, expected %s",
+					key, i, ep.Address, expected.Address)
+			}
+		}
+	}
+}
+
+func TestCluster_SelectEndpointWithKey(t *testing.T) {
+	cfg := types.ClusterConfig{
+		Name:         "test-cluster",
+		LoadBalancer: types.LoadBalancerRingHash,
+		Endpoints: []types.EndpointConfig{
+			{Address: "a", Port: 1},
+			{Address: "b", Port: 2},
+			{Address: "c", Port: 3},
+		},
+	}
+
+	cluster, err := NewCluster(cfg)
+	if err != nil {
+		t.Fatalf("NewCluster failed: %v", err)
+	}
+
+	t.Run("consistent routing with key", func(t *testing.T) {
+		key := "client-ip-10.0.0.1"
+		first, err := cluster.SelectEndpointWithKey(key)
+		if err != nil {
+			t.Fatalf("SelectEndpointWithKey failed: %v", err)
+		}
+
+		// Same key should return same endpoint
+		for i := 0; i < 50; i++ {
+			ep, err := cluster.SelectEndpointWithKey(key)
+			if err != nil {
+				t.Fatalf("iteration %d: SelectEndpointWithKey failed: %v", i, err)
+			}
+			if ep != first {
+				t.Errorf("iteration %d: expected %s, got %s", i, first.Address, ep.Address)
+			}
+		}
+	})
+
+	t.Run("empty key falls back to Select", func(t *testing.T) {
+		// With empty key, should use round-robin-like selection
+		_, err := cluster.SelectEndpointWithKey("")
+		if err != nil {
+			t.Fatalf("SelectEndpointWithKey with empty key failed: %v", err)
+		}
+	})
+
+	t.Run("no healthy endpoints returns error", func(t *testing.T) {
+		// Mark all endpoints unhealthy
+		for _, ep := range cluster.endpoints {
+			ep.SetHealthy(false)
+		}
+
+		_, err := cluster.SelectEndpointWithKey("some-key")
+		if err == nil {
+			t.Error("expected error for no healthy endpoints")
+		}
+
+		// Restore health
+		for _, ep := range cluster.endpoints {
+			ep.SetHealthy(true)
+		}
+	})
+}
+
+func TestCluster_SupportsSessionAffinity(t *testing.T) {
+	tests := []struct {
+		name         string
+		loadBalancer types.LoadBalancerType
+		expected     bool
+	}{
+		{"RingHash supports affinity", types.LoadBalancerRingHash, true},
+		{"RoundRobin does not support affinity", types.LoadBalancerRoundRobin, false},
+		{"LeastRequest does not support affinity", types.LoadBalancerLeastRequest, false},
+		{"Random does not support affinity", types.LoadBalancerRandom, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := types.ClusterConfig{
+				Name:         "test-cluster",
+				LoadBalancer: tt.loadBalancer,
+				Endpoints: []types.EndpointConfig{
+					{Address: "127.0.0.1", Port: 8001},
+				},
+			}
+
+			cluster, err := NewCluster(cfg)
+			if err != nil {
+				t.Fatalf("NewCluster failed: %v", err)
+			}
+
+			if got := cluster.SupportsSessionAffinity(); got != tt.expected {
+				t.Errorf("SupportsSessionAffinity() = %v, expected %v", got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestExtractHashKey_SourceIP(t *testing.T) {
+	policy := &types.HashPolicyConfig{
+		Type: types.HashPolicySourceIP,
+	}
+
+	tests := []struct {
+		name       string
+		remoteAddr string
+		xff        string
+		xri        string
+		expected   string
+	}{
+		{
+			name:       "from RemoteAddr",
+			remoteAddr: "192.168.1.100:12345",
+			expected:   "192.168.1.100",
+		},
+		{
+			name:       "from X-Forwarded-For single",
+			remoteAddr: "127.0.0.1:1234",
+			xff:        "10.0.0.1",
+			expected:   "10.0.0.1",
+		},
+		{
+			name:       "from X-Forwarded-For multiple",
+			remoteAddr: "127.0.0.1:1234",
+			xff:        "10.0.0.1, 10.0.0.2, 10.0.0.3",
+			expected:   "10.0.0.1",
+		},
+		{
+			name:       "from X-Real-IP",
+			remoteAddr: "127.0.0.1:1234",
+			xri:        "172.16.0.1",
+			expected:   "172.16.0.1",
+		},
+		{
+			name:       "X-Forwarded-For takes precedence over X-Real-IP",
+			remoteAddr: "127.0.0.1:1234",
+			xff:        "10.0.0.1",
+			xri:        "172.16.0.1",
+			expected:   "10.0.0.1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, _ := http.NewRequest("GET", "http://example.com/", nil)
+			req.RemoteAddr = tt.remoteAddr
+			if tt.xff != "" {
+				req.Header.Set("X-Forwarded-For", tt.xff)
+			}
+			if tt.xri != "" {
+				req.Header.Set("X-Real-IP", tt.xri)
+			}
+
+			key := ExtractHashKey(req, policy)
+			if key != tt.expected {
+				t.Errorf("ExtractHashKey() = %q, expected %q", key, tt.expected)
+			}
+		})
+	}
+}
+
+func TestExtractHashKey_Header(t *testing.T) {
+	policy := &types.HashPolicyConfig{
+		Type:       types.HashPolicyHeader,
+		HeaderName: "X-User-ID",
+	}
+
+	t.Run("header present", func(t *testing.T) {
+		req, _ := http.NewRequest("GET", "http://example.com/", nil)
+		req.Header.Set("X-User-ID", "user-12345")
+
+		key := ExtractHashKey(req, policy)
+		if key != "user-12345" {
+			t.Errorf("ExtractHashKey() = %q, expected %q", key, "user-12345")
+		}
+	})
+
+	t.Run("header absent", func(t *testing.T) {
+		req, _ := http.NewRequest("GET", "http://example.com/", nil)
+
+		key := ExtractHashKey(req, policy)
+		if key != "" {
+			t.Errorf("ExtractHashKey() = %q, expected empty string", key)
+		}
+	})
+
+	t.Run("empty header name", func(t *testing.T) {
+		emptyPolicy := &types.HashPolicyConfig{
+			Type:       types.HashPolicyHeader,
+			HeaderName: "",
+		}
+		req, _ := http.NewRequest("GET", "http://example.com/", nil)
+
+		key := ExtractHashKey(req, emptyPolicy)
+		if key != "" {
+			t.Errorf("ExtractHashKey() = %q, expected empty string", key)
+		}
+	})
+}
+
+func TestExtractHashKey_Cookie(t *testing.T) {
+	policy := &types.HashPolicyConfig{
+		Type:       types.HashPolicyCookie,
+		CookieName: "session_id",
+	}
+
+	t.Run("cookie present", func(t *testing.T) {
+		req, _ := http.NewRequest("GET", "http://example.com/", nil)
+		req.AddCookie(&http.Cookie{Name: "session_id", Value: "sess-abc123"})
+
+		key := ExtractHashKey(req, policy)
+		if key != "sess-abc123" {
+			t.Errorf("ExtractHashKey() = %q, expected %q", key, "sess-abc123")
+		}
+	})
+
+	t.Run("cookie absent", func(t *testing.T) {
+		req, _ := http.NewRequest("GET", "http://example.com/", nil)
+
+		key := ExtractHashKey(req, policy)
+		if key != "" {
+			t.Errorf("ExtractHashKey() = %q, expected empty string", key)
+		}
+	})
+
+	t.Run("empty cookie name", func(t *testing.T) {
+		emptyPolicy := &types.HashPolicyConfig{
+			Type:       types.HashPolicyCookie,
+			CookieName: "",
+		}
+		req, _ := http.NewRequest("GET", "http://example.com/", nil)
+
+		key := ExtractHashKey(req, emptyPolicy)
+		if key != "" {
+			t.Errorf("ExtractHashKey() = %q, expected empty string", key)
+		}
+	})
+}
+
+func TestExtractHashKey_QueryParam(t *testing.T) {
+	policy := &types.HashPolicyConfig{
+		Type:           types.HashPolicyQueryParam,
+		QueryParamName: "user_id",
+	}
+
+	t.Run("query param present", func(t *testing.T) {
+		req, _ := http.NewRequest("GET", "http://example.com/api?user_id=12345&other=value", nil)
+
+		key := ExtractHashKey(req, policy)
+		if key != "12345" {
+			t.Errorf("ExtractHashKey() = %q, expected %q", key, "12345")
+		}
+	})
+
+	t.Run("query param absent", func(t *testing.T) {
+		req, _ := http.NewRequest("GET", "http://example.com/api?other=value", nil)
+
+		key := ExtractHashKey(req, policy)
+		if key != "" {
+			t.Errorf("ExtractHashKey() = %q, expected empty string", key)
+		}
+	})
+
+	t.Run("empty query param name", func(t *testing.T) {
+		emptyPolicy := &types.HashPolicyConfig{
+			Type:           types.HashPolicyQueryParam,
+			QueryParamName: "",
+		}
+		req, _ := http.NewRequest("GET", "http://example.com/api?foo=bar", nil)
+
+		key := ExtractHashKey(req, emptyPolicy)
+		if key != "" {
+			t.Errorf("ExtractHashKey() = %q, expected empty string", key)
+		}
+	})
+}
+
+func TestExtractHashKey_NilPolicy(t *testing.T) {
+	req, _ := http.NewRequest("GET", "http://example.com/", nil)
+	req.RemoteAddr = "192.168.1.1:1234"
+
+	key := ExtractHashKey(req, nil)
+	if key != "" {
+		t.Errorf("ExtractHashKey(nil policy) = %q, expected empty string", key)
+	}
+}
+
+func TestExtractClientIP(t *testing.T) {
+	tests := []struct {
+		name       string
+		remoteAddr string
+		xff        string
+		xri        string
+		expected   string
+	}{
+		{
+			name:       "RemoteAddr with port",
+			remoteAddr: "192.168.1.1:12345",
+			expected:   "192.168.1.1",
+		},
+		{
+			name:       "RemoteAddr without port (fallback)",
+			remoteAddr: "192.168.1.1",
+			expected:   "192.168.1.1",
+		},
+		{
+			name:       "IPv6 RemoteAddr",
+			remoteAddr: "[::1]:12345",
+			expected:   "::1",
+		},
+		{
+			name:       "X-Forwarded-For with spaces",
+			remoteAddr: "127.0.0.1:1234",
+			xff:        " 10.0.0.1 , 10.0.0.2 ",
+			expected:   "10.0.0.1",
+		},
+		{
+			name:       "X-Real-IP with spaces",
+			remoteAddr: "127.0.0.1:1234",
+			xri:        " 172.16.0.1 ",
+			expected:   "172.16.0.1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, _ := http.NewRequest("GET", "http://example.com/", nil)
+			req.RemoteAddr = tt.remoteAddr
+			if tt.xff != "" {
+				req.Header.Set("X-Forwarded-For", tt.xff)
+			}
+			if tt.xri != "" {
+				req.Header.Set("X-Real-IP", tt.xri)
+			}
+
+			ip := extractClientIP(req)
+			if ip != tt.expected {
+				t.Errorf("extractClientIP() = %q, expected %q", ip, tt.expected)
+			}
+		})
+	}
+}
+
+func TestKeyedLoadBalancer_Interface(t *testing.T) {
+	// Verify RingHashLB implements KeyedLoadBalancer
+	var _ KeyedLoadBalancer = &RingHashLB{}
+
+	// Verify other load balancers do NOT implement KeyedLoadBalancer
+	var lb LoadBalancer
+
+	lb = NewRoundRobinLB()
+	if _, ok := lb.(KeyedLoadBalancer); ok {
+		t.Error("RoundRobinLB should not implement KeyedLoadBalancer")
+	}
+
+	lb = NewLeastRequestLB()
+	if _, ok := lb.(KeyedLoadBalancer); ok {
+		t.Error("LeastRequestLB should not implement KeyedLoadBalancer")
+	}
+
+	lb = NewRandomLB()
+	if _, ok := lb.(KeyedLoadBalancer); ok {
+		t.Error("RandomLB should not implement KeyedLoadBalancer")
+	}
+}
+
+func TestCluster_SessionAffinityWithNonKeyedLB(t *testing.T) {
+	// Test that SelectEndpointWithKey falls back to Select for non-keyed LBs
+	cfg := types.ClusterConfig{
+		Name:         "round-robin-cluster",
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		Endpoints: []types.EndpointConfig{
+			{Address: "a", Port: 1},
+			{Address: "b", Port: 2},
+			{Address: "c", Port: 3},
+		},
+	}
+
+	cluster, err := NewCluster(cfg)
+	if err != nil {
+		t.Fatalf("NewCluster failed: %v", err)
+	}
+
+	// With round-robin, even the same key should cycle through endpoints
+	seen := make(map[string]int)
+	for i := 0; i < 9; i++ {
+		ep, err := cluster.SelectEndpointWithKey("same-key")
+		if err != nil {
+			t.Fatalf("SelectEndpointWithKey failed: %v", err)
+		}
+		seen[ep.Address]++
+	}
+
+	// Each endpoint should be selected 3 times (round-robin behavior)
+	for addr, count := range seen {
+		if count != 3 {
+			t.Errorf("endpoint %s selected %d times, expected 3 (round-robin)", addr, count)
+		}
+	}
+}
+
+func TestRandomLB_Select(t *testing.T) {
+	lb := NewRandomLB()
+
+	t.Run("empty endpoints", func(t *testing.T) {
+		ep := lb.Select([]*Endpoint{})
+		if ep != nil {
+			t.Error("expected nil for empty endpoints")
+		}
+	})
+
+	t.Run("single endpoint", func(t *testing.T) {
+		endpoints := []*Endpoint{
+			{Address: "a", Port: 1},
+		}
+
+		for i := 0; i < 10; i++ {
+			ep := lb.Select(endpoints)
+			if ep != endpoints[0] {
+				t.Errorf("expected single endpoint, got %v", ep)
+			}
+		}
+	})
+
+	t.Run("multiple endpoints distribution", func(t *testing.T) {
+		endpoints := []*Endpoint{
+			{Address: "a", Port: 1},
+			{Address: "b", Port: 2},
+			{Address: "c", Port: 3},
+		}
+
+		selections := make(map[string]int)
+		for i := 0; i < 300; i++ {
+			ep := lb.Select(endpoints)
+			selections[ep.Address]++
+		}
+
+		// All endpoints should receive traffic
+		for _, addr := range []string{"a", "b", "c"} {
+			if selections[addr] == 0 {
+				t.Errorf("endpoint %s received no traffic", addr)
+			}
+		}
+	})
+}
+
+func TestWeightedRoundRobinLB(t *testing.T) {
+	lb := NewWeightedRoundRobinLB()
+
+	t.Run("empty endpoints", func(t *testing.T) {
+		ep := lb.Select([]*Endpoint{})
+		if ep != nil {
+			t.Error("expected nil for empty endpoints")
+		}
+	})
+
+	t.Run("weighted selection", func(t *testing.T) {
+		endpoints := []*Endpoint{
+			{Address: "a", Port: 1, Weight: 5},
+			{Address: "b", Port: 2, Weight: 3},
+			{Address: "c", Port: 3, Weight: 2},
+		}
+
+		// With weights 5:3:2, over 100 selections the proportions should roughly match
+		selections := make(map[string]int)
+		for i := 0; i < 100; i++ {
+			ep := lb.Select(endpoints)
+			if ep == nil {
+				t.Fatal("Select returned nil")
+			}
+			selections[ep.Address]++
+		}
+
+		// Verify all endpoints received traffic
+		for _, addr := range []string{"a", "b", "c"} {
+			if selections[addr] == 0 {
+				t.Errorf("endpoint %s received no traffic", addr)
+			}
+		}
+
+		// Endpoint "a" with weight 5 should receive the most traffic
+		if selections["a"] < selections["b"] || selections["a"] < selections["c"] {
+			t.Errorf("expected 'a' (weight 5) to receive most traffic, got a=%d, b=%d, c=%d",
+				selections["a"], selections["b"], selections["c"])
+		}
+	})
+
+	t.Run("equal weights", func(t *testing.T) {
+		lb2 := NewWeightedRoundRobinLB()
+		endpoints := []*Endpoint{
+			{Address: "x", Port: 1, Weight: 1},
+			{Address: "y", Port: 2, Weight: 1},
+		}
+
+		selections := make(map[string]int)
+		for i := 0; i < 20; i++ {
+			ep := lb2.Select(endpoints)
+			if ep == nil {
+				t.Fatal("Select returned nil")
+			}
+			selections[ep.Address]++
+		}
+
+		// With equal weights, distribution should be roughly even
+		if selections["x"] == 0 || selections["y"] == 0 {
+			t.Errorf("expected both endpoints to receive traffic: x=%d, y=%d",
+				selections["x"], selections["y"])
+		}
+	})
+
+	t.Run("endpoints change triggers recalculation", func(t *testing.T) {
+		lb3 := NewWeightedRoundRobinLB()
+		endpoints1 := []*Endpoint{
+			{Address: "a", Port: 1, Weight: 1},
+		}
+		endpoints2 := []*Endpoint{
+			{Address: "a", Port: 1, Weight: 1},
+			{Address: "b", Port: 2, Weight: 1},
+		}
+
+		// First selection with 1 endpoint
+		ep := lb3.Select(endpoints1)
+		if ep.Address != "a" {
+			t.Errorf("expected 'a', got %s", ep.Address)
+		}
+
+		// Selection with different endpoint count should trigger recalculate
+		ep = lb3.Select(endpoints2)
+		if ep == nil {
+			t.Error("Select returned nil after endpoints change")
+		}
+	})
+}
+
+func TestGcd(t *testing.T) {
+	tests := []struct {
+		a, b, expected uint32
+	}{
+		{10, 5, 5},
+		{5, 10, 5},
+		{12, 8, 4},
+		{17, 13, 1},
+		{100, 100, 100},
+		{1, 1, 1},
+		{0, 5, 5}, // gcd(0, n) = n
+		{5, 0, 5}, // gcd terminates when b = 0
+	}
+
+	for _, tt := range tests {
+		result := gcd(tt.a, tt.b)
+		if result != tt.expected {
+			t.Errorf("gcd(%d, %d) = %d, expected %d", tt.a, tt.b, result, tt.expected)
+		}
+	}
+}
+
+func TestRingHashLB_HashBytes(t *testing.T) {
+	lb := NewRingHashLB(100)
+
+	t.Run("consistent hashing", func(t *testing.T) {
+		data := []byte("test data")
+		hash1 := lb.hashBytes(data)
+		hash2 := lb.hashBytes(data)
+
+		if hash1 != hash2 {
+			t.Errorf("hashBytes not consistent: %d != %d", hash1, hash2)
+		}
+	})
+
+	t.Run("different data produces different hashes", func(t *testing.T) {
+		hash1 := lb.hashBytes([]byte("data1"))
+		hash2 := lb.hashBytes([]byte("data2"))
+
+		if hash1 == hash2 {
+			t.Error("different data should produce different hashes")
+		}
+	})
+
+	t.Run("empty data", func(t *testing.T) {
+		hash := lb.hashBytes([]byte{})
+		// Should not panic and should return a valid hash
+		if hash == 0 {
+			t.Log("empty data produces zero hash, which is valid")
+		}
+	})
+}
+
+func TestConnectionPool_GetPut(t *testing.T) {
+	t.Run("defaults", func(t *testing.T) {
+		pool2 := NewConnectionPool(0, 0)
+		if pool2.maxConns != 100 {
+			t.Errorf("expected default maxConns 100, got %d", pool2.maxConns)
+		}
+		if pool2.idleTimeout != 90*time.Second {
+			t.Errorf("expected default idleTimeout 90s, got %v", pool2.idleTimeout)
+		}
+	})
+
+	t.Run("close empty pool", func(t *testing.T) {
+		emptyPool := NewConnectionPool(10, time.Second)
+		emptyPool.Close() // Should not panic
+	})
+}
+
+func TestConnectionPool_Close_WithConnections(t *testing.T) {
+	// Create a simple test server
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to create listener: %v", err)
+	}
+	defer listener.Close()
+
+	// Accept connections in background
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			// Keep connection open until closed by pool
+			go func(c net.Conn) {
+				buf := make([]byte, 1)
+				c.Read(buf) // Block until closed
+			}(conn)
+		}
+	}()
+
+	// Get the listener address
+	addr := listener.Addr().(*net.TCPAddr)
+
+	pool := NewConnectionPool(10, time.Minute)
+
+	// Create and put some connections
+	ctx := context.Background()
+	conn1, err := pool.Get(ctx, addr.IP.String(), uint16(addr.Port))
+	if err != nil {
+		t.Fatalf("failed to get connection: %v", err)
+	}
+	pool.Put(conn1, addr.IP.String(), uint16(addr.Port))
+
+	conn2, err := pool.Get(ctx, addr.IP.String(), uint16(addr.Port))
+	if err != nil {
+		t.Fatalf("failed to get second connection: %v", err)
+	}
+	pool.Put(conn2, addr.IP.String(), uint16(addr.Port))
+
+	// Close should clean up all connections
+	pool.Close()
+}
+
+func TestConnectionPool_Put_MaxConns(t *testing.T) {
+	// Create a simple test server
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to create listener: %v", err)
+	}
+	defer listener.Close()
+
+	// Accept connections in background
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				buf := make([]byte, 1)
+				c.Read(buf)
+			}(conn)
+		}
+	}()
+
+	addr := listener.Addr().(*net.TCPAddr)
+
+	// Pool with max 1 connection
+	pool := NewConnectionPool(1, time.Minute)
+	defer pool.Close()
+
+	ctx := context.Background()
+
+	// Get first connection
+	conn1, err := pool.Get(ctx, addr.IP.String(), uint16(addr.Port))
+	if err != nil {
+		t.Fatalf("failed to get connection: %v", err)
+	}
+	pool.Put(conn1, addr.IP.String(), uint16(addr.Port))
+
+	// Get second connection (creates new)
+	conn2, err := pool.Get(ctx, addr.IP.String(), uint16(addr.Port))
+	if err != nil {
+		t.Fatalf("failed to get second connection: %v", err)
+	}
+
+	// Put second connection - should be closed since pool is at max
+	pool.Put(conn2, addr.IP.String(), uint16(addr.Port))
+}
+
+func TestConnectionPool_IdleTimeout(t *testing.T) {
+	// Create a simple test server
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to create listener: %v", err)
+	}
+	defer listener.Close()
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				buf := make([]byte, 1)
+				c.Read(buf)
+			}(conn)
+		}
+	}()
+
+	addr := listener.Addr().(*net.TCPAddr)
+
+	// Pool with very short idle timeout
+	pool := NewConnectionPool(10, 50*time.Millisecond)
+	defer pool.Close()
+
+	ctx := context.Background()
+
+	// Get and put a connection
+	conn1, err := pool.Get(ctx, addr.IP.String(), uint16(addr.Port))
+	if err != nil {
+		t.Fatalf("failed to get connection: %v", err)
+	}
+	pool.Put(conn1, addr.IP.String(), uint16(addr.Port))
+
+	// Wait for idle timeout to expire
+	time.Sleep(100 * time.Millisecond)
+
+	// Next Get should create a new connection since the old one expired
+	conn2, err := pool.Get(ctx, addr.IP.String(), uint16(addr.Port))
+	if err != nil {
+		t.Fatalf("failed to get connection after timeout: %v", err)
+	}
+	defer conn2.Close()
+
+	// conn1 and conn2 should be different (old was expired)
+	// Note: we can't directly compare since conn1 was closed
+}
+
+func TestLeastRequestLB_EmptyEndpoints(t *testing.T) {
+	lb := NewLeastRequestLB()
+	ep := lb.Select([]*Endpoint{})
+	if ep != nil {
+		t.Error("expected nil for empty endpoints")
+	}
+}
+
+func TestRoundRobinLB_EmptyEndpoints(t *testing.T) {
+	lb := NewRoundRobinLB()
+	ep := lb.Select([]*Endpoint{})
+	if ep != nil {
+		t.Error("expected nil for empty endpoints")
+	}
+}
+
+func TestNewCluster_AllLoadBalancers(t *testing.T) {
+	loadBalancers := []types.LoadBalancerType{
+		types.LoadBalancerRoundRobin,
+		types.LoadBalancerLeastRequest,
+		types.LoadBalancerRandom,
+		types.LoadBalancerRingHash,
+		types.LoadBalancerMaglev,
+	}
+
+	for _, lb := range loadBalancers {
+		t.Run(lb.String(), func(t *testing.T) {
+			cfg := types.ClusterConfig{
+				Name:         "test-" + lb.String(),
+				LoadBalancer: lb,
+				Endpoints: []types.EndpointConfig{
+					{Address: "127.0.0.1", Port: 8001, Weight: 10},
+					{Address: "127.0.0.1", Port: 8002, Weight: 20},
+				},
+			}
+
+			cluster, err := NewCluster(cfg)
+			if err != nil {
+				t.Fatalf("NewCluster failed for %s: %v", lb, err)
+			}
+
+			// Should be able to select endpoint
+			ep, err := cluster.SelectEndpoint()
+			if err != nil {
+				t.Fatalf("SelectEndpoint failed for %s: %v", lb, err)
+			}
+			if ep == nil {
+				t.Errorf("SelectEndpoint returned nil for %s", lb)
+			}
+		})
+	}
+}
+
+func TestCluster_GetEndpoints(t *testing.T) {
+	cfg := types.ClusterConfig{
+		Name: "test-cluster",
+		Endpoints: []types.EndpointConfig{
+			{Address: "127.0.0.1", Port: 8001},
+			{Address: "127.0.0.1", Port: 8002},
+		},
+	}
+
+	cluster, err := NewCluster(cfg)
+	if err != nil {
+		t.Fatalf("NewCluster failed: %v", err)
+	}
+
+	endpoints := cluster.GetEndpoints()
+	if len(endpoints) != 2 {
+		t.Errorf("expected 2 endpoints, got %d", len(endpoints))
+	}
+}
+
+func TestEndpoint_Addr(t *testing.T) {
+	ep := &Endpoint{
+		Address: "192.168.1.1",
+		Port:    8080,
+	}
+
+	// First call should compute and cache
+	addr1 := ep.Addr()
+	if addr1 != "192.168.1.1:8080" {
+		t.Errorf("expected 192.168.1.1:8080, got %s", addr1)
+	}
+
+	// Second call should return cached value
+	addr2 := ep.Addr()
+	if addr2 != addr1 {
+		t.Error("Addr() should return cached value")
+	}
 }

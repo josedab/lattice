@@ -2,6 +2,7 @@ package observability
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -166,6 +167,242 @@ func TestCounter_Concurrent(t *testing.T) {
 
 	if c.Value() != 100 {
 		t.Errorf("expected value 100, got %d", c.Value())
+	}
+}
+
+func TestMetrics_NewMetrics_HasAllFields(t *testing.T) {
+	m := NewMetrics("test")
+
+	// Check all new metrics are initialized
+	if m.RequestLatencySummary == nil {
+		t.Error("expected non-nil RequestLatencySummary")
+	}
+	if m.UpstreamLatencySummary == nil {
+		t.Error("expected non-nil UpstreamLatencySummary")
+	}
+	if m.CircuitBreakerStateChanges == nil {
+		t.Error("expected non-nil CircuitBreakerStateChanges")
+	}
+	if m.ConnectionPoolTimeouts == nil {
+		t.Error("expected non-nil ConnectionPoolTimeouts")
+	}
+	if m.ConnectionPoolErrors == nil {
+		t.Error("expected non-nil ConnectionPoolErrors")
+	}
+	if m.RetryAttemptsTotal == nil {
+		t.Error("expected non-nil RetryAttemptsTotal")
+	}
+	if m.RetrySuccessTotal == nil {
+		t.Error("expected non-nil RetrySuccessTotal")
+	}
+	if m.RateLimitedRequestsTotal == nil {
+		t.Error("expected non-nil RateLimitedRequestsTotal")
+	}
+	if m.RateLimitTokensRemaining == nil {
+		t.Error("expected non-nil RateLimitTokensRemaining")
+	}
+	if m.HealthCheckTotal == nil {
+		t.Error("expected non-nil HealthCheckTotal")
+	}
+	if m.HealthCheckDuration == nil {
+		t.Error("expected non-nil HealthCheckDuration")
+	}
+}
+
+func TestMetrics_RecordCircuitBreakerStateChange(t *testing.T) {
+	m := NewMetrics("test")
+
+	// Record state changes
+	m.RecordCircuitBreakerStateChange("backend", "10.0.0.1:8080", "closed", "open")
+	m.RecordCircuitBreakerStateChange("backend", "10.0.0.1:8080", "open", "half_open")
+	m.RecordCircuitBreakerStateChange("backend", "10.0.0.1:8080", "half_open", "closed")
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_circuit_breaker_state_changes_total") {
+		t.Error("expected test_circuit_breaker_state_changes_total metric")
+	}
+}
+
+func TestMetrics_RecordConnectionPoolTimeout(t *testing.T) {
+	m := NewMetrics("test")
+
+	m.RecordConnectionPoolTimeout("backend", "10.0.0.1:8080")
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_connection_pool_timeouts_total") {
+		t.Error("expected test_connection_pool_timeouts_total metric")
+	}
+}
+
+func TestMetrics_RecordConnectionPoolError(t *testing.T) {
+	m := NewMetrics("test")
+
+	m.RecordConnectionPoolError("backend", "10.0.0.1:8080", "connection_refused")
+	m.RecordConnectionPoolError("backend", "10.0.0.1:8080", "dial_timeout")
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_connection_pool_errors_total") {
+		t.Error("expected test_connection_pool_errors_total metric")
+	}
+}
+
+func TestMetrics_RecordRetryAttempt(t *testing.T) {
+	m := NewMetrics("test")
+
+	m.RecordRetryAttempt("backend", "/api/users", 1)
+	m.RecordRetryAttempt("backend", "/api/users", 2)
+	m.RecordRetryAttempt("backend", "/api/users", 3)
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_retry_attempts_total") {
+		t.Error("expected test_retry_attempts_total metric")
+	}
+}
+
+func TestMetrics_RecordRetrySuccess(t *testing.T) {
+	m := NewMetrics("test")
+
+	m.RecordRetrySuccess("backend", "/api/users")
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_retry_success_total") {
+		t.Error("expected test_retry_success_total metric")
+	}
+}
+
+func TestMetrics_RecordRateLimited(t *testing.T) {
+	m := NewMetrics("test")
+
+	m.RecordRateLimited("default", "/api/users")
+	m.RecordRateLimited("default", "/api/users")
+	m.RecordRateLimited("premium", "/api/admin")
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_rate_limited_requests_total") {
+		t.Error("expected test_rate_limited_requests_total metric")
+	}
+}
+
+func TestMetrics_SetRateLimitTokens(t *testing.T) {
+	m := NewMetrics("test")
+
+	m.SetRateLimitTokens("default", 100.0)
+	m.SetRateLimitTokens("premium", 500.0)
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_rate_limit_tokens_remaining") {
+		t.Error("expected test_rate_limit_tokens_remaining metric")
+	}
+}
+
+func TestMetrics_RecordHealthCheck(t *testing.T) {
+	m := NewMetrics("test")
+
+	// Record successful health check
+	m.RecordHealthCheck("backend", "10.0.0.1:8080", "http", true, 10*time.Millisecond)
+
+	// Record failed health check
+	m.RecordHealthCheck("backend", "10.0.0.2:8080", "http", false, 100*time.Millisecond)
+
+	// Record TCP health check
+	m.RecordHealthCheck("backend", "10.0.0.3:8080", "tcp", true, 5*time.Millisecond)
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_health_check_total") {
+		t.Error("expected test_health_check_total metric")
+	}
+	if !strings.Contains(body, "test_health_check_duration_seconds") {
+		t.Error("expected test_health_check_duration_seconds metric")
+	}
+}
+
+func TestMetrics_RequestLatencySummary(t *testing.T) {
+	m := NewMetrics("test")
+
+	// Record multiple requests to populate summary quantiles
+	for i := 0; i < 100; i++ {
+		duration := time.Duration(i+1) * time.Millisecond
+		m.RecordRequest("http", "/api/test", "GET", 200, duration, 100, 500)
+	}
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_request_latency_seconds") {
+		t.Error("expected test_request_latency_seconds metric")
+	}
+	// Check that quantiles are present
+	if !strings.Contains(body, "quantile=\"0.5\"") {
+		t.Error("expected P50 quantile in metrics")
+	}
+	if !strings.Contains(body, "quantile=\"0.95\"") {
+		t.Error("expected P95 quantile in metrics")
+	}
+	if !strings.Contains(body, "quantile=\"0.99\"") {
+		t.Error("expected P99 quantile in metrics")
+	}
+}
+
+func TestMetrics_UpstreamLatencySummary(t *testing.T) {
+	m := NewMetrics("test")
+
+	// Record multiple upstream requests
+	for i := 0; i < 50; i++ {
+		duration := time.Duration(i+1) * time.Millisecond
+		m.RecordUpstreamRequest("backend", "10.0.0.1:8080", 200, duration)
+	}
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_upstream_latency_seconds") {
+		t.Error("expected test_upstream_latency_seconds metric")
 	}
 }
 
@@ -483,5 +720,507 @@ func BenchmarkCounter_Inc(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		c.Inc()
+	}
+}
+
+// ============== Tracing Tests ==============
+
+func TestNewTracer(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{
+		ServiceName:    "test-service",
+		ServiceVersion: "1.0.0",
+		Environment:    "test",
+		SampleRate:     1.0,
+	})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	if tracer == nil {
+		t.Fatal("expected non-nil tracer")
+	}
+	if tracer.provider == nil {
+		t.Error("expected non-nil provider")
+	}
+	if tracer.tracer == nil {
+		t.Error("expected non-nil internal tracer")
+	}
+	if tracer.propagator == nil {
+		t.Error("expected non-nil propagator")
+	}
+}
+
+func TestNewTracer_PropagationFormats(t *testing.T) {
+	tests := []struct {
+		name   string
+		format PropagationFormat
+	}{
+		{"W3C only", PropagationW3C},
+		{"B3 single header", PropagationB3},
+		{"B3 multi-header", PropagationB3Multi},
+		{"All formats", PropagationAll},
+		{"Default (empty)", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tracer, err := NewTracer(&TracerConfig{
+				ServiceName:       "test-service",
+				PropagationFormat: tt.format,
+			})
+			if err != nil {
+				t.Fatalf("failed to create tracer: %v", err)
+			}
+			defer tracer.Shutdown(context.Background())
+
+			if tracer.propagator == nil {
+				t.Error("expected non-nil propagator")
+			}
+		})
+	}
+}
+
+func TestTracer_StartSpan(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{ServiceName: "test"})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	ctx, span := tracer.StartSpan(context.Background(), "test-span")
+	defer span.End()
+
+	if span == nil {
+		t.Fatal("expected non-nil span")
+	}
+	if ctx == nil {
+		t.Fatal("expected non-nil context")
+	}
+
+	// Verify span is in context
+	spanFromCtx := tracer.SpanFromContext(ctx)
+	if spanFromCtx != span {
+		t.Error("span from context should match created span")
+	}
+}
+
+func TestTracer_ExtractInjectContext(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{
+		ServiceName:       "test",
+		PropagationFormat: PropagationAll,
+	})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	// Start a span to create trace context
+	ctx, span := tracer.StartSpan(context.Background(), "test-span")
+	defer span.End()
+
+	// Inject into headers
+	headers := http.Header{}
+	tracer.InjectContext(ctx, headers)
+
+	// Should have W3C traceparent
+	if headers.Get("traceparent") == "" {
+		t.Error("expected traceparent header to be injected")
+	}
+
+	// Extract from headers into new context
+	newCtx := tracer.ExtractContext(context.Background(), headers)
+	if newCtx == nil {
+		t.Fatal("expected non-nil context after extraction")
+	}
+}
+
+func TestTracer_TraceRequest(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{ServiceName: "test"})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	req := httptest.NewRequest("GET", "/api/test", nil)
+	ctx, span := tracer.TraceRequest(context.Background(), req)
+	defer span.End()
+
+	if span == nil {
+		t.Fatal("expected non-nil span")
+	}
+	if ctx == nil {
+		t.Fatal("expected non-nil context")
+	}
+}
+
+func TestTracer_TraceUpstreamRequest(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{ServiceName: "test"})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	req := httptest.NewRequest("POST", "http://backend:8080/api/data", nil)
+	ctx, span := tracer.TraceUpstreamRequest(context.Background(), "backend", "10.0.0.1:8080", req)
+	defer span.End()
+
+	if span == nil {
+		t.Fatal("expected non-nil span")
+	}
+
+	// Headers should have trace context injected
+	if req.Header.Get("traceparent") == "" {
+		t.Error("expected traceparent to be injected into upstream request")
+	}
+
+	_ = ctx // use ctx
+}
+
+func TestTracer_GetTraceInfoFromHeaders_W3C(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{ServiceName: "test"})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	headers := http.Header{}
+	headers.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+
+	info := tracer.GetTraceInfoFromHeaders(headers)
+
+	if !info.Valid {
+		t.Error("expected valid trace info")
+	}
+	if info.TraceID != "0af7651916cd43dd8448eb211c80319c" {
+		t.Errorf("unexpected trace ID: %s", info.TraceID)
+	}
+	if info.SpanID != "b7ad6b7169203331" {
+		t.Errorf("unexpected span ID: %s", info.SpanID)
+	}
+	if !info.Sampled {
+		t.Error("expected sampled=true")
+	}
+}
+
+func TestTracer_GetTraceInfoFromHeaders_B3Multi(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{ServiceName: "test"})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	headers := http.Header{}
+	headers.Set("X-B3-TraceId", "463ac35c9f6413ad48485a3953bb6124")
+	headers.Set("X-B3-SpanId", "0020000000000001")
+	headers.Set("X-B3-ParentSpanId", "0020000000000000")
+	headers.Set("X-B3-Sampled", "1")
+
+	info := tracer.GetTraceInfoFromHeaders(headers)
+
+	if !info.Valid {
+		t.Error("expected valid trace info")
+	}
+	if info.TraceID != "463ac35c9f6413ad48485a3953bb6124" {
+		t.Errorf("unexpected trace ID: %s", info.TraceID)
+	}
+	if info.SpanID != "0020000000000001" {
+		t.Errorf("unexpected span ID: %s", info.SpanID)
+	}
+	if info.ParentID != "0020000000000000" {
+		t.Errorf("unexpected parent ID: %s", info.ParentID)
+	}
+	if !info.Sampled {
+		t.Error("expected sampled=true")
+	}
+}
+
+func TestTracer_GetTraceInfoFromHeaders_B3Single(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{ServiceName: "test"})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	headers := http.Header{}
+	headers.Set("b3", "463ac35c9f6413ad48485a3953bb6124-0020000000000001-1-0020000000000000")
+
+	info := tracer.GetTraceInfoFromHeaders(headers)
+
+	if !info.Valid {
+		t.Error("expected valid trace info")
+	}
+	if info.TraceID != "463ac35c9f6413ad48485a3953bb6124" {
+		t.Errorf("unexpected trace ID: %s", info.TraceID)
+	}
+	if info.SpanID != "0020000000000001" {
+		t.Errorf("unexpected span ID: %s", info.SpanID)
+	}
+	if !info.Sampled {
+		t.Error("expected sampled=true")
+	}
+}
+
+func TestTracer_GetTraceInfoFromHeaders_Empty(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{ServiceName: "test"})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	headers := http.Header{}
+	info := tracer.GetTraceInfoFromHeaders(headers)
+
+	if info.Valid {
+		t.Error("expected invalid trace info for empty headers")
+	}
+}
+
+func TestParseW3CTraceparent(t *testing.T) {
+	tests := []struct {
+		name     string
+		header   string
+		expected TraceInfo
+	}{
+		{
+			name:   "valid traceparent sampled",
+			header: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+			expected: TraceInfo{
+				TraceID: "0af7651916cd43dd8448eb211c80319c",
+				SpanID:  "b7ad6b7169203331",
+				Sampled: true,
+				Valid:   true,
+			},
+		},
+		{
+			name:   "valid traceparent not sampled",
+			header: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00",
+			expected: TraceInfo{
+				TraceID: "0af7651916cd43dd8448eb211c80319c",
+				SpanID:  "b7ad6b7169203331",
+				Sampled: false,
+				Valid:   true,
+			},
+		},
+		{
+			name:     "invalid format",
+			header:   "invalid",
+			expected: TraceInfo{},
+		},
+		{
+			name:     "missing parts",
+			header:   "00-traceid",
+			expected: TraceInfo{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := parseW3CTraceparent(tt.header)
+			if result.Valid != tt.expected.Valid {
+				t.Errorf("expected valid=%v, got %v", tt.expected.Valid, result.Valid)
+			}
+			if result.TraceID != tt.expected.TraceID {
+				t.Errorf("expected traceID=%s, got %s", tt.expected.TraceID, result.TraceID)
+			}
+			if result.SpanID != tt.expected.SpanID {
+				t.Errorf("expected spanID=%s, got %s", tt.expected.SpanID, result.SpanID)
+			}
+			if result.Sampled != tt.expected.Sampled {
+				t.Errorf("expected sampled=%v, got %v", tt.expected.Sampled, result.Sampled)
+			}
+		})
+	}
+}
+
+func TestParseB3SingleHeader(t *testing.T) {
+	tests := []struct {
+		name     string
+		header   string
+		expected TraceInfo
+	}{
+		{
+			name:   "full format with parent",
+			header: "463ac35c9f6413ad48485a3953bb6124-0020000000000001-1-0020000000000000",
+			expected: TraceInfo{
+				TraceID:  "463ac35c9f6413ad48485a3953bb6124",
+				SpanID:   "0020000000000001",
+				ParentID: "0020000000000000",
+				Sampled:  true,
+				Valid:    true,
+			},
+		},
+		{
+			name:   "without parent",
+			header: "463ac35c9f6413ad48485a3953bb6124-0020000000000001-1",
+			expected: TraceInfo{
+				TraceID: "463ac35c9f6413ad48485a3953bb6124",
+				SpanID:  "0020000000000001",
+				Sampled: true,
+				Valid:   true,
+			},
+		},
+		{
+			name:   "minimal format",
+			header: "463ac35c9f6413ad48485a3953bb6124-0020000000000001",
+			expected: TraceInfo{
+				TraceID: "463ac35c9f6413ad48485a3953bb6124",
+				SpanID:  "0020000000000001",
+				Valid:   true,
+			},
+		},
+		{
+			name:   "debug flag",
+			header: "463ac35c9f6413ad48485a3953bb6124-0020000000000001-d",
+			expected: TraceInfo{
+				TraceID: "463ac35c9f6413ad48485a3953bb6124",
+				SpanID:  "0020000000000001",
+				Sampled: true,
+				Valid:   true,
+			},
+		},
+		{
+			name:     "invalid format",
+			header:   "invalid",
+			expected: TraceInfo{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := parseB3SingleHeader(tt.header)
+			if result.Valid != tt.expected.Valid {
+				t.Errorf("expected valid=%v, got %v", tt.expected.Valid, result.Valid)
+			}
+			if result.TraceID != tt.expected.TraceID {
+				t.Errorf("expected traceID=%s, got %s", tt.expected.TraceID, result.TraceID)
+			}
+			if result.SpanID != tt.expected.SpanID {
+				t.Errorf("expected spanID=%s, got %s", tt.expected.SpanID, result.SpanID)
+			}
+			if result.Sampled != tt.expected.Sampled {
+				t.Errorf("expected sampled=%v, got %v", tt.expected.Sampled, result.Sampled)
+			}
+			if result.ParentID != tt.expected.ParentID {
+				t.Errorf("expected parentID=%s, got %s", tt.expected.ParentID, result.ParentID)
+			}
+		})
+	}
+}
+
+func TestTracer_TraceContextMiddleware(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{ServiceName: "test"})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	// Create a test handler that checks for span in context
+	var spanFound bool
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		span := tracer.SpanFromContext(r.Context())
+		spanFound = span != nil && span.SpanContext().IsValid()
+		w.WriteHeader(http.StatusOK)
+	})
+
+	// Wrap with middleware
+	wrapped := tracer.TraceContextMiddleware(handler)
+
+	// Create request with trace context
+	req := httptest.NewRequest("GET", "/api/test", nil)
+	req.Header.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
+
+	w := httptest.NewRecorder()
+	wrapped.ServeHTTP(w, req)
+
+	if !spanFound {
+		t.Error("expected span to be found in context within handler")
+	}
+	if w.Code != http.StatusOK {
+		t.Errorf("expected status 200, got %d", w.Code)
+	}
+}
+
+func TestSpanContext_Operations(t *testing.T) {
+	tracer, err := NewTracer(&TracerConfig{ServiceName: "test"})
+	if err != nil {
+		t.Fatalf("failed to create tracer: %v", err)
+	}
+	defer tracer.Shutdown(context.Background())
+
+	sc := NewSpanContext(tracer, context.Background(), "test-span")
+	defer sc.End(200, nil)
+
+	// Test attribute setters
+	sc.SetListener("http-listener")
+	sc.SetRoute("/api/users")
+	sc.SetCluster("backend-cluster")
+	sc.SetEndpoint("10.0.0.1:8080")
+	sc.SetRetryCount(2)
+
+	// Test error recording
+	sc.AddError(http.ErrHandlerTimeout)
+
+	// Verify span and context are valid
+	if sc.Span == nil {
+		t.Error("expected non-nil span")
+	}
+	if sc.Context == nil {
+		t.Error("expected non-nil context")
+	}
+}
+
+func TestB3HeaderNames(t *testing.T) {
+	// Verify header name constants
+	if B3HeaderNames.TraceID != "X-B3-TraceId" {
+		t.Errorf("unexpected TraceID header: %s", B3HeaderNames.TraceID)
+	}
+	if B3HeaderNames.SpanID != "X-B3-SpanId" {
+		t.Errorf("unexpected SpanID header: %s", B3HeaderNames.SpanID)
+	}
+	if B3HeaderNames.ParentSpanID != "X-B3-ParentSpanId" {
+		t.Errorf("unexpected ParentSpanID header: %s", B3HeaderNames.ParentSpanID)
+	}
+	if B3HeaderNames.Sampled != "X-B3-Sampled" {
+		t.Errorf("unexpected Sampled header: %s", B3HeaderNames.Sampled)
+	}
+	if B3HeaderNames.Single != "b3" {
+		t.Errorf("unexpected Single header: %s", B3HeaderNames.Single)
+	}
+}
+
+func TestW3CHeaderNames(t *testing.T) {
+	// Verify header name constants
+	if W3CHeaderNames.Traceparent != "traceparent" {
+		t.Errorf("unexpected Traceparent header: %s", W3CHeaderNames.Traceparent)
+	}
+	if W3CHeaderNames.Tracestate != "tracestate" {
+		t.Errorf("unexpected Tracestate header: %s", W3CHeaderNames.Tracestate)
+	}
+}
+
+func TestSplitString(t *testing.T) {
+	tests := []struct {
+		input    string
+		delim    byte
+		expected []string
+	}{
+		{"a-b-c", '-', []string{"a", "b", "c"}},
+		{"a", '-', []string{"a"}},
+		{"a--b", '-', []string{"a", "", "b"}},
+		{"", '-', []string{""}},
+	}
+
+	for _, tt := range tests {
+		result := splitString(tt.input, tt.delim)
+		if len(result) != len(tt.expected) {
+			t.Errorf("splitString(%q, %q): expected %v parts, got %v", tt.input, tt.delim, len(tt.expected), len(result))
+			continue
+		}
+		for i, v := range result {
+			if v != tt.expected[i] {
+				t.Errorf("splitString(%q, %q)[%d]: expected %q, got %q", tt.input, tt.delim, i, tt.expected[i], v)
+			}
+		}
 	}
 }
