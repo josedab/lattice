@@ -29,8 +29,14 @@ func NewForwarder(clients *cluster.HTTPClientPool, logger Logger) *Forwarder {
 
 // ForwardRequest forwards a request to an upstream endpoint.
 func (f *Forwarder) ForwardRequest(req *http.Request, cl *cluster.Cluster, endpoint *cluster.Endpoint) (*http.Response, error) {
+	// Determine upstream protocol based on cluster TLS configuration
+	scheme := "http"
+	if cl.UseTLS() {
+		scheme = "https"
+	}
+
 	// Create upstream request
-	upstreamURL := fmt.Sprintf("http://%s%s", endpoint.Addr(), req.URL.Path)
+	upstreamURL := fmt.Sprintf("%s://%s%s", scheme, endpoint.Addr(), req.URL.Path)
 	if req.URL.RawQuery != "" {
 		upstreamURL += "?" + req.URL.RawQuery
 	}
@@ -47,10 +53,16 @@ func (f *Forwarder) ForwardRequest(req *http.Request, cl *cluster.Cluster, endpo
 		}
 	}
 
+	// Determine the incoming protocol for X-Forwarded-Proto
+	incomingProto := "http"
+	if req.TLS != nil {
+		incomingProto = "https"
+	}
+
 	// Add forwarding headers
 	upstreamReq.Header.Set("X-Forwarded-For", req.RemoteAddr)
 	upstreamReq.Header.Set("X-Forwarded-Host", req.Host)
-	upstreamReq.Header.Set("X-Forwarded-Proto", "http")
+	upstreamReq.Header.Set("X-Forwarded-Proto", incomingProto)
 
 	// Track active request
 	endpoint.IncrementActive()

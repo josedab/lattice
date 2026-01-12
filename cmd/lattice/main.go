@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/lattice-proxy/lattice/internal/admin"
 	"github.com/lattice-proxy/lattice/internal/config"
@@ -99,7 +100,17 @@ func main() {
 	// Graceful shutdown
 	cancel()
 
-	if err := adminServer.Shutdown(context.Background()); err != nil {
+	// Use configured shutdown timeout or default to 30 seconds
+	shutdownTimeout := cfg.Server.ShutdownTimeout
+	if shutdownTimeout <= 0 {
+		shutdownTimeout = 30 * time.Second
+	}
+
+	// Shutdown admin server with timeout context
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer shutdownCancel()
+
+	if err := adminServer.Shutdown(shutdownCtx); err != nil {
 		server.GetLogger().Error("admin shutdown error", map[string]any{"error": err.Error()})
 	}
 

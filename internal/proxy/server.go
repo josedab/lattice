@@ -50,6 +50,12 @@ func NewServer(cfg *config.Config) (*Server, error) {
 	logger := observability.NewLogger(observability.LevelInfo)
 	metrics := observability.NewMetrics("lattice")
 
+	// Use configured shutdown timeout or default to 30 seconds
+	shutdownTimeout := cfg.Server.ShutdownTimeout
+	if shutdownTimeout <= 0 {
+		shutdownTimeout = 30 * time.Second
+	}
+
 	s := &Server{
 		config:          cfg,
 		clusterManager:  cluster.NewManager(),
@@ -58,7 +64,7 @@ func NewServer(cfg *config.Config) (*Server, error) {
 		metrics:         metrics,
 		logger:          logger,
 		httpClients:     cluster.NewHTTPClientPool(),
-		shutdownTimeout: 30 * time.Second, // Default graceful shutdown timeout
+		shutdownTimeout: shutdownTimeout,
 	}
 
 	// Create components

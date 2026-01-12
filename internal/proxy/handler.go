@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/lattice-proxy/lattice/internal/cluster"
 	"github.com/lattice-proxy/lattice/pkg/types"
 )
 
@@ -43,7 +44,7 @@ func (h *RequestHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	// Get route
 	routeConfig, action := h.server.router.Route(req)
 	if routeConfig == nil {
-		http.Error(w, "no route found", http.StatusNotFound)
+		http.Error(w, "not found", http.StatusNotFound)
 		h.server.metrics.RecordRequest("", "", req.Method, http.StatusNotFound, time.Since(startTime), 0, 0)
 		return
 	}
@@ -53,21 +54,42 @@ func (h *RequestHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	// Get cluster name
 	clusterName := h.server.router.RouteAction(action)
 	if clusterName == "" {
-		http.Error(w, "no cluster found", http.StatusBadGateway)
+		h.server.logger.Error("route has no cluster configured", map[string]any{
+			"route": routeConfig.Name,
+		})
+		http.Error(w, "bad gateway", http.StatusBadGateway)
 		return
 	}
 
 	// Get cluster
 	cl := h.server.clusterManager.GetCluster(clusterName)
 	if cl == nil {
-		http.Error(w, "cluster not found", http.StatusBadGateway)
+		h.server.logger.Error("cluster not found", map[string]any{
+			"cluster": clusterName,
+			"route":   routeConfig.Name,
+		})
+		http.Error(w, "bad gateway", http.StatusBadGateway)
 		return
 	}
 
-	// Select endpoint
-	endpoint, err := cl.SelectEndpoint()
+	// Select endpoint (use keyed selection for session affinity if configured)
+	var endpoint *cluster.Endpoint
+	var err error
+
+	clusterConfig := cl.Config()
+	if clusterConfig.HashPolicy != nil && cl.SupportsSessionAffinity() {
+		hashKey := cluster.ExtractHashKey(req, clusterConfig.HashPolicy)
+		endpoint, err = cl.SelectEndpointWithKey(hashKey)
+	} else {
+		endpoint, err = cl.SelectEndpoint()
+	}
+
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		h.server.logger.Error("endpoint selection failed", map[string]any{
+			"cluster": clusterName,
+			"error":   err.Error(),
+		})
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
 		return
 	}
 
