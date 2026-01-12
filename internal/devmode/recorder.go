@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lattice-proxy/lattice/internal/observability"
 	"github.com/lattice-proxy/lattice/pkg/types"
 )
 
@@ -40,6 +41,7 @@ type Recorder struct {
 	config      *RecorderConfig
 	mu          sync.RWMutex
 	stats       RecorderStats
+	logger      *observability.Logger
 }
 
 // RecorderConfig configures the recorder.
@@ -276,8 +278,17 @@ func DefaultRecorderConfig() *RecorderConfig {
 
 // NewRecorder creates a new recorder.
 func NewRecorder(config *RecorderConfig) (*Recorder, error) {
+	return NewRecorderWithLogger(config, nil)
+}
+
+// NewRecorderWithLogger creates a new recorder with a specific logger.
+func NewRecorderWithLogger(config *RecorderConfig, logger *observability.Logger) (*Recorder, error) {
 	if config == nil {
 		config = DefaultRecorderConfig()
+	}
+
+	if logger == nil {
+		logger = observability.NewLogger(observability.LevelInfo)
 	}
 
 	storage, err := NewFileStorage(config.StoragePath, config.CompressRecordings)
@@ -291,12 +302,15 @@ func NewRecorder(config *RecorderConfig) (*Recorder, error) {
 		mocks:      make(map[string]*MockResponse),
 		storage:    storage,
 		config:     config,
+		logger:     logger,
 	}
 
 	// Load existing recordings
 	if err := r.loadRecordings(); err != nil {
 		// Non-fatal, just log
-		fmt.Printf("Warning: failed to load recordings: %v\n", err)
+		r.logger.Warn("failed to load recordings", map[string]any{
+			"error": err.Error(),
+		})
 	}
 
 	return r, nil
@@ -755,7 +769,10 @@ func (f *RecorderFilter) OnResponse(_ context.Context, reqCtx *types.RequestCont
 		duration := time.Since(reqCtx.StartTime)
 		if err := f.recorder.Record(reqCtx.Request, reqCtx.Response, duration); err != nil {
 			// Log error but don't fail
-			fmt.Printf("Failed to record: %v\n", err)
+			f.recorder.logger.Error("failed to record request/response", map[string]any{
+				"error": err.Error(),
+				"path":  reqCtx.Request.URL.Path,
+			})
 		}
 	}
 

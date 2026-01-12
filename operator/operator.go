@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lattice-proxy/lattice/internal/observability"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -624,6 +625,7 @@ type Controller struct {
 	eventChan    chan Event
 	stopChan     chan struct{}
 	syncInterval time.Duration
+	logger       *observability.Logger
 }
 
 // Event represents a resource change event
@@ -651,19 +653,21 @@ type Reconciler interface {
 
 // ControllerConfig configures the controller
 type ControllerConfig struct {
-	SyncInterval time.Duration
-	WorkerCount  int
-	RetryBackoff time.Duration
-	MaxRetries   int
+	SyncInterval           time.Duration
+	WorkerCount            int
+	RetryBackoff           time.Duration
+	MaxRetries             int
+	EventChannelBufferSize int // Buffer size for the event channel (default: 1000)
 }
 
 // DefaultControllerConfig returns sensible defaults
 func DefaultControllerConfig() *ControllerConfig {
 	return &ControllerConfig{
-		SyncInterval: 30 * time.Second,
-		WorkerCount:  4,
-		RetryBackoff: 5 * time.Second,
-		MaxRetries:   5,
+		SyncInterval:           30 * time.Second,
+		WorkerCount:            4,
+		RetryBackoff:           5 * time.Second,
+		MaxRetries:             5,
+		EventChannelBufferSize: 1000,
 	}
 }
 
@@ -673,6 +677,12 @@ func NewController(config *ControllerConfig) *Controller {
 		config = DefaultControllerConfig()
 	}
 
+	// Ensure valid buffer size
+	bufferSize := config.EventChannelBufferSize
+	if bufferSize <= 0 {
+		bufferSize = 1000
+	}
+
 	return &Controller{
 		proxies:      make(map[string]*LatticeProxy),
 		routes:       make(map[string]*LatticeRoute),
@@ -680,9 +690,10 @@ func NewController(config *ControllerConfig) *Controller {
 		policies:     make(map[string]*LatticePolicy),
 		watchers:     make([]chan<- Event, 0),
 		reconcilers:  make([]Reconciler, 0),
-		eventChan:    make(chan Event, 1000),
+		eventChan:    make(chan Event, bufferSize),
 		stopChan:     make(chan struct{}),
 		syncInterval: config.SyncInterval,
+		logger:       observability.NewLogger(observability.LevelInfo),
 	}
 }
 
@@ -745,7 +756,11 @@ func (c *Controller) handleEvent(ctx context.Context, event Event) {
 	// Run reconcilers
 	for _, r := range c.reconcilers {
 		if err := r.Reconcile(ctx, event.Key); err != nil {
-			fmt.Printf("reconciler %s error: %v\n", r.Name(), err)
+			c.logger.Error("reconciler error", map[string]any{
+				"reconciler": r.Name(),
+				"key":        event.Key,
+				"error":      err.Error(),
+			})
 		}
 	}
 }
@@ -757,7 +772,11 @@ func (c *Controller) syncAll(ctx context.Context) {
 	for key := range c.proxies {
 		for _, r := range c.reconcilers {
 			if err := r.Reconcile(ctx, key); err != nil {
-				fmt.Printf("sync reconciler %s error: %v\n", r.Name(), err)
+				c.logger.Error("sync reconciler error", map[string]any{
+					"reconciler": r.Name(),
+					"key":        key,
+					"error":      err.Error(),
+				})
 			}
 		}
 	}
