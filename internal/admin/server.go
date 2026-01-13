@@ -20,11 +20,13 @@ import (
 
 // Server provides the admin HTTP API.
 type Server struct {
-	config   *Config
-	server   *http.Server
-	clusters *cluster.Manager
-	metrics  *observability.Metrics
-	logger   *observability.Logger
+	config         *Config
+	server         *http.Server
+	mux            *http.ServeMux
+	clusters       *cluster.Manager
+	metrics        *observability.Metrics
+	logger         *observability.Logger
+	customHandlers map[string]http.HandlerFunc
 }
 
 // Config configures the admin server.
@@ -63,14 +65,17 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 		cfg = DefaultConfig()
 	}
 
+	mux := http.NewServeMux()
+
 	s := &Server{
-		config:   cfg,
-		clusters: clusters,
-		metrics:  metrics,
-		logger:   logger,
+		config:         cfg,
+		mux:            mux,
+		clusters:       clusters,
+		metrics:        metrics,
+		logger:         logger,
+		customHandlers: make(map[string]http.HandlerFunc),
 	}
 
-	mux := http.NewServeMux()
 	s.registerHandlers(mux)
 
 	s.server = &http.Server{
@@ -81,6 +86,19 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 	}
 
 	return s
+}
+
+// HandleFunc registers a custom handler for the given pattern.
+// The handler is wrapped with authentication middleware.
+func (s *Server) HandleFunc(pattern string, handler http.HandlerFunc) {
+	s.customHandlers[pattern] = handler
+	s.mux.HandleFunc(pattern, s.authMiddleware(handler))
+}
+
+// HandleFuncNoAuth registers a custom handler without authentication.
+func (s *Server) HandleFuncNoAuth(pattern string, handler http.HandlerFunc) {
+	s.customHandlers[pattern] = handler
+	s.mux.HandleFunc(pattern, handler)
 }
 
 // registerHandlers registers all admin handlers.
