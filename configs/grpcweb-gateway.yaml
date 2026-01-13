@@ -1,0 +1,127 @@
+# Lattice gRPC-Web Gateway Configuration
+# This file demonstrates gRPC-Web gateway features for browser clients
+
+node:
+  id: lattice-grpcweb-1
+  cluster: grpc-cluster
+  zone: us-west-2a
+  metadata:
+    environment: production
+
+admin:
+  address: ":15000"
+  enable_pprof: true
+
+# gRPC-Web Gateway Configuration
+grpc_web:
+  enabled: true
+  backend_addr: "grpc-backend:9090"
+
+  # CORS settings for browser clients
+  allowed_origins:
+    - "http://localhost:3000"
+    - "https://app.example.com"
+    - "https://*.example.com"
+
+  # Message settings
+  max_message_size: 4194304  # 4MB
+  request_timeout: 60s
+
+  # WebSocket support for bidirectional streaming
+  enable_websocket: true
+  websocket_ping_interval: 30s
+
+  # Server streaming support
+  enable_streaming: true
+  max_stream_duration: 300s
+
+  # Compression
+  enable_compression: true
+  compression_level: 6
+
+  # Headers to forward from client to gRPC backend
+  forwarded_headers:
+    - Authorization
+    - X-Request-ID
+    - X-Correlation-ID
+
+  # Metadata to expose to client from gRPC response
+  exposed_headers:
+    - X-Request-ID
+    - X-Trace-ID
+
+static_resources:
+  listeners:
+    - name: grpcweb_listener
+      address: "0.0.0.0"
+      port: 8080
+      filter_chains:
+        - name: grpcweb_filter_chain
+          filters:
+            - name: cors
+              type: cors
+              config:
+                allow_origins:
+                  - "http://localhost:3000"
+                  - "https://app.example.com"
+                allow_methods:
+                  - GET
+                  - POST
+                  - OPTIONS
+                allow_headers:
+                  - Content-Type
+                  - Authorization
+                  - X-Grpc-Web
+                  - X-User-Agent
+                max_age: 86400
+            - name: grpc_web
+              type: grpc_web
+            - name: router
+              type: router
+
+    - name: grpcweb_secure_listener
+      address: "0.0.0.0"
+      port: 8443
+      filter_chains:
+        - name: grpcweb_secure_filter_chain
+          tls:
+            cert_file: /certs/server.crt
+            key_file: /certs/server.key
+            alpn_protocols:
+              - h2
+              - http/1.1
+          filters:
+            - name: grpc_web
+              type: grpc_web
+            - name: router
+              type: router
+
+  clusters:
+    - name: grpc_backend
+      type: STATIC
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      http2_protocol_options:
+        max_concurrent_streams: 100
+      health_checks:
+        - timeout: 2s
+          interval: 10s
+          grpc_health_check:
+            service_name: ""
+      load_assignment:
+        cluster_name: grpc_backend
+        endpoints:
+          - address: "grpc-backend"
+            port: 9090
+            weight: 100
+
+tracing:
+  provider: opentelemetry
+  endpoint: "otel-collector:4317"
+  sample_rate: 0.5
+  service_name: lattice-grpcweb
+
+logging:
+  level: info
+  format: json
+  access_log: /dev/stdout
