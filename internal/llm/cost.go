@@ -93,7 +93,7 @@ func (ct *CostTracker) initDefaultCosts() {
 	// OpenAI pricing
 	ct.costs["openai/gpt-4o"] = &ModelCost{
 		Provider: ProviderOpenAI, Model: "gpt-4o",
-		InputCostPer1K: 0.005, OutputCostPer1K: 0.015,
+		InputCostPer1K: 0.0025, OutputCostPer1K: 0.01,
 	}
 	ct.costs["openai/gpt-4o-mini"] = &ModelCost{
 		Provider: ProviderOpenAI, Model: "gpt-4o-mini",
@@ -106,6 +106,14 @@ func (ct *CostTracker) initDefaultCosts() {
 	ct.costs["openai/gpt-3.5-turbo"] = &ModelCost{
 		Provider: ProviderOpenAI, Model: "gpt-3.5-turbo",
 		InputCostPer1K: 0.0005, OutputCostPer1K: 0.0015,
+	}
+	ct.costs["openai/o1"] = &ModelCost{
+		Provider: ProviderOpenAI, Model: "o1",
+		InputCostPer1K: 0.015, OutputCostPer1K: 0.06,
+	}
+	ct.costs["openai/o1-mini"] = &ModelCost{
+		Provider: ProviderOpenAI, Model: "o1-mini",
+		InputCostPer1K: 0.003, OutputCostPer1K: 0.012,
 	}
 
 	// Anthropic pricing
@@ -120,6 +128,102 @@ func (ct *CostTracker) initDefaultCosts() {
 	ct.costs["anthropic/claude-3-haiku-20240307"] = &ModelCost{
 		Provider: ProviderAnthropic, Model: "claude-3-haiku-20240307",
 		InputCostPer1K: 0.00025, OutputCostPer1K: 0.00125,
+	}
+	ct.costs["anthropic/claude-3-5-haiku-20241022"] = &ModelCost{
+		Provider: ProviderAnthropic, Model: "claude-3-5-haiku-20241022",
+		InputCostPer1K: 0.001, OutputCostPer1K: 0.005,
+	}
+
+	// Mistral pricing
+	ct.costs["mistral/mistral-large-latest"] = &ModelCost{
+		Provider: ProviderMistral, Model: "mistral-large-latest",
+		InputCostPer1K: 0.002, OutputCostPer1K: 0.006,
+	}
+	ct.costs["mistral/mistral-medium-latest"] = &ModelCost{
+		Provider: ProviderMistral, Model: "mistral-medium-latest",
+		InputCostPer1K: 0.00275, OutputCostPer1K: 0.0081,
+	}
+	ct.costs["mistral/mistral-small-latest"] = &ModelCost{
+		Provider: ProviderMistral, Model: "mistral-small-latest",
+		InputCostPer1K: 0.0002, OutputCostPer1K: 0.0006,
+	}
+	ct.costs["mistral/open-mixtral-8x22b"] = &ModelCost{
+		Provider: ProviderMistral, Model: "open-mixtral-8x22b",
+		InputCostPer1K: 0.002, OutputCostPer1K: 0.006,
+	}
+
+	// Groq pricing (inference optimized, lower costs)
+	ct.costs["groq/llama-3.3-70b-versatile"] = &ModelCost{
+		Provider: ProviderGroq, Model: "llama-3.3-70b-versatile",
+		InputCostPer1K: 0.00059, OutputCostPer1K: 0.00079,
+	}
+	ct.costs["groq/llama-3.1-8b-instant"] = &ModelCost{
+		Provider: ProviderGroq, Model: "llama-3.1-8b-instant",
+		InputCostPer1K: 0.00005, OutputCostPer1K: 0.00008,
+	}
+	ct.costs["groq/mixtral-8x7b-32768"] = &ModelCost{
+		Provider: ProviderGroq, Model: "mixtral-8x7b-32768",
+		InputCostPer1K: 0.00024, OutputCostPer1K: 0.00024,
+	}
+
+	// Together AI pricing
+	ct.costs["together/meta-llama/Llama-3.3-70B-Instruct-Turbo"] = &ModelCost{
+		Provider: ProviderTogether, Model: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+		InputCostPer1K: 0.00088, OutputCostPer1K: 0.00088,
+	}
+	ct.costs["together/mistralai/Mixtral-8x7B-Instruct-v0.1"] = &ModelCost{
+		Provider: ProviderTogether, Model: "mistralai/Mixtral-8x7B-Instruct-v0.1",
+		InputCostPer1K: 0.0006, OutputCostPer1K: 0.0006,
+	}
+
+	// Google Gemini pricing
+	ct.costs["google/gemini-1.5-pro"] = &ModelCost{
+		Provider: ProviderGoogle, Model: "gemini-1.5-pro",
+		InputCostPer1K: 0.00125, OutputCostPer1K: 0.005,
+	}
+	ct.costs["google/gemini-1.5-flash"] = &ModelCost{
+		Provider: ProviderGoogle, Model: "gemini-1.5-flash",
+		InputCostPer1K: 0.000075, OutputCostPer1K: 0.0003,
+	}
+	ct.costs["google/gemini-2.0-flash-exp"] = &ModelCost{
+		Provider: ProviderGoogle, Model: "gemini-2.0-flash-exp",
+		InputCostPer1K: 0.0, OutputCostPer1K: 0.0, // Free during preview
+	}
+
+	// DeepSeek pricing (very competitive)
+	ct.costs["deepseek/deepseek-chat"] = &ModelCost{
+		Provider: ProviderDeepSeek, Model: "deepseek-chat",
+		InputCostPer1K: 0.00014, OutputCostPer1K: 0.00028,
+	}
+	ct.costs["deepseek/deepseek-coder"] = &ModelCost{
+		Provider: ProviderDeepSeek, Model: "deepseek-coder",
+		InputCostPer1K: 0.00014, OutputCostPer1K: 0.00028,
+	}
+
+	// Cohere pricing
+	ct.costs["cohere/command-r-plus"] = &ModelCost{
+		Provider: ProviderCohere, Model: "command-r-plus",
+		InputCostPer1K: 0.0025, OutputCostPer1K: 0.01,
+	}
+	ct.costs["cohere/command-r"] = &ModelCost{
+		Provider: ProviderCohere, Model: "command-r",
+		InputCostPer1K: 0.00015, OutputCostPer1K: 0.0006,
+	}
+
+	// Fireworks AI pricing
+	ct.costs["fireworks/accounts/fireworks/models/llama-v3p3-70b-instruct"] = &ModelCost{
+		Provider: ProviderFireworks, Model: "llama-v3p3-70b-instruct",
+		InputCostPer1K: 0.0009, OutputCostPer1K: 0.0009,
+	}
+
+	// Ollama pricing (local, no cost)
+	ct.costs["ollama/llama3.3"] = &ModelCost{
+		Provider: ProviderOllama, Model: "llama3.3",
+		InputCostPer1K: 0.0, OutputCostPer1K: 0.0,
+	}
+	ct.costs["ollama/mistral"] = &ModelCost{
+		Provider: ProviderOllama, Model: "mistral",
+		InputCostPer1K: 0.0, OutputCostPer1K: 0.0,
 	}
 }
 

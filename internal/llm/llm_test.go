@@ -139,8 +139,8 @@ func TestCostTracker_Estimate(t *testing.T) {
 
 	// Test GPT-4o pricing
 	cost := ct.EstimateCost(ProviderOpenAI, "gpt-4o", 1000, 500)
-	// 1000 input tokens * 0.005/1K + 500 output tokens * 0.015/1K = 0.005 + 0.0075 = 0.0125
-	if cost < 0.01 || cost > 0.02 {
+	// 1000 input tokens * 0.0025/1K + 500 output tokens * 0.01/1K = 0.0025 + 0.005 = 0.0075
+	if cost < 0.005 || cost > 0.01 {
 		t.Errorf("unexpected cost estimate: %f", cost)
 	}
 }
