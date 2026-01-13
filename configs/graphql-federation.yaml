@@ -1,0 +1,232 @@
+# Lattice GraphQL Federation Gateway Configuration
+# This file demonstrates GraphQL federation with schema stitching
+
+node:
+  id: lattice-graphql-1
+  cluster: graphql-cluster
+  zone: us-west-2a
+  metadata:
+    environment: production
+
+admin:
+  address: ":15000"
+  enable_pprof: true
+
+# GraphQL Federation Configuration
+graphql:
+  enabled: true
+
+  # Gateway settings
+  enable_introspection: true
+  max_query_depth: 15
+  max_query_complexity: 1000
+  timeout: 30s
+
+  # Caching
+  enable_caching: true
+  cache_ttl: 5m
+
+  # Query batching
+  enable_batching: true
+  batch_window: 10ms
+  max_batch_size: 10
+
+  # Automatic Persisted Queries (APQ)
+  enable_persisted_queries: true
+
+  # Schema polling for automatic updates
+  enable_schema_poll: true
+  schema_poll_interval: 60s
+
+  # Federation upstreams (subgraphs)
+  upstreams:
+    - name: users
+      url: http://users-service:4000/graphql
+      timeout: 10s
+      retry_count: 2
+      headers:
+        X-Service-Name: lattice-gateway
+      types:
+        - User
+        - Profile
+      entities:
+        - name: User
+          key_fields:
+            - id
+          resolvable: true
+      circuit_breaker:
+        enabled: true
+        max_failures: 5
+        reset_timeout: 30s
+
+    - name: products
+      url: http://products-service:4000/graphql
+      timeout: 10s
+      retry_count: 2
+      headers:
+        X-Service-Name: lattice-gateway
+      types:
+        - Product
+        - Category
+        - Inventory
+      entities:
+        - name: Product
+          key_fields:
+            - sku
+          resolvable: true
+      circuit_breaker:
+        enabled: true
+        max_failures: 5
+        reset_timeout: 30s
+
+    - name: orders
+      url: http://orders-service:4000/graphql
+      timeout: 15s
+      retry_count: 3
+      headers:
+        X-Service-Name: lattice-gateway
+      types:
+        - Order
+        - OrderItem
+        - Payment
+      entities:
+        - name: Order
+          key_fields:
+            - id
+          resolvable: true
+      circuit_breaker:
+        enabled: true
+        max_failures: 5
+        reset_timeout: 30s
+
+    - name: reviews
+      url: http://reviews-service:4000/graphql
+      timeout: 10s
+      retry_count: 2
+      headers:
+        X-Service-Name: lattice-gateway
+      types:
+        - Review
+        - Rating
+      entities:
+        - name: Review
+          key_fields:
+            - id
+          resolvable: true
+        - name: Rating
+          key_fields:
+            - productId
+          resolvable: true
+      circuit_breaker:
+        enabled: true
+        max_failures: 5
+        reset_timeout: 30s
+
+static_resources:
+  listeners:
+    - name: graphql_listener
+      address: "0.0.0.0"
+      port: 4000
+      filter_chains:
+        - name: graphql_filter_chain
+          filters:
+            - name: cors
+              type: cors
+              config:
+                allow_origins:
+                  - "*"
+                allow_methods:
+                  - GET
+                  - POST
+                  - OPTIONS
+                allow_headers:
+                  - Content-Type
+                  - Authorization
+                  - Apollo-Require-Preflight
+            - name: graphql_gateway
+              type: graphql_gateway
+            - name: router
+              type: router
+
+    - name: graphql_secure_listener
+      address: "0.0.0.0"
+      port: 4443
+      filter_chains:
+        - name: graphql_secure_filter_chain
+          tls:
+            cert_file: /certs/server.crt
+            key_file: /certs/server.key
+            alpn_protocols:
+              - h2
+              - http/1.1
+          filters:
+            - name: cors
+              type: cors
+            - name: graphql_gateway
+              type: graphql_gateway
+            - name: router
+              type: router
+
+  clusters:
+    - name: users_service
+      type: STRICT_DNS
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      http2_protocol_options:
+        max_concurrent_streams: 100
+      load_assignment:
+        cluster_name: users_service
+        endpoints:
+          - address: "users-service"
+            port: 4000
+            weight: 100
+
+    - name: products_service
+      type: STRICT_DNS
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      http2_protocol_options:
+        max_concurrent_streams: 100
+      load_assignment:
+        cluster_name: products_service
+        endpoints:
+          - address: "products-service"
+            port: 4000
+            weight: 100
+
+    - name: orders_service
+      type: STRICT_DNS
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      http2_protocol_options:
+        max_concurrent_streams: 100
+      load_assignment:
+        cluster_name: orders_service
+        endpoints:
+          - address: "orders-service"
+            port: 4000
+            weight: 100
+
+    - name: reviews_service
+      type: STRICT_DNS
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      http2_protocol_options:
+        max_concurrent_streams: 100
+      load_assignment:
+        cluster_name: reviews_service
+        endpoints:
+          - address: "reviews-service"
+            port: 4000
+            weight: 100
+
+tracing:
+  provider: opentelemetry
+  endpoint: "otel-collector:4317"
+  sample_rate: 0.5
+  service_name: lattice-graphql
+
+logging:
+  level: info
+  format: json
+  access_log: /dev/stdout

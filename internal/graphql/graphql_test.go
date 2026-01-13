@@ -268,13 +268,13 @@ func TestSchemaStitcher(t *testing.T) {
 	}
 }
 
-func TestQueryPlanner(t *testing.T) {
+func TestStitchingQueryPlanner(t *testing.T) {
 	schema := &StitchedSchema{
-		Types: map[string]*TypeDefinition{
+		Types: map[string]*StitchedType{
 			"User": {
 				Name:     "User",
 				Upstream: "users",
-				Fields: map[string]*FieldDefinition{
+				Fields: map[string]*StitchedField{
 					"id":   {Name: "id", Type: "ID"},
 					"name": {Name: "name", Type: "String"},
 				},
@@ -282,7 +282,7 @@ func TestQueryPlanner(t *testing.T) {
 			"Post": {
 				Name:     "Post",
 				Upstream: "posts",
-				Fields: map[string]*FieldDefinition{
+				Fields: map[string]*StitchedField{
 					"id":    {Name: "id", Type: "ID"},
 					"title": {Name: "title", Type: "String"},
 				},
@@ -290,7 +290,7 @@ func TestQueryPlanner(t *testing.T) {
 		},
 	}
 
-	planner := NewQueryPlanner(schema)
+	planner := NewStitchingQueryPlanner(schema)
 	plan, err := planner.Plan("{ user { id name } posts { id title } }")
 	if err != nil {
 		t.Fatalf("failed to plan: %v", err)

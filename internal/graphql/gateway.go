@@ -16,6 +16,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lattice-proxy/lattice/internal/observability"
 )
 
 // Gateway is a GraphQL gateway that routes queries to upstream services.
@@ -27,6 +29,7 @@ type Gateway struct {
 	batcher     *QueryBatcher
 	persisted   *PersistedQueries
 	stats       *GatewayStats
+	promMetrics *observability.NextGenMetrics
 	mu          sync.RWMutex
 }
 
@@ -131,15 +134,7 @@ type GatewayStats struct {
 	UpstreamErrors    atomic.Int64
 }
 
-// GraphQLRequest represents a GraphQL request.
-type GraphQLRequest struct {
-	Query         string                 `json:"query"`
-	OperationName string                 `json:"operationName,omitempty"`
-	Variables     map[string]interface{} `json:"variables,omitempty"`
-	Extensions    *Extensions            `json:"extensions,omitempty"`
-}
-
-// Extensions contains GraphQL extensions.
+// Extensions contains GraphQL extensions (APQ support).
 type Extensions struct {
 	PersistedQuery *PersistedQueryExtension `json:"persistedQuery,omitempty"`
 }
@@ -150,25 +145,27 @@ type PersistedQueryExtension struct {
 	SHA256Hash string `json:"sha256Hash"`
 }
 
-// GraphQLResponse represents a GraphQL response.
-type GraphQLResponse struct {
-	Data       json.RawMessage  `json:"data,omitempty"`
-	Errors     []GraphQLError   `json:"errors,omitempty"`
-	Extensions *json.RawMessage `json:"extensions,omitempty"`
-}
+// parsePersistedQueryExtension extracts APQ data from extensions map.
+func parsePersistedQueryExtension(data interface{}) *PersistedQueryExtension {
+	m, ok := data.(map[string]interface{})
+	if !ok {
+		return nil
+	}
 
-// GraphQLError represents a GraphQL error.
-type GraphQLError struct {
-	Message    string                 `json:"message"`
-	Locations  []ErrorLocation        `json:"locations,omitempty"`
-	Path       []interface{}          `json:"path,omitempty"`
-	Extensions map[string]interface{} `json:"extensions,omitempty"`
-}
+	pq := &PersistedQueryExtension{}
 
-// ErrorLocation represents error location in query.
-type ErrorLocation struct {
-	Line   int `json:"line"`
-	Column int `json:"column"`
+	if v, ok := m["version"].(float64); ok {
+		pq.Version = int(v)
+	}
+	if hash, ok := m["sha256Hash"].(string); ok {
+		pq.SHA256Hash = hash
+	}
+
+	if pq.SHA256Hash == "" {
+		return nil
+	}
+
+	return pq
 }
 
 // NewGateway creates a new GraphQL gateway.
@@ -219,6 +216,7 @@ func NewGateway(config *GatewayConfig) (*Gateway, error) {
 // ServeHTTP handles GraphQL requests.
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	start := time.Now()
 
 	// Parse request
 	var req GraphQLRequest
@@ -231,36 +229,47 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
+			g.recordRequestMetrics("unknown", req.OperationName, "error", time.Since(start))
+			g.recordErrorMetric("unknown", "parse_error")
 			g.writeError(w, "Failed to read request body", http.StatusBadRequest)
 			return
 		}
 		if err := json.Unmarshal(body, &req); err != nil {
+			g.recordRequestMetrics("unknown", req.OperationName, "error", time.Since(start))
+			g.recordErrorMetric("unknown", "parse_error")
 			g.writeError(w, "Invalid JSON", http.StatusBadRequest)
 			return
 		}
 	}
 
+	operationType := g.extractOperationType(req.Query)
 	g.stats.TotalQueries.Add(1)
 
 	// Handle persisted queries (APQ)
-	if g.persisted != nil && req.Extensions != nil && req.Extensions.PersistedQuery != nil {
-		pq := req.Extensions.PersistedQuery
-		if req.Query == "" {
-			// Try to get from cache
-			query, found := g.persisted.Get(pq.SHA256Hash)
-			if !found {
-				g.writePersistedQueryNotFound(w)
-				return
+	if g.persisted != nil && req.Extensions != nil {
+		if pqData, ok := req.Extensions["persistedQuery"]; ok {
+			pq := parsePersistedQueryExtension(pqData)
+			if pq != nil {
+				if req.Query == "" {
+					// Try to get from cache
+					query, found := g.persisted.Get(pq.SHA256Hash)
+					if !found {
+						g.writePersistedQueryNotFound(w)
+						return
+					}
+					req.Query = query
+					g.stats.PersistedHits.Add(1)
+				} else {
+					// Store for future use
+					g.persisted.Set(pq.SHA256Hash, req.Query)
+				}
 			}
-			req.Query = query
-			g.stats.PersistedHits.Add(1)
-		} else {
-			// Store for future use
-			g.persisted.Set(pq.SHA256Hash, req.Query)
 		}
 	}
 
 	if req.Query == "" {
+		g.recordRequestMetrics(operationType, req.OperationName, "error", time.Since(start))
+		g.recordErrorMetric(operationType, "missing_query")
 		g.writeError(w, "Query is required", http.StatusBadRequest)
 		return
 	}
@@ -268,27 +277,39 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Validate query
 	if err := g.validateQuery(&req); err != nil {
 		g.stats.ValidationErrors.Add(1)
+		g.recordRequestMetrics(operationType, req.OperationName, "error", time.Since(start))
+		g.recordErrorMetric(operationType, "validation")
 		g.writeError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+
+	// Record query metrics (depth and complexity)
+	depth := calculateQueryDepth(req.Query)
+	complexity := estimateQueryComplexity(req.Query)
+	g.recordQueryMetrics(operationType, depth, complexity)
 
 	// Check cache
 	if g.cache != nil {
 		cacheKey := g.cacheKey(&req)
 		if cached, found := g.cache.Get(cacheKey); found {
 			g.stats.CacheHits.Add(1)
+			g.recordCacheHit(operationType)
+			g.recordRequestMetrics(operationType, req.OperationName, "success", time.Since(start))
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("X-Cache", "HIT")
 			w.Write(cached)
 			return
 		}
 		g.stats.CacheMisses.Add(1)
+		g.recordCacheMiss(operationType)
 	}
 
 	// Execute query
 	resp, err := g.executeQuery(ctx, &req)
 	if err != nil {
 		g.stats.UpstreamErrors.Add(1)
+		g.recordRequestMetrics(operationType, req.OperationName, "error", time.Since(start))
+		g.recordErrorMetric(operationType, "upstream")
 		g.writeError(w, err.Error(), http.StatusBadGateway)
 		return
 	}
@@ -296,6 +317,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Serialize response
 	respBytes, err := json.Marshal(resp)
 	if err != nil {
+		g.recordRequestMetrics(operationType, req.OperationName, "error", time.Since(start))
+		g.recordErrorMetric(operationType, "serialization")
 		g.writeError(w, "Failed to serialize response", http.StatusInternalServerError)
 		return
 	}
@@ -306,9 +329,74 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.cache.Set(cacheKey, respBytes)
 	}
 
+	// Record successful request
+	g.recordRequestMetrics(operationType, req.OperationName, "success", time.Since(start))
+
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Cache", "MISS")
 	w.Write(respBytes)
+}
+
+// extractOperationType extracts the operation type from a query.
+func (g *Gateway) extractOperationType(query string) string {
+	query = strings.TrimSpace(query)
+	if strings.HasPrefix(query, "mutation") {
+		return "mutation"
+	}
+	if strings.HasPrefix(query, "subscription") {
+		return "subscription"
+	}
+	return "query"
+}
+
+// recordRequestMetrics records Prometheus metrics for a request.
+func (g *Gateway) recordRequestMetrics(operationType, operationName, status string, duration time.Duration) {
+	g.mu.RLock()
+	promMetrics := g.promMetrics
+	g.mu.RUnlock()
+	if promMetrics != nil {
+		promMetrics.RecordGraphQLRequest(operationType, operationName, status, duration)
+	}
+}
+
+// recordQueryMetrics records query depth and complexity.
+func (g *Gateway) recordQueryMetrics(operationType string, depth, complexity int) {
+	g.mu.RLock()
+	promMetrics := g.promMetrics
+	g.mu.RUnlock()
+	if promMetrics != nil {
+		promMetrics.RecordGraphQLQueryMetrics(operationType, depth, complexity)
+	}
+}
+
+// recordCacheHit records a cache hit.
+func (g *Gateway) recordCacheHit(operationType string) {
+	g.mu.RLock()
+	promMetrics := g.promMetrics
+	g.mu.RUnlock()
+	if promMetrics != nil {
+		promMetrics.RecordGraphQLCacheHit(operationType)
+	}
+}
+
+// recordCacheMiss records a cache miss.
+func (g *Gateway) recordCacheMiss(operationType string) {
+	g.mu.RLock()
+	promMetrics := g.promMetrics
+	g.mu.RUnlock()
+	if promMetrics != nil {
+		promMetrics.RecordGraphQLCacheMiss(operationType)
+	}
+}
+
+// recordErrorMetric records an error metric.
+func (g *Gateway) recordErrorMetric(operationType, errorType string) {
+	g.mu.RLock()
+	promMetrics := g.promMetrics
+	g.mu.RUnlock()
+	if promMetrics != nil {
+		promMetrics.RecordGraphQLError(operationType, errorType)
+	}
 }
 
 // validateQuery validates a GraphQL query.
@@ -430,27 +518,42 @@ func (g *Gateway) executeOnUpstream(ctx context.Context, up *Upstream, req *Grap
 	if err != nil {
 		up.stats.FailedRequests.Add(1)
 		up.healthy.Store(false)
+		g.recordUpstreamRequest(up.config.Name, "error", time.Since(start))
 		return nil, fmt.Errorf("upstream request failed: %w", err)
 	}
 	defer httpResp.Body.Close()
 
-	up.stats.TotalLatency.Add(time.Since(start).Milliseconds())
+	duration := time.Since(start)
+	up.stats.TotalLatency.Add(duration.Milliseconds())
 
 	// Parse response
 	body, err := io.ReadAll(httpResp.Body)
 	if err != nil {
 		up.stats.FailedRequests.Add(1)
+		g.recordUpstreamRequest(up.config.Name, "error", duration)
 		return nil, fmt.Errorf("failed to read response: %w", err)
 	}
 
 	var resp GraphQLResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
 		up.stats.FailedRequests.Add(1)
+		g.recordUpstreamRequest(up.config.Name, "error", duration)
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
 
 	up.stats.SuccessRequests.Add(1)
+	g.recordUpstreamRequest(up.config.Name, "success", duration)
 	return &resp, nil
+}
+
+// recordUpstreamRequest records upstream request metrics.
+func (g *Gateway) recordUpstreamRequest(upstream, status string, duration time.Duration) {
+	g.mu.RLock()
+	promMetrics := g.promMetrics
+	g.mu.RUnlock()
+	if promMetrics != nil {
+		promMetrics.RecordGraphQLUpstreamRequest(upstream, status, duration)
+	}
 }
 
 // cacheKey generates a cache key for a request.
@@ -541,6 +644,13 @@ func (g *Gateway) RemoveUpstream(name string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	delete(g.upstreams, name)
+}
+
+// SetMetricsCollector sets the Prometheus metrics collector.
+func (g *Gateway) SetMetricsCollector(m *observability.NextGenMetrics) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.promMetrics = m
 }
 
 // QueryCache caches GraphQL query results.
@@ -657,21 +767,21 @@ func (p *PersistedQueries) Set(hash, query string) {
 
 // StitchedSchema represents a stitched GraphQL schema.
 type StitchedSchema struct {
-	Types      map[string]*TypeDefinition
-	Queries    map[string]*FieldDefinition
-	Mutations  map[string]*FieldDefinition
-	Subscriptions map[string]*FieldDefinition
+	Types         map[string]*StitchedType
+	Queries       map[string]*StitchedField
+	Mutations     map[string]*StitchedField
+	Subscriptions map[string]*StitchedField
 }
 
-// TypeDefinition defines a GraphQL type.
-type TypeDefinition struct {
+// StitchedType defines a GraphQL type for schema stitching.
+type StitchedType struct {
 	Name     string
-	Fields   map[string]*FieldDefinition
+	Fields   map[string]*StitchedField
 	Upstream string // Which upstream provides this type
 }
 
-// FieldDefinition defines a GraphQL field.
-type FieldDefinition struct {
+// StitchedField defines a GraphQL field for schema stitching.
+type StitchedField struct {
 	Name       string
 	Type       string
 	Args       map[string]string
@@ -700,10 +810,10 @@ func NewSchemaStitcher() *SchemaStitcher {
 	return &SchemaStitcher{
 		schemas: make(map[string]*RemoteSchema),
 		stitched: &StitchedSchema{
-			Types:         make(map[string]*TypeDefinition),
-			Queries:       make(map[string]*FieldDefinition),
-			Mutations:     make(map[string]*FieldDefinition),
-			Subscriptions: make(map[string]*FieldDefinition),
+			Types:         make(map[string]*StitchedType),
+			Queries:       make(map[string]*StitchedField),
+			Mutations:     make(map[string]*StitchedField),
+			Subscriptions: make(map[string]*StitchedField),
 		},
 	}
 }
@@ -724,9 +834,9 @@ func (s *SchemaStitcher) Stitch() (*StitchedSchema, error) {
 	// For now, just track which types come from which upstream
 	for name, schema := range s.schemas {
 		for _, typeName := range schema.Types {
-			s.stitched.Types[typeName] = &TypeDefinition{
+			s.stitched.Types[typeName] = &StitchedType{
 				Name:     typeName,
-				Fields:   make(map[string]*FieldDefinition),
+				Fields:   make(map[string]*StitchedField),
 				Upstream: name,
 			}
 		}
@@ -871,34 +981,34 @@ func (d *DataLoader) ClearAll() {
 	d.cache = make(map[string]interface{})
 }
 
-// QueryPlan represents an execution plan for a query.
-type QueryPlan struct {
-	Steps []PlanStep
+// StitchingQueryPlan represents an execution plan for a stitched query.
+type StitchingQueryPlan struct {
+	Steps []StitchingPlanStep
 }
 
-// PlanStep represents a step in the query plan.
-type PlanStep struct {
+// StitchingPlanStep represents a step in the stitching query plan.
+type StitchingPlanStep struct {
 	Type      string   // "fetch", "parallel", "sequence"
 	Upstream  string   // For fetch steps
 	Fields    []string // Fields to fetch
 	DependsOn []int    // Step indices this depends on
 }
 
-// QueryPlanner creates optimized query plans.
-type QueryPlanner struct {
+// StitchingQueryPlanner creates optimized query plans for stitched schemas.
+type StitchingQueryPlanner struct {
 	stitched *StitchedSchema
 }
 
-// NewQueryPlanner creates a new query planner.
-func NewQueryPlanner(schema *StitchedSchema) *QueryPlanner {
-	return &QueryPlanner{stitched: schema}
+// NewStitchingQueryPlanner creates a new stitching query planner.
+func NewStitchingQueryPlanner(schema *StitchedSchema) *StitchingQueryPlanner {
+	return &StitchingQueryPlanner{stitched: schema}
 }
 
 // Plan creates an execution plan for a query.
-func (p *QueryPlanner) Plan(query string) (*QueryPlan, error) {
+func (p *StitchingQueryPlanner) Plan(query string) (*StitchingQueryPlan, error) {
 	// Parse query and determine which upstreams to call
-	plan := &QueryPlan{
-		Steps: make([]PlanStep, 0),
+	plan := &StitchingQueryPlan{
+		Steps: make([]StitchingPlanStep, 0),
 	}
 
 	// Group fields by upstream
@@ -915,7 +1025,7 @@ func (p *QueryPlanner) Plan(query string) (*QueryPlan, error) {
 
 	// Create parallel fetch steps for independent upstreams
 	for upstream, fields := range fieldsByUpstream {
-		plan.Steps = append(plan.Steps, PlanStep{
+		plan.Steps = append(plan.Steps, StitchingPlanStep{
 			Type:     "fetch",
 			Upstream: upstream,
 			Fields:   fields,
