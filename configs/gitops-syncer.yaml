@@ -1,0 +1,142 @@
+# Lattice GitOps Configuration Syncer
+# This file demonstrates GitOps-native configuration management
+
+node:
+  id: lattice-gitops-1
+  cluster: gitops-cluster
+  zone: us-west-2a
+  metadata:
+    environment: production
+    managed_by: gitops
+
+admin:
+  address: ":15000"
+  enable_pprof: true
+
+# GitOps Configuration
+gitops:
+  enabled: true
+
+  # Configuration Syncer
+  syncer:
+    # Path to watch for configuration files
+    source_path: /config/lattice
+
+    # Target configuration file to apply
+    target_config: /etc/lattice/config.yaml
+
+    # Sync interval for periodic sync
+    sync_interval: 30s
+
+    # Enable pre-apply validation
+    validation_enabled: true
+
+    # Dry run mode (simulate changes without applying)
+    dry_run: false
+
+    # Retry settings
+    max_retries: 3
+    retry_backoff: 5s
+
+    # File patterns to watch
+    watch_patterns:
+      - "*.yaml"
+      - "*.yml"
+      - "*.json"
+
+    # File patterns to ignore
+    ignore_patterns:
+      - ".*"
+      - "_*"
+      - "test*"
+      - "*.bak"
+
+    # Merge strategy: replace, patch, or deep
+    merge_strategy: deep
+
+    # Enable automatic rollback on errors
+    enable_rollback: true
+    rollback_timeout: 60s
+
+  # Drift Detection
+  drift_detection:
+    enabled: true
+    check_interval: 60s
+
+    # Threshold for alerting (percentage of changes)
+    alert_threshold: 0.05
+
+    # Paths to ignore for drift detection
+    ignore_paths:
+      - metadata.timestamp
+      - metadata.version
+      - status.*
+
+    # High-priority paths that always trigger alerts
+    sensitive_paths:
+      - admin.api_key
+      - tls.*
+      - security.*
+      - auth.*
+
+    # Enable automatic drift remediation
+    auto_remediate: false
+    remediate_timeout: 30s
+
+    # Maximum history size for drift reports
+    max_history_size: 100
+
+    # Comparison mode: strict, semantic, or structure
+    compare_mode: strict
+
+# Webhook notifications for GitOps events
+webhooks:
+  - name: slack-notifications
+    url: https://hooks.slack.com/services/xxx/yyy/zzz
+    events:
+      - sync_completed
+      - sync_failed
+      - drift_detected
+      - rollback_triggered
+    headers:
+      Content-Type: application/json
+
+  - name: prometheus-pushgateway
+    url: http://pushgateway:9091/metrics/job/lattice-gitops
+    events:
+      - sync_completed
+      - sync_failed
+
+static_resources:
+  listeners:
+    - name: http_listener
+      address: "0.0.0.0"
+      port: 8080
+      filter_chains:
+        - name: http_filter_chain
+          filters:
+            - name: router
+              type: router
+
+  clusters:
+    - name: backend_service
+      type: STATIC
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        cluster_name: backend_service
+        endpoints:
+          - address: "backend"
+            port: 8080
+            weight: 100
+
+tracing:
+  provider: opentelemetry
+  endpoint: "otel-collector:4317"
+  sample_rate: 0.5
+  service_name: lattice-gitops
+
+logging:
+  level: info
+  format: json
+  access_log: /dev/stdout
