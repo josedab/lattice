@@ -1,0 +1,167 @@
+# Lattice Protocol Detection Configuration
+# This file demonstrates automatic protocol detection and routing
+
+node:
+  id: lattice-protocol-1
+  cluster: multi-protocol-cluster
+  zone: us-west-2a
+  metadata:
+    environment: production
+
+admin:
+  address: ":15000"
+  enable_pprof: true
+
+# Protocol Detection Configuration
+protocol:
+  enabled: true
+  read_timeout: 5s
+  max_peek_bytes: 4096
+  default_protocol: "http/1.1"
+
+  # TLS detection (ALPN negotiation)
+  enable_tls_detection: true
+
+  # HTTP/2 cleartext detection (h2c)
+  enable_h2c_detection: true
+
+  # Custom detection rules
+  custom_rules:
+    - name: grpc-detection
+      protocol: grpc
+      priority: 100
+      matchers:
+        - type: content_type
+          value: "application/grpc"
+        - type: header
+          name: "te"
+          value: "trailers"
+    - name: websocket-detection
+      protocol: websocket
+      priority: 90
+      matchers:
+        - type: header
+          name: "Upgrade"
+          value: "websocket"
+        - type: header
+          name: "Connection"
+          value: "Upgrade"
+    - name: grpc-web-detection
+      protocol: grpc-web
+      priority: 80
+      matchers:
+        - type: content_type
+          value: "application/grpc-web"
+
+static_resources:
+  listeners:
+    # Multi-protocol listener with automatic detection
+    - name: multi_protocol_listener
+      address: "0.0.0.0"
+      port: 8080
+      protocol_detection:
+        enabled: true
+        protocols:
+          - http/1.1
+          - http/2
+          - grpc
+          - websocket
+      filter_chains:
+        - name: http1_chain
+          protocol: http/1.1
+          filters:
+            - name: rate_limit
+              type: rate_limit
+            - name: router
+              type: router
+        - name: http2_chain
+          protocol: http/2
+          filters:
+            - name: router
+              type: router
+        - name: grpc_chain
+          protocol: grpc
+          filters:
+            - name: grpc_router
+              type: grpc_router
+        - name: websocket_chain
+          protocol: websocket
+          filters:
+            - name: websocket_proxy
+              type: websocket_proxy
+
+    # TLS listener with ALPN-based routing
+    - name: tls_listener
+      address: "0.0.0.0"
+      port: 8443
+      protocol_detection:
+        enabled: true
+        use_alpn: true
+      filter_chains:
+        - name: tls_http2_chain
+          tls:
+            cert_file: /certs/server.crt
+            key_file: /certs/server.key
+            alpn_protocols:
+              - h2
+              - http/1.1
+          filters:
+            - name: router
+              type: router
+        - name: tls_grpc_chain
+          tls:
+            cert_file: /certs/server.crt
+            key_file: /certs/server.key
+            alpn_protocols:
+              - h2
+          protocol: grpc
+          filters:
+            - name: grpc_router
+              type: grpc_router
+
+  clusters:
+    - name: http_backend
+      type: STATIC
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        cluster_name: http_backend
+        endpoints:
+          - address: "http-backend"
+            port: 8080
+            weight: 100
+
+    - name: grpc_backend
+      type: STATIC
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      http2_protocol_options:
+        max_concurrent_streams: 100
+      load_assignment:
+        cluster_name: grpc_backend
+        endpoints:
+          - address: "grpc-backend"
+            port: 9090
+            weight: 100
+
+    - name: websocket_backend
+      type: STATIC
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        cluster_name: websocket_backend
+        endpoints:
+          - address: "websocket-backend"
+            port: 8888
+            weight: 100
+
+tracing:
+  provider: opentelemetry
+  endpoint: "otel-collector:4317"
+  sample_rate: 0.5
+  service_name: lattice-protocol
+
+logging:
+  level: info
+  format: json
+  access_log: /dev/stdout
