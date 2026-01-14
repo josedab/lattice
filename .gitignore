@@ -40,3 +40,4 @@ dist/
 # Local configuration
 *.local.yaml
 *.local.yml
+lattice
