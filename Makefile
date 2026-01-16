@@ -1,4 +1,4 @@
-.PHONY: build test lint run clean fmt vet docker
+.PHONY: build test test-quick lint run clean fmt vet docker
 
 APP_NAME := lattice
 BUILD_DIR := ./bin
@@ -24,7 +24,19 @@ build-all:
 
 # Run tests
 test:
+ifdef PKG
+	go test -v -race -cover $(PKG)
+else
 	go test -v -race -cover ./...
+endif
+
+# Run quick tests (no race detector, no verbose)
+test-quick:
+ifdef PKG
+	go test -cover $(PKG)
+else
+	go test -cover ./...
+endif
 
 # Run tests with coverage report
 test-coverage:
@@ -94,7 +106,8 @@ help:
 	@echo "Available targets:"
 	@echo "  build        - Build the binary"
 	@echo "  build-all    - Build for multiple platforms"
-	@echo "  test         - Run tests"
+	@echo "  test         - Run tests (use PKG=./internal/router for specific package)"
+	@echo "  test-quick   - Run quick tests (no race detector, no verbose)"
 	@echo "  test-coverage- Run tests with coverage"
 	@echo "  bench        - Run benchmarks"
 	@echo "  lint         - Run linter"
