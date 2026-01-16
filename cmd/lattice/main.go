@@ -32,6 +32,7 @@ func main() {
 	// Parse flags
 	configPath := flag.String("c", "", "Path to configuration file")
 	showVersion := flag.Bool("version", false, "Show version information")
+	validateOnly := flag.Bool("validate", false, "Validate configuration and exit")
 	adminAddr := flag.String("admin", ":15000", "Admin server address")
 
 	flag.Parse()
@@ -54,6 +55,16 @@ func main() {
 		}
 	} else {
 		cfg = config.DefaultConfig()
+	}
+
+	// Validate-only mode: check config and exit
+	if *validateOnly {
+		if *configPath == "" {
+			fmt.Fprintln(os.Stderr, "Error: --validate requires a configuration file (-c)")
+			os.Exit(1)
+		}
+		fmt.Println("Configuration is valid.")
+		os.Exit(0)
 	}
 
 	// Override admin address from flag
