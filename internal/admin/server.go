@@ -3,6 +3,7 @@ package admin
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/lattice-proxy/lattice/internal/cluster"
@@ -20,13 +22,14 @@ import (
 
 // Server provides the admin HTTP API.
 type Server struct {
-	config         *Config
-	server         *http.Server
-	mux            *http.ServeMux
-	clusters       *cluster.Manager
-	metrics        *observability.Metrics
-	logger         *observability.Logger
-	customHandlers map[string]http.HandlerFunc
+	config          *Config
+	server          *http.Server
+	mux             *http.ServeMux
+	clusters        *cluster.Manager
+	metrics         *observability.Metrics
+	logger          *observability.Logger
+	customHandlers  map[string]http.HandlerFunc
+	authRateLimiter *ipRateLimiter
 }
 
 // Config configures the admin server.
@@ -68,12 +71,13 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 	mux := http.NewServeMux()
 
 	s := &Server{
-		config:         cfg,
-		mux:            mux,
-		clusters:       clusters,
-		metrics:        metrics,
-		logger:         logger,
-		customHandlers: make(map[string]http.HandlerFunc),
+		config:          cfg,
+		mux:             mux,
+		clusters:        clusters,
+		metrics:         metrics,
+		logger:          logger,
+		customHandlers:  make(map[string]http.HandlerFunc),
+		authRateLimiter: newIPRateLimiter(10, time.Minute), // 10 auth attempts per minute per IP
 	}
 
 	s.registerHandlers(mux)
@@ -171,6 +175,17 @@ func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
+		// Rate limit authentication attempts per IP
+		clientIP := s.getClientIP(r)
+		if !s.authRateLimiter.allow(clientIP) {
+			s.logger.Warn("admin API access denied: rate limit exceeded", map[string]any{
+				"client_ip": clientIP,
+				"path":      r.URL.Path,
+			})
+			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+			return
+		}
+
 		// Check IP allowlist first
 		if len(s.config.Auth.AllowedIPs) > 0 {
 			clientIP := s.getClientIP(r)
@@ -195,7 +210,7 @@ func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 
-		if apiKey != s.config.Auth.APIKey {
+		if subtle.ConstantTimeCompare([]byte(apiKey), []byte(s.config.Auth.APIKey)) != 1 {
 			s.logger.Warn("admin API access denied: invalid API key", map[string]any{
 				"client_ip": s.getClientIP(r),
 				"path":      r.URL.Path,
@@ -365,7 +380,8 @@ func (s *Server) handleClusters(w http.ResponseWriter, r *http.Request) {
 
 	params, err := parseQueryParams(r)
 	if err != nil {
-		s.writeError(w, http.StatusBadRequest, "invalid_query_params", err.Error())
+		s.logger.Warn("invalid query params", map[string]any{"error": err.Error(), "path": r.URL.Path})
+		s.writeError(w, http.StatusBadRequest, "invalid_query_params", "Invalid query parameters")
 		return
 	}
 
@@ -495,7 +511,7 @@ func (s *Server) handleLogging(w http.ResponseWriter, r *http.Request) {
 			Level string `json:"level"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
 		}
 
@@ -514,6 +530,9 @@ func (s *Server) handleLogging(w http.ResponseWriter, r *http.Request) {
 func (s *Server) writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-API-Version", APIVersion)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(data)
 }
@@ -556,6 +575,9 @@ type ListResponse struct {
 func (s *Server) writeError(w http.ResponseWriter, status int, code, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-API-Version", APIVersion)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(ErrorResponse{
 		Error: message,
@@ -567,6 +589,9 @@ func (s *Server) writeError(w http.ResponseWriter, status int, code, message str
 func (s *Server) writeErrorWithDetails(w http.ResponseWriter, status int, code, message string, details any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-API-Version", APIVersion)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(ErrorResponse{
 		Error:   message,
@@ -761,6 +786,45 @@ type RuntimeInfo struct {
 	NumCPU       int    `json:"num_cpu"`
 	NumGoroutine int    `json:"num_goroutine"`
 	GoVersion    string `json:"go_version"`
+}
+
+// ipRateLimiter tracks per-IP request counts within a sliding window.
+type ipRateLimiter struct {
+	mu       sync.Mutex
+	clients  map[string]*clientWindow
+	maxCount int
+	window   time.Duration
+}
+
+type clientWindow struct {
+	count    int
+	resetAt  time.Time
+}
+
+func newIPRateLimiter(maxCount int, window time.Duration) *ipRateLimiter {
+	return &ipRateLimiter{
+		clients:  make(map[string]*clientWindow),
+		maxCount: maxCount,
+		window:   window,
+	}
+}
+
+func (rl *ipRateLimiter) allow(ip string) bool {
+	rl.mu.Lock()
+	defer rl.mu.Unlock()
+
+	now := time.Now()
+	cw, exists := rl.clients[ip]
+	if !exists || now.After(cw.resetAt) {
+		rl.clients[ip] = &clientWindow{count: 1, resetAt: now.Add(rl.window)}
+		return true
+	}
+
+	if cw.count >= rl.maxCount {
+		return false
+	}
+	cw.count++
+	return true
 }
 
 // Package-level variables
