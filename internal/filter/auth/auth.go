@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -246,10 +247,25 @@ func (f *Filter) validateToken(tokenString string) (map[string]any, error) {
 	// Validate audience
 	if len(f.config.Audiences) > 0 {
 		valid := false
-		if aud, ok := claims["aud"].(string); ok {
+		switch aud := claims["aud"].(type) {
+		case string:
 			for _, a := range f.config.Audiences {
 				if a == aud {
 					valid = true
+					break
+				}
+			}
+		case []interface{}:
+			for _, audVal := range aud {
+				if audStr, ok := audVal.(string); ok {
+					for _, a := range f.config.Audiences {
+						if a == audStr {
+							valid = true
+							break
+						}
+					}
+				}
+				if valid {
 					break
 				}
 			}
@@ -409,7 +425,7 @@ func (j *JWKS) refresh() error {
 		} `json:"keys"`
 	}
 
-	if err := json.NewDecoder(resp.Body).Decode(&jwks); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1024*1024)).Decode(&jwks); err != nil {
 		return err
 	}
 
