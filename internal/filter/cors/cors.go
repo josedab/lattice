@@ -157,7 +157,16 @@ func (f *Filter) OnResponse(_ context.Context, reqCtx *types.RequestContext) typ
 }
 
 func (f *Filter) setCORSHeaders(h http.Header, origin string) {
-	h.Set("Access-Control-Allow-Origin", origin)
+	// When wildcard is configured, use literal "*" instead of reflecting origin
+	// to prevent credential-inclusive CORS bypass
+	allowOrigin := origin
+	for _, o := range f.config.AllowOrigins {
+		if o == "*" {
+			allowOrigin = "*"
+			break
+		}
+	}
+	h.Set("Access-Control-Allow-Origin", allowOrigin)
 	if f.config.AllowCredentials {
 		h.Set("Access-Control-Allow-Credentials", "true")
 	}
