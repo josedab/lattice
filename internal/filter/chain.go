@@ -3,6 +3,7 @@ package filter
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 
 	"github.com/lattice-proxy/lattice/internal/filter/accesslog"
@@ -154,7 +155,8 @@ func (m *Manager) CreateChain(name string, filterConfigs []FilterConfig) (*Chain
 	for _, fc := range filterConfigs {
 		factory, ok := m.factories[fc.Type]
 		if !ok {
-			continue // Skip unknown filter types
+			slog.Warn("skipping unknown filter type", "type", fc.Type, "chain", name)
+			continue
 		}
 
 		filter, err := factory(fc.Config)
