@@ -318,6 +318,8 @@ func (f *Filter) verifySignature(parts []string, alg, kid string) error {
 
 	// Verify based on algorithm
 	switch alg {
+	case "none":
+		return errors.New("algorithm 'none' is not allowed")
 	case "RS256":
 		return verifyRS256(key, signingInput, signature)
 	case "RS384":
@@ -405,7 +407,7 @@ func (j *JWKS) GetKey(kid string) (crypto.PublicKey, error) {
 
 // refresh fetches the latest keys from the JWKS URI.
 func (j *JWKS) refresh() error {
-	resp, err := http.Get(j.uri)
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Get(j.uri)
 	if err != nil {
 		return err
 	}
