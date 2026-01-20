@@ -1,4 +1,6 @@
-.PHONY: build test test-quick lint run clean fmt vet docker
+.PHONY: build test test-quick lint run clean fmt vet docker help
+
+.DEFAULT_GOAL := help
 
 APP_NAME := lattice
 BUILD_DIR := ./bin
@@ -7,13 +9,13 @@ GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_DATE := $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 LDFLAGS := -ldflags "-X main.version=$(VERSION) -X main.gitCommit=$(GIT_COMMIT) -X main.buildDate=$(BUILD_DATE)"
 
-# Build the binary
+## Build the binary
 build:
 	@echo "Building $(APP_NAME)..."
 	@mkdir -p $(BUILD_DIR)
 	go build $(LDFLAGS) -o $(BUILD_DIR)/$(APP_NAME) ./cmd/$(APP_NAME)
 
-# Build for multiple platforms
+## Build for multiple platforms
 build-all:
 	@echo "Building for multiple platforms..."
 	@mkdir -p $(BUILD_DIR)
@@ -22,7 +24,7 @@ build-all:
 	GOOS=darwin GOARCH=amd64 go build $(LDFLAGS) -o $(BUILD_DIR)/$(APP_NAME)-darwin-amd64 ./cmd/$(APP_NAME)
 	GOOS=darwin GOARCH=arm64 go build $(LDFLAGS) -o $(BUILD_DIR)/$(APP_NAME)-darwin-arm64 ./cmd/$(APP_NAME)
 
-# Run tests
+## Run tests (use PKG=./internal/router for specific package)
 test:
 ifdef PKG
 	go test -v -race -cover $(PKG)
@@ -30,7 +32,7 @@ else
 	go test -v -race -cover ./...
 endif
 
-# Run quick tests (no race detector, no verbose)
+## Run quick tests (no race detector)
 test-quick:
 ifdef PKG
 	go test -cover $(PKG)
@@ -38,83 +40,70 @@ else
 	go test -cover ./...
 endif
 
-# Run tests with coverage report
+## Run tests with coverage report
 test-coverage:
 	go test -v -race -coverprofile=coverage.out ./...
 	go tool cover -html=coverage.out -o coverage.html
 
-# Run benchmarks
+## Run benchmarks
 bench:
 	go test -bench=. -benchmem ./...
 
-# Run linter
+## Run linter
 lint:
 	golangci-lint run ./...
 
-# Format code
+## Format code
 fmt:
 	go fmt ./...
 	goimports -w .
 
-# Run go vet
+## Run go vet
 vet:
 	go vet ./...
 
-# Run the application
+## Run the application
 run:
 	go run ./cmd/$(APP_NAME)
 
-# Run with example config
+## Run with example config
 run-example:
 	go run ./cmd/$(APP_NAME) -c configs/example.yaml
 
-# Clean build artifacts
+## Clean build artifacts
 clean:
 	rm -rf $(BUILD_DIR)
 	rm -f coverage.out coverage.html
 
-# Tidy dependencies
+## Tidy dependencies
 tidy:
 	go mod tidy
 
-# Download dependencies
+## Download dependencies
 deps:
 	go mod download
 
-# Generate code
+## Generate code
 generate:
 	go generate ./...
 
-# Docker build
+## Docker build
 docker:
 	docker build -t $(APP_NAME):$(VERSION) .
 
-# Docker run
+## Docker run
 docker-run:
 	docker run -p 8080:8080 -p 15000:15000 $(APP_NAME):$(VERSION)
 
-# Install development tools
+## Install development tools
 tools:
 	go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
 	go install golang.org/x/tools/cmd/goimports@latest
 
-# Run all checks before commit
+## Run all checks before commit
 check: fmt vet lint test
 
-# Help
+## Show available targets
 help:
 	@echo "Available targets:"
-	@echo "  build        - Build the binary"
-	@echo "  build-all    - Build for multiple platforms"
-	@echo "  test         - Run tests (use PKG=./internal/router for specific package)"
-	@echo "  test-quick   - Run quick tests (no race detector, no verbose)"
-	@echo "  test-coverage- Run tests with coverage"
-	@echo "  bench        - Run benchmarks"
-	@echo "  lint         - Run linter"
-	@echo "  fmt          - Format code"
-	@echo "  vet          - Run go vet"
-	@echo "  run          - Run the application"
-	@echo "  clean        - Clean build artifacts"
-	@echo "  tidy         - Tidy dependencies"
-	@echo "  docker       - Build Docker image"
-	@echo "  check        - Run all checks"
+	@awk '/^## /{desc=substr($$0,4)} /^[a-zA-Z_-]+:/{if(desc){printf "  %-15s %s\n", $$1, desc; desc=""}}' $(MAKEFILE_LIST)
