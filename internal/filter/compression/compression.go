@@ -157,7 +157,7 @@ func (f *Filter) OnResponse(_ context.Context, reqCtx *types.RequestContext) typ
 		return types.FilterContinue
 	}
 
-	body, err := io.ReadAll(reqCtx.Response.Body)
+	body, err := io.ReadAll(io.LimitReader(reqCtx.Response.Body, 10*1024*1024)) // 10MB limit
 	reqCtx.Response.Body.Close()
 	if err != nil {
 		return types.FilterContinue

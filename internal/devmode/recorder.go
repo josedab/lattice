@@ -199,7 +199,7 @@ func (s *FileStorage) Load(id string) (*Recording, error) {
 			return nil, err
 		}
 		defer gz.Close()
-		data, err = io.ReadAll(gz)
+		data, err = io.ReadAll(io.LimitReader(gz, 50*1024*1024)) // 50MB limit for decompressed data
 		if err != nil {
 			return nil, err
 		}
@@ -406,7 +406,7 @@ func (r *Recorder) createRecording(req *http.Request, resp *http.Response, durat
 	var reqBody []byte
 	if req.Body != nil {
 		var err error
-		reqBody, err = io.ReadAll(req.Body)
+		reqBody, err = io.ReadAll(io.LimitReader(req.Body, 10*1024*1024)) // 10MB limit
 		if err != nil {
 			return nil, fmt.Errorf("reading request body: %w", err)
 		}
@@ -417,7 +417,7 @@ func (r *Recorder) createRecording(req *http.Request, resp *http.Response, durat
 	var respBody []byte
 	if resp != nil && resp.Body != nil {
 		var err error
-		respBody, err = io.ReadAll(resp.Body)
+		respBody, err = io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10MB limit
 		if err != nil {
 			return nil, fmt.Errorf("reading response body: %w", err)
 		}
@@ -557,7 +557,7 @@ func (r *Recorder) findRecording(req *http.Request) *Recording {
 }
 
 func (r *Recorder) findExactMatch(req *http.Request) *Recording {
-	body, _ := io.ReadAll(req.Body)
+	body, _ := io.ReadAll(io.LimitReader(req.Body, 10*1024*1024)) // 10MB limit
 	req.Body = io.NopCloser(bytes.NewReader(body))
 
 	for _, rec := range r.recordings {

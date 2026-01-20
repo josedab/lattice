@@ -403,7 +403,7 @@ func (g *Gateway) streamFromSingleProvider(ctx context.Context, provider Provide
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024)) // 1MB limit for error bodies
 		return fmt.Errorf("provider error: status=%d body=%s", resp.StatusCode, string(body))
 	}
 

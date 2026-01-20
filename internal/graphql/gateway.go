@@ -527,7 +527,7 @@ func (g *Gateway) executeOnUpstream(ctx context.Context, up *Upstream, req *Grap
 	up.stats.TotalLatency.Add(duration.Milliseconds())
 
 	// Parse response
-	body, err := io.ReadAll(httpResp.Body)
+	body, err := io.ReadAll(io.LimitReader(httpResp.Body, 10*1024*1024)) // 10MB limit
 	if err != nil {
 		up.stats.FailedRequests.Add(1)
 		g.recordUpstreamRequest(up.config.Name, "error", duration)

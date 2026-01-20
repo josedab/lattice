@@ -662,7 +662,7 @@ func (t *Transformer) transformRequestBody(req *http.Request, config *BodyTransf
 		return nil
 	}
 
-	body, err := io.ReadAll(req.Body)
+	body, err := io.ReadAll(io.LimitReader(req.Body, 10*1024*1024)) // 10MB limit
 	if err != nil {
 		return err
 	}
@@ -712,7 +712,7 @@ func (t *Transformer) transformResponseBody(resp *http.Response, config *BodyTra
 		return nil
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10MB limit
 	if err != nil {
 		return err
 	}
@@ -889,7 +889,7 @@ func (t *Transformer) applyTemplate(ctx context.Context, req *http.Request, resp
 		data["headers"] = headers
 	case "body":
 		if req != nil && req.Body != nil {
-			body, _ := io.ReadAll(req.Body)
+			body, _ := io.ReadAll(io.LimitReader(req.Body, 10*1024*1024)) // 10MB limit
 			req.Body = io.NopCloser(bytes.NewReader(body))
 			var jsonData interface{}
 			if err := json.Unmarshal(body, &jsonData); err != nil {

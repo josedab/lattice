@@ -115,7 +115,7 @@ func (f *WasmFilter) OnRequest(ctx context.Context, reqCtx *types.RequestContext
 
 	// Read request body if present
 	if reqCtx.Request.Body != nil {
-		body, err := io.ReadAll(reqCtx.Request.Body)
+		body, err := io.ReadAll(io.LimitReader(reqCtx.Request.Body, 10*1024*1024)) // 10MB limit
 		if err == nil {
 			pc.RequestBody = body
 		}

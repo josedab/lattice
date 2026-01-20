@@ -929,7 +929,7 @@ func (rb *ReplayBuffer) replayOne(ctx context.Context, capture *CapturedTraffic,
 	}
 	defer resp.Body.Close()
 
-	respBody, _ := io.ReadAll(resp.Body)
+	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10MB limit
 
 	result.ReplayResp = &CapturedResponse{
 		StatusCode: resp.StatusCode,

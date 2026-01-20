@@ -903,7 +903,7 @@ func (c *simpleBackendConn) Invoke(ctx context.Context, method string, req []byt
 	defer resp.Body.Close()
 
 	// Read response
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10MB limit
 	if err != nil {
 		return nil, fmt.Errorf("reading response: %w", err)
 	}

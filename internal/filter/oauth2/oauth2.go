@@ -446,7 +446,7 @@ func (f *Filter) exchangeCode(ctx context.Context, code string) (*TokenResponse,
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1*1024*1024)) // 1MB limit for error bodies
 		return nil, fmt.Errorf("token exchange failed: %d - %s", resp.StatusCode, string(body))
 	}
 

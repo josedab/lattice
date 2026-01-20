@@ -380,7 +380,7 @@ func (g *Gateway) callProvider(ctx context.Context, provider Provider, config *P
 	defer httpResp.Body.Close()
 
 	if httpResp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(httpResp.Body)
+		body, _ := io.ReadAll(io.LimitReader(httpResp.Body, 1*1024*1024)) // 1MB limit for error bodies
 		return nil, fmt.Errorf("provider error: status=%d body=%s", httpResp.StatusCode, string(body))
 	}
 
@@ -435,7 +435,7 @@ func (g *Gateway) buildProviderRequest(ctx context.Context, provider Provider, c
 
 // parseProviderResponse parses the provider response.
 func (g *Gateway) parseProviderResponse(provider Provider, resp *http.Response) (*LLMResponse, error) {
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10MB limit
 	if err != nil {
 		return nil, fmt.Errorf("reading response: %w", err)
 	}

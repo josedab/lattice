@@ -514,7 +514,7 @@ func (c *Cache) serveFromCache(w http.ResponseWriter, entry *CacheEntry) {
 	if entry.Compressed {
 		reader, err := gzip.NewReader(bytes.NewReader(entry.Body))
 		if err == nil {
-			body, _ = io.ReadAll(reader)
+			body, _ = io.ReadAll(io.LimitReader(reader, 10*1024*1024)) // 10MB limit
 			reader.Close()
 		}
 	}
@@ -877,7 +877,7 @@ func (cw *CacheWarmer) processWarmRequest(warmReq *CacheWarmRequest) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10MB limit
 	if err != nil {
 		cw.stats.Failed.Add(1)
 		return

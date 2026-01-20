@@ -878,7 +878,7 @@ func (e *QueryExecutor) executeStep(ctx context.Context, step *PlanStep, variabl
 	defer resp.Body.Close()
 
 	// Parse response
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024)) // 10MB limit
 	if err != nil {
 		e.gateway.stats.SubgraphErrors.Add(1)
 		e.gateway.recordUpstreamRequest(step.Subgraph, "error", duration)
