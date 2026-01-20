@@ -227,7 +227,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			json.Unmarshal([]byte(vars), &req.Variables)
 		}
 	} else {
-		body, err := io.ReadAll(r.Body)
+		body, err := io.ReadAll(io.LimitReader(r.Body, 10*1024*1024)) // 10MB limit
 		if err != nil {
 			g.recordRequestMetrics("unknown", req.OperationName, "error", time.Since(start))
 			g.recordErrorMetric("unknown", "parse_error")

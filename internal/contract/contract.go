@@ -1224,7 +1224,7 @@ func ReadBody(req *http.Request) ([]byte, error) {
 		return nil, nil
 	}
 
-	body, err := io.ReadAll(req.Body)
+	body, err := io.ReadAll(io.LimitReader(req.Body, 10*1024*1024)) // 10MB limit
 	if err != nil {
 		return nil, err
 	}

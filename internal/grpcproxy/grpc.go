@@ -588,7 +588,7 @@ func (h *GRPCWebHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Parse the path to get service/method
 	service, method, err := parseGRPCWebPath(r.URL.Path)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, "invalid gRPC-Web path", http.StatusBadRequest)
 		return
 	}
 
@@ -618,7 +618,7 @@ func (h *GRPCWebHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	resp, err := h.gateway.HandleRPC(ctx, call)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 
@@ -768,7 +768,7 @@ func (t *Transcoder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	message, err := t.buildMessage(r, binding, pathParams)
 	if err != nil {
 		t.stats.Errors.Add(1)
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, "invalid request", http.StatusBadRequest)
 		return
 	}
 
@@ -785,7 +785,7 @@ func (t *Transcoder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	resp, err := t.gateway.HandleRPC(ctx, call)
 	if err != nil {
 		t.stats.Errors.Add(1)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 

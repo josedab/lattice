@@ -1042,8 +1042,8 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Build function request
-	body, _ := io.ReadAll(r.Body)
+	// Build function request (10MB limit to prevent OOM from large payloads)
+	body, _ := io.ReadAll(io.LimitReader(r.Body, 10*1024*1024))
 	defer r.Body.Close()
 
 	req := &FunctionRequest{
@@ -1061,7 +1061,7 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Invoke function
 	resp, err := h.runtime.Invoke(r.Context(), functionID, req)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
 

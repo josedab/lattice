@@ -285,7 +285,7 @@ func (f *Filter) authorize(ctx context.Context, authzReq *Request) (bool, *Respo
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024)) // 1MB limit
 	if err != nil {
 		return false, nil, fmt.Errorf("reading authz response: %w", err)
 	}
