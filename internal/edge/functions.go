@@ -1,4 +1,3 @@
-// Package edge provides edge computing capabilities for the Lattice proxy.
 package edge
 
 import (

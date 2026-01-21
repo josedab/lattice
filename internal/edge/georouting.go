@@ -1,5 +1,3 @@
-// Package edge provides geo-routing capabilities for intelligent
-// traffic routing based on geographic location.
 package edge
 
 import (

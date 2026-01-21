@@ -1,6 +1,3 @@
-// Package ebpf provides eBPF-based acceleration for the Lattice proxy.
-// It enables kernel-level load balancing, packet filtering, and metrics collection.
-// Note: This package requires Linux with eBPF support (kernel 4.15+).
 package ebpf
 
 import (

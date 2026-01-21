@@ -1,4 +1,3 @@
-// Package gitops provides GitOps-native configuration synchronization for Lattice.
 package gitops
 
 import (

@@ -1,5 +1,3 @@
-// Package graphql provides a GraphQL gateway for Lattice.
-// It supports schema stitching, query batching, caching, and federation.
 package graphql
 
 import (

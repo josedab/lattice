@@ -1,5 +1,3 @@
-// Package edge provides edge computing capabilities including
-// intelligent caching, geo-routing, and edge functions.
 package edge
 
 import (

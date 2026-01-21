@@ -1,6 +1,3 @@
-// Package federation provides multi-cluster service mesh federation.
-// It enables service discovery, routing, and policy enforcement across
-// multiple Kubernetes clusters.
 package federation
 
 import (

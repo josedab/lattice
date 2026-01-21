@@ -1,6 +1,3 @@
-// Package canary provides progressive deployment capabilities for Lattice.
-// It supports canary releases, blue-green deployments, and automated rollbacks
-// based on metrics analysis.
 package canary
 
 import (

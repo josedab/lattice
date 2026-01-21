@@ -1,5 +1,3 @@
-// Package graphql provides GraphQL gateway capabilities including
-// schema federation, query planning, and subgraph management.
 package graphql
 
 import (

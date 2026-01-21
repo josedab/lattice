@@ -1,4 +1,3 @@
-// Package llm provides AI/LLM Gateway functionality for Lattice.
 package llm
 
 import (

@@ -1,6 +1,3 @@
-// Package transform provides request and response transformation capabilities.
-// It supports header manipulation, body transformation, URL rewriting, and
-// custom transformation plugins.
 package transform
 
 import (
