@@ -14,7 +14,7 @@ We take the security of Lattice seriously. If you discover a security vulnerabil
 
 ### How to Report
 
-1. Email your findings to the maintainers (see [CONTRIBUTING.md](CONTRIBUTING.md) for contact details)
+1. Email your findings to **security@lattice-proxy.dev**
 2. Include a detailed description of the vulnerability
 3. Include steps to reproduce the issue
 4. If possible, include a suggested fix
