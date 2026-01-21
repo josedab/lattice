@@ -1,5 +1,10 @@
 # Lattice
 
+[![CI](https://github.com/lattice-proxy/lattice/actions/workflows/ci.yml/badge.svg)](https://github.com/lattice-proxy/lattice/actions/workflows/ci.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/lattice-proxy/lattice)](https://goreportcard.com/report/github.com/lattice-proxy/lattice)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
+[![Go Version](https://img.shields.io/github/go-mod/go-version/lattice-proxy/lattice)](https://go.dev/)
+
 **Lattice** is a next-generation service mesh data plane written in Go, designed as an operationally simpler alternative to Envoy.
 
 ## Features
