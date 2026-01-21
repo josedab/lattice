@@ -1,6 +1,3 @@
-// Package mirror provides request shadowing and mirroring capabilities for Lattice.
-// It enables duplicating traffic to shadow services for testing without affecting
-// production traffic.
 package mirror
 
 import (

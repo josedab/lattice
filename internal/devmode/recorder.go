@@ -1,4 +1,3 @@
-// Package devmode provides developer tools for recording, replaying, and mocking HTTP traffic.
 package devmode
 
 import (

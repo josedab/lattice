@@ -1,5 +1,3 @@
-// Package grpcweb provides a gRPC-Web gateway that enables web browsers
-// to communicate with gRPC services through HTTP/1.1 and HTTP/2.
 package grpcweb
 
 import (

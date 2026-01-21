@@ -1,5 +1,3 @@
-// Package grpcproxy provides gRPC proxy capabilities including streaming,
-// gRPC-Web support, and REST-to-gRPC transcoding.
 package grpcproxy
 
 import (

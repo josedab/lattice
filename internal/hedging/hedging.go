@@ -1,6 +1,3 @@
-// Package hedging implements request hedging for reducing tail latency.
-// Hedging sends duplicate requests to multiple backends and uses the first
-// response that arrives, canceling any in-flight requests.
 package hedging
 
 import (
