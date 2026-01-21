@@ -1,5 +1,3 @@
-// Package ratelimit provides distributed rate limiting capabilities for Lattice.
-// It supports multiple algorithms, distributed coordination, and adaptive throttling.
 package ratelimit
 
 import (

@@ -1,5 +1,3 @@
-// Package adaptive provides adaptive load balancing algorithms that adjust
-// based on real-time endpoint performance metrics.
 package adaptive
 
 import (

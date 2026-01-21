@@ -1,5 +1,3 @@
-// Package chaos provides fault injection capabilities for resilience testing.
-// It enables controlled failure scenarios to test system behavior under stress.
 package chaos
 
 import (

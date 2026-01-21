@@ -1,5 +1,3 @@
-// Package resilience provides circuit breaker, bulkhead, retry, and other
-// resilience patterns for fault-tolerant service communication.
 package resilience
 
 import (
