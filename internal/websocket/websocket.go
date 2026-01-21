@@ -1,5 +1,3 @@
-// Package websocket implements WebSocket proxy support for Lattice.
-// It handles WebSocket protocol upgrades and bidirectional message proxying.
 package websocket
 
 import (

@@ -1,6 +1,3 @@
-// Package hotrestart implements hot restart functionality for zero-downtime upgrades.
-// This allows a new process to take over listening sockets from an old process
-// without dropping any connections.
 package hotrestart
 
 import (

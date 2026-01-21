@@ -1,4 +1,3 @@
-// Package tls provides TLS/mTLS certificate management with rotation support.
 package tls
 
 import (

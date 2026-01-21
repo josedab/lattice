@@ -1,4 +1,3 @@
-// Package wasm implements WebAssembly plugin support for Lattice.
 package wasm
 
 import (

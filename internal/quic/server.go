@@ -1,6 +1,3 @@
-// Package quic provides HTTP/3 QUIC transport support for Lattice.
-// It enables faster connection establishment and improved performance
-// over lossy networks through UDP-based transport with built-in TLS.
 package quic
 
 import (

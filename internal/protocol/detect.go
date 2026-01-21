@@ -1,6 +1,3 @@
-// Package protocol provides automatic protocol detection and routing
-// for multi-protocol support including HTTP, gRPC, gRPC-Web, GraphQL,
-// WebSocket, and more.
 package protocol
 
 import (

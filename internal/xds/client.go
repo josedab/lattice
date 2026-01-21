@@ -1,4 +1,3 @@
-// Package xds implements the xDS client for control plane communication.
 package xds
 
 import (
