@@ -1,5 +1,3 @@
-// Package security provides zero-trust security features including
-// workload identity, policy enforcement, JWT validation, and audit logging.
 package security
 
 import (

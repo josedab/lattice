@@ -1,5 +1,3 @@
-// Package telemetry provides comprehensive OpenTelemetry integration for
-// distributed tracing, metrics, and logging.
 package telemetry
 
 import (

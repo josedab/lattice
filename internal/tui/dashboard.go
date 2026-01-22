@@ -1,4 +1,3 @@
-// Package tui implements an interactive terminal dashboard for Lattice.
 package tui
 
 import (

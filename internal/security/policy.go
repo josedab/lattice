@@ -1,6 +1,3 @@
-// Package security provides zero-trust security features including
-// OPA-based policy evaluation, attribute-based access control (ABAC),
-// and comprehensive audit logging.
 package security
 
 import (

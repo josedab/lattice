@@ -1,5 +1,3 @@
-// Package security provides comprehensive audit logging with tamper-proof
-// logging, structured log shipping, and security event tracking.
 package security
 
 import (
