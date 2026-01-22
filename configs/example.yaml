@@ -12,6 +12,10 @@ admin:
   address: ":15000"
   enable_pprof: true
 
+server:
+  # Maximum time to wait for in-flight requests during graceful shutdown (default: 30s)
+  shutdown_timeout: 30s
+
 static_resources:
   listeners:
     - name: http_listener
@@ -97,3 +101,77 @@ logging:
   level: info
   format: json
   access_log: /dev/stdout
+
+# ============================================================
+# Next-Gen Features (experimental)
+# ============================================================
+
+# Edge Functions — serverless function execution at the proxy layer
+# edge:
+#   max_concurrency: 100
+#   default_timeout: 30s
+#   max_memory_mb: 128
+#   max_cpu_percent: 80
+#   cold_start_pool_size: 5
+#   idle_timeout: 5m
+#   enable_metrics: true
+#   functions:
+#     - name: transform-request
+#       runtime: wasm          # wasm | javascript | lua | native
+#       path: /plugins/transform.wasm
+#       triggers:
+#         - type: http
+#           path_prefix: /api/v2
+
+# GraphQL Federation Gateway — schema stitching and query optimization
+# graphql:
+#   enable_caching: true
+#   cache_ttl: 60s
+#   enable_batching: true
+#   batch_window: 10ms
+#   max_batch_size: 25
+#   enable_persisted_queries: true
+#   enable_introspection: true
+#   max_query_depth: 15
+#   max_query_complexity: 1000
+#   timeout: 30s
+#   upstreams:
+#     - name: users-service
+#       url: http://users:8080/graphql
+#       timeout: 10s
+#     - name: orders-service
+#       url: http://orders:8080/graphql
+#       timeout: 10s
+
+# gRPC-Web Gateway — browser-to-gRPC translation
+# grpcweb:
+#   backend_addr: "127.0.0.1:9090"
+#   allowed_origins:
+#     - "https://app.example.com"
+#   max_message_size: 4194304     # 4 MB
+#   request_timeout: 30s
+#   enable_websocket: true
+#   enable_streaming: true
+#   enable_compression: true
+#   forward_headers:
+#     - "Authorization"
+#     - "X-Request-ID"
+
+# GitOps Configuration Sync — file-based config with drift detection
+# gitops:
+#   source_path: /etc/lattice/gitops
+#   target_config: /app/config.yaml
+#   sync_interval: 30s
+#   validation_enabled: true
+#   dry_run: false
+#   max_retries: 3
+#   retry_backoff: 5s
+#   watch_patterns:
+#     - "*.yaml"
+#     - "*.yml"
+#   ignore_patterns:
+#     - "*.bak"
+#     - ".git/*"
+#   merge_strategy: replace       # replace | merge
+#   enable_rollback: true
+#   rollback_timeout: 60s
