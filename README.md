@@ -17,6 +17,15 @@
 - **Resilience**: Circuit breakers, retries, timeouts, health checking
 - **Observability**: Prometheus metrics, OpenTelemetry tracing, structured logging
 
+## Prerequisites
+
+| Tool | Version | Required |
+|------|---------|----------|
+| [Go](https://go.dev/dl/) | 1.25+ | Yes |
+| [Make](https://www.gnu.org/software/make/) | 3.81+ | Yes |
+| [Docker](https://docs.docker.com/get-docker/) | 20.10+ | For containerized deployment |
+| [golangci-lint](https://golangci-lint.run/welcome/install/) | latest | For linting (`make lint`) |
+
 ## Quick Start
 
 ### Build
@@ -36,6 +45,43 @@ make build
 
 # View admin interface
 curl http://localhost:15000/server_info
+```
+
+### Verify It's Working
+
+```bash
+# Health check
+curl http://localhost:15000/health
+# Expected: {"status":"ok"}
+
+# Server info
+curl http://localhost:15000/server_info
+# Expected:
+# {
+#   "version": "0.1.0",
+#   "state": "LIVE",
+#   "uptime": "10s",
+#   "node": {
+#     "id": "lattice-node-1",
+#     "cluster": "my-cluster"
+#   }
+# }
+
+# Cluster status
+curl http://localhost:15000/clusters
+# Expected:
+# {
+#   "clusters": [
+#     {
+#       "name": "backend_service",
+#       "type": "STATIC",
+#       "lb_policy": "ROUND_ROBIN",
+#       "endpoints": [
+#         {"address": "127.0.0.1:9001", "healthy": true, "weight": 100}
+#       ]
+#     }
+#   ]
+# }
 ```
 
 ### Configuration
@@ -65,6 +111,17 @@ static_resources:
           - address: "127.0.0.1"
             port: 9001
 ```
+
+### Environment Variables
+
+Lattice reads the following environment variables (see `.env.example`):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `LATTICE_LOG_LEVEL` | `info` | Log verbosity: `trace`, `debug`, `info`, `warn`, `error` |
+| `LATTICE_LOG_FORMAT` | `json` | Log output format: `json` or `text` |
+| `LATTICE_HOT_RESTART` | `0` | Enable hot restart mode (`0` = disabled, `1` = enabled). Allows zero-downtime binary upgrades. |
+| `LATTICE_SECRET_*` | — | Prefix-based secrets injected into configuration. For example, `LATTICE_SECRET_API_KEY` resolves `${SECRET:API_KEY}` in config files. |
 
 ## Architecture
 
@@ -112,6 +169,22 @@ The admin API provides runtime introspection and management:
 | Startup Time | <500ms |
 
 ## Development
+
+### Docker
+
+The Docker Compose setup mounts a `certs/` directory for TLS certificates. Create it before running:
+
+```bash
+# Create the certs directory
+mkdir -p certs
+
+# (Optional) Generate self-signed certificates for development
+openssl req -x509 -newkey rsa:4096 -keyout certs/server.key -out certs/server.crt \
+  -days 365 -nodes -subj '/CN=localhost'
+
+# Start all services
+docker-compose up
+```
 
 ```bash
 # Install development tools
