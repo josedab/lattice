@@ -3,6 +3,7 @@ package wasm
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2314,5 +2315,1083 @@ func BenchmarkInstancePool_GetPut(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		inst, _ := pool.Get(ctx)
 		pool.Put(inst)
+	}
+}
+
+// =============================================================================
+// Registry (marketplace.go) Tests
+// =============================================================================
+
+// TestNewRegistry tests registry creation with default and custom config.
+func TestNewRegistry(t *testing.T) {
+	tests := []struct {
+		name           string
+		config         *RegistryConfig
+		wantStorage    string
+		wantRegistry   string
+		wantUnverified bool
+	}{
+		{
+			name:           "nil config uses defaults",
+			config:         nil,
+			wantStorage:    "/var/lib/lattice/plugins",
+			wantRegistry:   "registry.lattice.io",
+			wantUnverified: false,
+		},
+		{
+			name: "custom config",
+			config: &RegistryConfig{
+				StoragePath:     "/tmp/plugins",
+				DefaultRegistry: "my-registry.io",
+				AllowUnverified: true,
+			},
+			wantStorage:    "/tmp/plugins",
+			wantRegistry:   "my-registry.io",
+			wantUnverified: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := NewRegistry(tt.config)
+			if r == nil {
+				t.Fatal("expected non-nil registry")
+			}
+			if r.config.StoragePath != tt.wantStorage {
+				t.Errorf("StoragePath = %s, want %s", r.config.StoragePath, tt.wantStorage)
+			}
+			if r.config.DefaultRegistry != tt.wantRegistry {
+				t.Errorf("DefaultRegistry = %s, want %s", r.config.DefaultRegistry, tt.wantRegistry)
+			}
+			if r.config.AllowUnverified != tt.wantUnverified {
+				t.Errorf("AllowUnverified = %v, want %v", r.config.AllowUnverified, tt.wantUnverified)
+			}
+			if r.stats == nil {
+				t.Error("expected stats to be initialized")
+			}
+		})
+	}
+}
+
+// TestDefaultRegistryConfig tests the default registry configuration.
+func TestDefaultRegistryConfig(t *testing.T) {
+	cfg := DefaultRegistryConfig()
+	if cfg.StoragePath != "/var/lib/lattice/plugins" {
+		t.Errorf("unexpected StoragePath: %s", cfg.StoragePath)
+	}
+	if cfg.MaxCacheSize != 512*1024*1024 {
+		t.Errorf("unexpected MaxCacheSize: %d", cfg.MaxCacheSize)
+	}
+	if cfg.CacheTTL != 24*time.Hour {
+		t.Errorf("unexpected CacheTTL: %v", cfg.CacheTTL)
+	}
+}
+
+// TestRegistry_Publish tests publishing plugins to the registry.
+func TestRegistry_Publish(t *testing.T) {
+	r := NewRegistry(nil)
+
+	tests := []struct {
+		name    string
+		entry   *RegistryEntry
+		data    []byte
+		wantErr bool
+	}{
+		{
+			name:    "missing name",
+			entry:   &RegistryEntry{Version: "1.0.0"},
+			data:    []byte("wasm-data"),
+			wantErr: true,
+		},
+		{
+			name:    "missing version",
+			entry:   &RegistryEntry{Name: "test-plugin"},
+			data:    []byte("wasm-data"),
+			wantErr: true,
+		},
+		{
+			name: "valid publish",
+			entry: &RegistryEntry{
+				Name:     "test-plugin",
+				Version:  "1.0.0",
+				Author:   "test-author",
+				Language: LangRust,
+				Category: CategoryAuth,
+				Tags:     []string{"auth", "security"},
+			},
+			data:    []byte("valid-wasm-binary"),
+			wantErr: false,
+		},
+		{
+			name: "second version",
+			entry: &RegistryEntry{
+				Name:    "test-plugin",
+				Version: "2.0.0",
+			},
+			data:    []byte("valid-wasm-binary-v2"),
+			wantErr: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := r.Publish(tt.entry, tt.data)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Publish() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+			if !tt.wantErr {
+				if tt.entry.Digest == "" {
+					t.Error("expected digest to be set")
+				}
+				if tt.entry.Size != int64(len(tt.data)) {
+					t.Errorf("expected size %d, got %d", len(tt.data), tt.entry.Size)
+				}
+				if tt.entry.Reference == "" {
+					t.Error("expected reference to be set")
+				}
+				if tt.entry.CreatedAt.IsZero() {
+					t.Error("expected CreatedAt to be set")
+				}
+			}
+		})
+	}
+}
+
+// TestRegistry_Pull tests pulling plugins from the registry.
+func TestRegistry_Pull(t *testing.T) {
+	r := NewRegistry(&RegistryConfig{
+		DefaultRegistry: "test.io",
+		AllowUnverified: true,
+		CacheTTL:        time.Hour,
+	})
+
+	data := []byte("plugin-binary-data")
+	entry := &RegistryEntry{
+		Name:    "pull-plugin",
+		Version: "1.0.0",
+	}
+	if err := r.Publish(entry, data); err != nil {
+		t.Fatalf("Publish failed: %v", err)
+	}
+
+	tests := []struct {
+		name      string
+		plugin    string
+		version   string
+		wantErr   bool
+		wantData  bool
+	}{
+		{
+			name:     "existing plugin",
+			plugin:   "pull-plugin",
+			version:  "1.0.0",
+			wantErr:  false,
+			wantData: true,
+		},
+		{
+			name:    "non-existent plugin",
+			plugin:  "missing",
+			version: "1.0.0",
+			wantErr: true,
+		},
+		{
+			name:    "non-existent version",
+			plugin:  "pull-plugin",
+			version: "9.9.9",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotEntry, gotData, err := r.Pull(tt.plugin, tt.version)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Pull() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+			if tt.wantData {
+				if gotEntry == nil {
+					t.Error("expected entry, got nil")
+				}
+				if !bytes.Equal(gotData, data) {
+					t.Error("returned data doesn't match published data")
+				}
+			}
+		})
+	}
+}
+
+// TestRegistry_Pull_UnverifiedBlocked tests that unverified plugins are blocked.
+func TestRegistry_Pull_UnverifiedBlocked(t *testing.T) {
+	r := NewRegistry(&RegistryConfig{
+		DefaultRegistry: "test.io",
+		AllowUnverified: false,
+		CacheTTL:        time.Hour,
+	})
+
+	entry := &RegistryEntry{Name: "unverified", Version: "1.0.0"}
+	if err := r.Publish(entry, []byte("data")); err != nil {
+		t.Fatalf("Publish failed: %v", err)
+	}
+
+	_, _, err := r.Pull("unverified", "1.0.0")
+	if err == nil {
+		t.Error("expected error pulling unverified plugin when AllowUnverified=false")
+	}
+
+	// Verify then pull
+	if err := r.Verify("unverified", "1.0.0"); err != nil {
+		t.Fatalf("Verify failed: %v", err)
+	}
+
+	gotEntry, gotData, err := r.Pull("unverified", "1.0.0")
+	if err != nil {
+		t.Fatalf("Pull after verify failed: %v", err)
+	}
+	if gotEntry == nil || gotData == nil {
+		t.Error("expected entry and data after verify")
+	}
+}
+
+// TestRegistry_Verify tests verifying plugins.
+func TestRegistry_Verify(t *testing.T) {
+	r := NewRegistry(nil)
+
+	entry := &RegistryEntry{Name: "verify-me", Version: "1.0.0"}
+	if err := r.Publish(entry, []byte("data")); err != nil {
+		t.Fatalf("Publish failed: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		plugin  string
+		version string
+		wantErr bool
+	}{
+		{"existing plugin", "verify-me", "1.0.0", false},
+		{"non-existent", "missing", "1.0.0", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := r.Verify(tt.plugin, tt.version)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Verify() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+
+	// Verify the flag was set
+	got, err := r.GetEntry("verify-me", "1.0.0")
+	if err != nil {
+		t.Fatalf("GetEntry failed: %v", err)
+	}
+	if !got.Verified {
+		t.Error("expected Verified to be true after Verify()")
+	}
+}
+
+// TestRegistry_Search tests searching the registry.
+func TestRegistry_Search(t *testing.T) {
+	r := NewRegistry(&RegistryConfig{
+		DefaultRegistry: "test.io",
+		AllowUnverified: true,
+		CacheTTL:        time.Hour,
+	})
+
+	// Publish several plugins
+	plugins := []struct {
+		entry *RegistryEntry
+		data  []byte
+	}{
+		{
+			entry: &RegistryEntry{
+				Name: "auth-plugin", Version: "1.0.0",
+				Description: "Authentication filter",
+				Language: LangRust, Category: CategoryAuth,
+				Tags: []string{"auth", "jwt"}, Verified: true,
+			},
+			data: []byte("auth-data"),
+		},
+		{
+			entry: &RegistryEntry{
+				Name: "rate-limiter", Version: "1.0.0",
+				Description: "Rate limiting filter",
+				Language: LangGo, Category: CategoryRateLimit,
+				Tags: []string{"rate", "limit"}, Verified: true,
+			},
+			data: []byte("rate-data"),
+		},
+		{
+			entry: &RegistryEntry{
+				Name: "custom-transform", Version: "1.0.0",
+				Description: "Custom transform plugin",
+				Language: LangRust, Category: CategoryTransform,
+				Tags: []string{"transform"}, Verified: false,
+			},
+			data: []byte("transform-data"),
+		},
+	}
+
+	for _, p := range plugins {
+		if err := r.Publish(p.entry, p.data); err != nil {
+			t.Fatalf("Publish %s failed: %v", p.entry.Name, err)
+		}
+	}
+
+	// Bump downloads for sorting
+	r.Pull("auth-plugin", "1.0.0")
+	r.Pull("auth-plugin", "1.0.0")
+	r.Pull("rate-limiter", "1.0.0")
+
+	tests := []struct {
+		name      string
+		query     *SearchQuery
+		wantCount int
+	}{
+		{
+			name:      "all plugins",
+			query:     &SearchQuery{},
+			wantCount: 3,
+		},
+		{
+			name:      "by category auth",
+			query:     &SearchQuery{Category: string(CategoryAuth)},
+			wantCount: 1,
+		},
+		{
+			name:      "by language rust",
+			query:     &SearchQuery{Language: string(LangRust)},
+			wantCount: 2,
+		},
+		{
+			name:      "by keyword 'auth'",
+			query:     &SearchQuery{Keyword: "auth"},
+			wantCount: 1,
+		},
+		{
+			name:      "by keyword in description",
+			query:     &SearchQuery{Keyword: "filter"},
+			wantCount: 2,
+		},
+		{
+			name:      "by keyword in tags",
+			query:     &SearchQuery{Keyword: "jwt"},
+			wantCount: 1,
+		},
+		{
+			name:      "verified only",
+			query:     &SearchQuery{VerifiedOnly: true},
+			wantCount: 2,
+		},
+		{
+			name:      "with limit",
+			query:     &SearchQuery{Limit: 1},
+			wantCount: 1,
+		},
+		{
+			name:      "no match",
+			query:     &SearchQuery{Keyword: "nonexistent-keyword"},
+			wantCount: 0,
+		},
+		{
+			name:      "combined category and language",
+			query:     &SearchQuery{Category: string(CategoryAuth), Language: string(LangRust)},
+			wantCount: 1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			results := r.Search(tt.query)
+			if len(results) != tt.wantCount {
+				t.Errorf("Search() returned %d results, want %d", len(results), tt.wantCount)
+			}
+		})
+	}
+}
+
+// TestRegistry_Delete tests deleting plugins.
+func TestRegistry_Delete(t *testing.T) {
+	r := NewRegistry(nil)
+
+	entry := &RegistryEntry{Name: "delete-me", Version: "1.0.0"}
+	data := []byte("delete-data")
+	if err := r.Publish(entry, data); err != nil {
+		t.Fatalf("Publish failed: %v", err)
+	}
+
+	initialStats := r.GetStats()
+	if initialStats["total_plugins"] != 1 {
+		t.Errorf("expected 1 plugin, got %d", initialStats["total_plugins"])
+	}
+
+	// Delete existing
+	err := r.Delete("delete-me", "1.0.0")
+	if err != nil {
+		t.Errorf("Delete() error = %v", err)
+	}
+
+	// Verify deleted
+	_, err = r.GetEntry("delete-me", "1.0.0")
+	if err == nil {
+		t.Error("expected error getting deleted plugin")
+	}
+
+	afterStats := r.GetStats()
+	if afterStats["total_plugins"] != 0 {
+		t.Errorf("expected 0 plugins after delete, got %d", afterStats["total_plugins"])
+	}
+	if afterStats["cache_size"] != 0 {
+		t.Errorf("expected cache_size 0 after delete, got %d", afterStats["cache_size"])
+	}
+
+	// Delete non-existent
+	err = r.Delete("missing", "1.0.0")
+	if err == nil {
+		t.Error("expected error deleting non-existent plugin")
+	}
+}
+
+// TestRegistry_ListVersions tests listing all versions of a plugin.
+func TestRegistry_ListVersions(t *testing.T) {
+	r := NewRegistry(nil)
+
+	versions := []string{"1.0.0", "1.1.0", "2.0.0"}
+	for _, v := range versions {
+		entry := &RegistryEntry{Name: "multi-ver", Version: v}
+		if err := r.Publish(entry, []byte("data-"+v)); err != nil {
+			t.Fatalf("Publish %s failed: %v", v, err)
+		}
+	}
+	// Publish a different plugin to ensure isolation
+	if err := r.Publish(&RegistryEntry{Name: "other", Version: "1.0.0"}, []byte("other")); err != nil {
+		t.Fatalf("Publish other failed: %v", err)
+	}
+
+	got := r.ListVersions("multi-ver")
+	if len(got) != 3 {
+		t.Errorf("ListVersions() returned %d, want 3", len(got))
+	}
+
+	// Non-existent plugin
+	got = r.ListVersions("nonexistent")
+	if len(got) != 0 {
+		t.Errorf("ListVersions() for missing plugin returned %d, want 0", len(got))
+	}
+}
+
+// TestRegistry_GetStats tests getting registry statistics.
+func TestRegistry_GetStats(t *testing.T) {
+	r := NewRegistry(&RegistryConfig{
+		DefaultRegistry: "test.io",
+		AllowUnverified: true,
+		CacheTTL:        time.Hour,
+	})
+
+	// Initial stats should be zero
+	stats := r.GetStats()
+	for key, val := range stats {
+		if val != 0 {
+			t.Errorf("initial %s = %d, want 0", key, val)
+		}
+	}
+
+	// Publish and pull to generate stats
+	data := []byte("stats-data")
+	entry := &RegistryEntry{Name: "stats-plugin", Version: "1.0.0"}
+	r.Publish(entry, data)
+
+	stats = r.GetStats()
+	if stats["total_plugins"] != 1 {
+		t.Errorf("total_plugins = %d, want 1", stats["total_plugins"])
+	}
+	if stats["cache_size"] != int64(len(data)) {
+		t.Errorf("cache_size = %d, want %d", stats["cache_size"], len(data))
+	}
+
+	r.Pull("stats-plugin", "1.0.0")
+	stats = r.GetStats()
+	if stats["total_downloads"] != 1 {
+		t.Errorf("total_downloads = %d, want 1", stats["total_downloads"])
+	}
+	if stats["cache_hits"] != 1 {
+		t.Errorf("cache_hits = %d, want 1", stats["cache_hits"])
+	}
+
+	// Miss for non-existent
+	r.Pull("missing", "1.0.0")
+	stats = r.GetStats()
+	if stats["cache_misses"] != 1 {
+		t.Errorf("cache_misses = %d, want 1", stats["cache_misses"])
+	}
+}
+
+// TestRegistry_GetEntry tests getting a specific registry entry.
+func TestRegistry_GetEntry(t *testing.T) {
+	r := NewRegistry(nil)
+
+	entry := &RegistryEntry{Name: "get-entry", Version: "1.0.0", Author: "author"}
+	r.Publish(entry, []byte("data"))
+
+	got, err := r.GetEntry("get-entry", "1.0.0")
+	if err != nil {
+		t.Fatalf("GetEntry() error = %v", err)
+	}
+	if got.Author != "author" {
+		t.Errorf("Author = %s, want 'author'", got.Author)
+	}
+
+	_, err = r.GetEntry("missing", "1.0.0")
+	if err == nil {
+		t.Error("expected error for missing entry")
+	}
+}
+
+// TestRegistryEntry_ToJSON tests JSON serialization of registry entries.
+func TestRegistryEntry_ToJSON(t *testing.T) {
+	entry := &RegistryEntry{
+		Name:     "json-test",
+		Version:  "1.0.0",
+		Language: LangRust,
+		Category: CategoryAuth,
+	}
+
+	data, err := entry.ToJSON()
+	if err != nil {
+		t.Fatalf("ToJSON() error = %v", err)
+	}
+	if len(data) == 0 {
+		t.Error("expected non-empty JSON")
+	}
+	if !bytes.Contains(data, []byte(`"name":"json-test"`)) {
+		t.Error("JSON should contain name field")
+	}
+}
+
+// TestContainsIgnoreCase tests case-insensitive string matching.
+func TestContainsIgnoreCase(t *testing.T) {
+	tests := []struct {
+		s, substr string
+		want      bool
+	}{
+		{"Hello World", "hello", true},
+		{"Hello World", "WORLD", true},
+		{"Hello World", "missing", false},
+		{"", "any", false},
+		{"something", "", true},
+		{"Auth Plugin", "auth", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.s+"_"+tt.substr, func(t *testing.T) {
+			if got := containsIgnoreCase(tt.s, tt.substr); got != tt.want {
+				t.Errorf("containsIgnoreCase(%q, %q) = %v, want %v", tt.s, tt.substr, got, tt.want)
+			}
+		})
+	}
+}
+
+// =============================================================================
+// Catalog Tests
+// =============================================================================
+
+// TestCatalog_AddReview tests adding reviews to the catalog.
+func TestCatalog_AddReview(t *testing.T) {
+	r := NewRegistry(nil)
+	// Publish a plugin so ListVersions works
+	r.Publish(&RegistryEntry{Name: "reviewed-plugin", Version: "1.0.0"}, []byte("data"))
+
+	c := NewCatalog(r)
+
+	// Add first review
+	err := c.AddReview("reviewed-plugin", PluginReview{
+		Author:  "user1",
+		Rating:  4.5,
+		Comment: "Great plugin!",
+	})
+	if err != nil {
+		t.Fatalf("AddReview() error = %v", err)
+	}
+
+	// Add second review
+	err = c.AddReview("reviewed-plugin", PluginReview{
+		Author:  "user2",
+		Rating:  3.5,
+		Comment: "Good but could improve",
+	})
+	if err != nil {
+		t.Fatalf("AddReview() second error = %v", err)
+	}
+
+	// Verify catalog entry
+	entry, err := c.GetCatalogEntry("reviewed-plugin")
+	if err != nil {
+		t.Fatalf("GetCatalogEntry() error = %v", err)
+	}
+	if len(entry.Reviews) != 2 {
+		t.Errorf("expected 2 reviews, got %d", len(entry.Reviews))
+	}
+
+	// Verify average rating was propagated to registry
+	regEntry, _ := r.GetEntry("reviewed-plugin", "1.0.0")
+	expectedAvg := (4.5 + 3.5) / 2.0
+	if regEntry.Rating != expectedAvg {
+		t.Errorf("registry rating = %f, want %f", regEntry.Rating, expectedAvg)
+	}
+
+	// Verify review timestamps are set
+	for _, rv := range entry.Reviews {
+		if rv.CreatedAt.IsZero() {
+			t.Error("expected review CreatedAt to be set")
+		}
+	}
+}
+
+// TestCatalog_AddReview_NoRegistryEntry tests adding a review when no matching registry entry exists.
+func TestCatalog_AddReview_NoRegistryEntry(t *testing.T) {
+	r := NewRegistry(nil)
+	c := NewCatalog(r)
+
+	// Should not error even if plugin doesn't exist in registry
+	err := c.AddReview("non-existent", PluginReview{
+		Author: "user", Rating: 5.0, Comment: "Great",
+	})
+	if err != nil {
+		t.Fatalf("AddReview() should not error for missing registry entry: %v", err)
+	}
+
+	entry, err := c.GetCatalogEntry("non-existent")
+	if err != nil {
+		t.Fatalf("GetCatalogEntry() error = %v", err)
+	}
+	if len(entry.Reviews) != 1 {
+		t.Errorf("expected 1 review, got %d", len(entry.Reviews))
+	}
+}
+
+// TestCatalog_GetCatalogEntry tests retrieving catalog entries.
+func TestCatalog_GetCatalogEntry(t *testing.T) {
+	r := NewRegistry(nil)
+	c := NewCatalog(r)
+
+	// Non-existent entry
+	_, err := c.GetCatalogEntry("missing")
+	if err == nil {
+		t.Error("expected error for missing catalog entry")
+	}
+
+	// Add review to create entry, then get it
+	c.AddReview("existing", PluginReview{Author: "a", Rating: 5.0, Comment: "x"})
+	entry, err := c.GetCatalogEntry("existing")
+	if err != nil {
+		t.Fatalf("GetCatalogEntry() error = %v", err)
+	}
+	if entry == nil {
+		t.Fatal("expected non-nil catalog entry")
+	}
+}
+
+// =============================================================================
+// PluginManager Lifecycle Tests
+// =============================================================================
+
+// TestPluginManager_FullLifecycle tests load, get, list, reload, unload flow.
+func TestPluginManager_FullLifecycle(t *testing.T) {
+	ctx := context.Background()
+
+	tmpDir := t.TempDir()
+	wasmPath := filepath.Join(tmpDir, "lifecycle.wasm")
+	if err := os.WriteFile(wasmPath, minimalWasmWithExport(), 0644); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
+	pm, err := NewPluginManager(ctx)
+	if err != nil {
+		t.Fatalf("NewPluginManager failed: %v", err)
+	}
+	defer pm.Close()
+
+	// Load
+	config := map[string]string{"env": "test"}
+	err = pm.LoadPlugin("lifecycle", wasmPath, config, true)
+	if err != nil {
+		t.Fatalf("LoadPlugin failed: %v", err)
+	}
+
+	// List
+	plugins := pm.ListPlugins()
+	if len(plugins) != 1 {
+		t.Fatalf("expected 1 plugin, got %d", len(plugins))
+	}
+	if plugins[0].Name != "lifecycle" {
+		t.Errorf("expected name 'lifecycle', got %s", plugins[0].Name)
+	}
+	if plugins[0].Config["env"] != "test" {
+		t.Errorf("expected config env=test, got %s", plugins[0].Config["env"])
+	}
+	if !plugins[0].HotReload {
+		t.Error("expected HotReload to be true")
+	}
+
+	// Get
+	info, err := pm.GetPlugin("lifecycle")
+	if err != nil {
+		t.Fatalf("GetPlugin failed: %v", err)
+	}
+	if info.LoadedAt.IsZero() {
+		t.Error("expected LoadedAt to be set")
+	}
+
+	// Reload
+	err = pm.ReloadPlugin("lifecycle")
+	if err != nil {
+		t.Fatalf("ReloadPlugin failed: %v", err)
+	}
+	info, _ = pm.GetPlugin("lifecycle")
+	if info.LastReload.IsZero() {
+		t.Error("expected LastReload to be set after reload")
+	}
+
+	// Unload
+	err = pm.UnloadPlugin("lifecycle")
+	if err != nil {
+		t.Fatalf("UnloadPlugin failed: %v", err)
+	}
+
+	plugins = pm.ListPlugins()
+	if len(plugins) != 0 {
+		t.Errorf("expected 0 plugins after unload, got %d", len(plugins))
+	}
+
+	_, err = pm.GetPlugin("lifecycle")
+	if err == nil {
+		t.Error("expected error getting unloaded plugin")
+	}
+}
+
+// TestPluginManager_MultiplePlugins tests managing multiple plugins simultaneously.
+func TestPluginManager_MultiplePlugins(t *testing.T) {
+	ctx := context.Background()
+	tmpDir := t.TempDir()
+
+	pm, err := NewPluginManager(ctx)
+	if err != nil {
+		t.Fatalf("NewPluginManager failed: %v", err)
+	}
+	defer pm.Close()
+
+	names := []string{"plugin-a", "plugin-b", "plugin-c"}
+	for _, name := range names {
+		path := filepath.Join(tmpDir, name+".wasm")
+		if err := os.WriteFile(path, minimalValidWasm(), 0644); err != nil {
+			t.Fatalf("WriteFile failed: %v", err)
+		}
+		if err := pm.LoadPlugin(name, path, nil, false); err != nil {
+			t.Fatalf("LoadPlugin %s failed: %v", name, err)
+		}
+	}
+
+	plugins := pm.ListPlugins()
+	if len(plugins) != 3 {
+		t.Errorf("expected 3 plugins, got %d", len(plugins))
+	}
+
+	// Unload middle one
+	if err := pm.UnloadPlugin("plugin-b"); err != nil {
+		t.Fatalf("UnloadPlugin failed: %v", err)
+	}
+	plugins = pm.ListPlugins()
+	if len(plugins) != 2 {
+		t.Errorf("expected 2 plugins after unload, got %d", len(plugins))
+	}
+}
+
+// =============================================================================
+// Runtime Cleanup Tests
+// =============================================================================
+
+// TestRuntime_Close_WithLoadedModules tests closing runtime with loaded modules.
+func TestRuntime_Close_WithLoadedModules(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+
+	// Load modules
+	runtime.LoadModuleFromBytes("mod1", minimalValidWasm(), nil)
+	runtime.LoadModuleFromBytes("mod2", minimalWasmWithExport(), nil)
+
+	err = runtime.Close()
+	if err != nil {
+		t.Errorf("Close failed: %v", err)
+	}
+}
+
+// TestRuntime_ClearSharedData_Multiple tests clearing shared data multiple times.
+func TestRuntime_ClearSharedData_Multiple(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	sd := runtime.SharedData()
+
+	// Set, clear, set, clear
+	for i := 0; i < 3; i++ {
+		sd.mu.Lock()
+		sd.data["key"] = []byte("value")
+		sd.mu.Unlock()
+
+		runtime.ClearSharedData()
+
+		sd.mu.RLock()
+		_, ok := sd.data["key"]
+		sd.mu.RUnlock()
+		if ok {
+			t.Errorf("iteration %d: expected key to be cleared", i)
+		}
+	}
+}
+
+// TestRuntime_UnloadModule_ThenReload tests unload followed by reloading with same name.
+func TestRuntime_UnloadModule_ThenReload(t *testing.T) {
+	ctx := context.Background()
+	runtime, err := NewRuntime(ctx)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer runtime.Close()
+
+	// Load
+	err = runtime.LoadModuleFromBytes("reuse-name", minimalValidWasm(), nil)
+	if err != nil {
+		t.Fatalf("LoadModuleFromBytes failed: %v", err)
+	}
+
+	// Unload
+	err = runtime.UnloadModule("reuse-name")
+	if err != nil {
+		t.Fatalf("UnloadModule failed: %v", err)
+	}
+
+	// Reload with same name should succeed
+	err = runtime.LoadModuleFromBytes("reuse-name", minimalWasmWithExport(), nil)
+	if err != nil {
+		t.Fatalf("Reload with same name failed: %v", err)
+	}
+
+	if len(runtime.ListModules()) != 1 {
+		t.Error("expected 1 module after reload")
+	}
+}
+
+// =============================================================================
+// Host Function Context Tests
+// =============================================================================
+
+// TestWithPluginContext_Nested tests nested plugin contexts.
+func TestWithPluginContext_Nested(t *testing.T) {
+	pc1 := &PluginContext{RequestMethod: "GET", RequestPath: "/first"}
+	pc2 := &PluginContext{RequestMethod: "POST", RequestPath: "/second"}
+
+	ctx := WithPluginContext(context.Background(), pc1)
+	got := GetPluginContext(ctx)
+	if got.RequestPath != "/first" {
+		t.Errorf("expected /first, got %s", got.RequestPath)
+	}
+
+	// Override with nested context
+	ctx2 := WithPluginContext(ctx, pc2)
+	got2 := GetPluginContext(ctx2)
+	if got2.RequestPath != "/second" {
+		t.Errorf("expected /second, got %s", got2.RequestPath)
+	}
+
+	// Original context unchanged
+	gotOrig := GetPluginContext(ctx)
+	if gotOrig.RequestPath != "/first" {
+		t.Errorf("original context should still have /first, got %s", gotOrig.RequestPath)
+	}
+}
+
+// TestWithSharedData_ContextIsolation tests shared data context isolation.
+func TestWithSharedData_ContextIsolation(t *testing.T) {
+	sd1 := newSharedData()
+	sd2 := newSharedData()
+
+	sd1.mu.Lock()
+	sd1.data["key"] = []byte("from-sd1")
+	sd1.mu.Unlock()
+
+	sd2.mu.Lock()
+	sd2.data["key"] = []byte("from-sd2")
+	sd2.mu.Unlock()
+
+	ctx1 := WithSharedData(context.Background(), sd1)
+	ctx2 := WithSharedData(context.Background(), sd2)
+
+	got1 := getSharedData(ctx1)
+	got2 := getSharedData(ctx2)
+
+	got1.mu.RLock()
+	v1 := string(got1.data["key"])
+	got1.mu.RUnlock()
+
+	got2.mu.RLock()
+	v2 := string(got2.data["key"])
+	got2.mu.RUnlock()
+
+	if v1 != "from-sd1" {
+		t.Errorf("ctx1 should have from-sd1, got %s", v1)
+	}
+	if v2 != "from-sd2" {
+		t.Errorf("ctx2 should have from-sd2, got %s", v2)
+	}
+}
+
+// TestGetPluginContext_WithAllFields tests PluginContext round-trip with all fields.
+func TestGetPluginContext_WithAllFields(t *testing.T) {
+	pc := &PluginContext{
+		RequestMethod:   "POST",
+		RequestPath:     "/api/data",
+		RequestHeaders:  map[string]string{"Authorization": "Bearer xyz"},
+		RequestBody:     []byte(`{"key":"val"}`),
+		ResponseStatus:  201,
+		ResponseHeaders: map[string]string{"X-Custom": "resp"},
+		ResponseBody:    []byte(`{"ok":true}`),
+		Config:          map[string]string{"cfg": "val"},
+		ShouldContinue:  true,
+		Logger:          observability.NewLogger(observability.LevelDebug),
+	}
+
+	ctx := WithPluginContext(context.Background(), pc)
+	got := GetPluginContext(ctx)
+
+	if got.RequestMethod != "POST" {
+		t.Errorf("RequestMethod = %s, want POST", got.RequestMethod)
+	}
+	if got.ResponseStatus != 201 {
+		t.Errorf("ResponseStatus = %d, want 201", got.ResponseStatus)
+	}
+	if got.Config["cfg"] != "val" {
+		t.Errorf("Config[cfg] = %s, want val", got.Config["cfg"])
+	}
+	if !got.ShouldContinue {
+		t.Error("expected ShouldContinue true")
+	}
+	if got.Logger == nil {
+		t.Error("expected Logger to be set")
+	}
+	if !bytes.Equal(got.RequestBody, []byte(`{"key":"val"}`)) {
+		t.Error("RequestBody mismatch")
+	}
+}
+
+// =============================================================================
+// Registry Concurrent Access Test
+// =============================================================================
+
+// TestRegistry_ConcurrentAccess tests concurrent publish, pull, search, delete.
+func TestRegistry_ConcurrentAccess(t *testing.T) {
+	r := NewRegistry(&RegistryConfig{
+		DefaultRegistry: "test.io",
+		AllowUnverified: true,
+		CacheTTL:        time.Hour,
+	})
+
+	var wg sync.WaitGroup
+
+	// Concurrent publishes
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			entry := &RegistryEntry{
+				Name:    fmt.Sprintf("plugin-%d", id),
+				Version: "1.0.0",
+			}
+			r.Publish(entry, []byte(fmt.Sprintf("data-%d", id)))
+		}(i)
+	}
+	wg.Wait()
+
+	// Concurrent reads
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			r.Pull(fmt.Sprintf("plugin-%d", id), "1.0.0")
+			r.Search(&SearchQuery{})
+			r.GetStats()
+		}(i)
+	}
+	wg.Wait()
+
+	stats := r.GetStats()
+	if stats["total_plugins"] != 20 {
+		t.Errorf("expected 20 plugins, got %d", stats["total_plugins"])
+	}
+}
+
+// TestRegistry_PublishDownloadTracking tests download counter increments.
+func TestRegistry_PublishDownloadTracking(t *testing.T) {
+	r := NewRegistry(&RegistryConfig{
+		DefaultRegistry: "test.io",
+		AllowUnverified: true,
+		CacheTTL:        time.Hour,
+	})
+
+	entry := &RegistryEntry{Name: "downloads-test", Version: "1.0.0"}
+	r.Publish(entry, []byte("data"))
+
+	for i := 0; i < 5; i++ {
+		r.Pull("downloads-test", "1.0.0")
+	}
+
+	got, _ := r.GetEntry("downloads-test", "1.0.0")
+	if got.Downloads != 5 {
+		t.Errorf("expected 5 downloads, got %d", got.Downloads)
+	}
+}
+
+// TestPluginLanguageAndCategory tests the type constants.
+func TestPluginLanguageAndCategory(t *testing.T) {
+	if LangRust != "rust" {
+		t.Error("unexpected LangRust")
+	}
+	if LangGo != "go" {
+		t.Error("unexpected LangGo")
+	}
+	if LangAssemblyScript != "assemblyscript" {
+		t.Error("unexpected LangAssemblyScript")
+	}
+	if LangCpp != "cpp" {
+		t.Error("unexpected LangCpp")
+	}
+	if LangUnknown != "unknown" {
+		t.Error("unexpected LangUnknown")
+	}
+	if CategoryAuth != "auth" {
+		t.Error("unexpected CategoryAuth")
+	}
+	if CategoryRateLimit != "rate_limit" {
+		t.Error("unexpected CategoryRateLimit")
+	}
+	if CategoryTransform != "transform" {
+		t.Error("unexpected CategoryTransform")
+	}
+	if CategoryObservability != "observability" {
+		t.Error("unexpected CategoryObservability")
+	}
+	if CategorySecurity != "security" {
+		t.Error("unexpected CategorySecurity")
+	}
+	if CategoryCustom != "custom" {
+		t.Error("unexpected CategoryCustom")
 	}
 }
