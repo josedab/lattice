@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -1810,5 +1811,630 @@ func BenchmarkWAFInspection(b *testing.B) {
 
 	for i := 0; i < b.N; i++ {
 		engine.Inspect(req, nil)
+	}
+}
+
+// ============================================================================
+// Attestor Tests
+// ============================================================================
+
+func TestNewAttestor(t *testing.T) {
+	config := &AttestationConfig{
+		Type:        AttestationK8sPSAT,
+		TrustDomain: "example.com",
+	}
+	attestor := NewAttestor(config)
+	if attestor == nil {
+		t.Fatal("NewAttestor returned nil")
+	}
+	if attestor.config.AttestationTimeout != 10*time.Second {
+		t.Errorf("default timeout = %v, want 10s", attestor.config.AttestationTimeout)
+	}
+}
+
+func TestAttestor_AttestK8s_Success(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:              AttestationK8sPSAT,
+		TrustDomain:       "cluster.local",
+		AllowedNamespaces: []string{"default", "kube-system"},
+	})
+
+	result, err := attestor.Attest(context.Background(), &AttestationRequest{
+		Token:          "valid-token",
+		Namespace:      "default",
+		ServiceAccount: "my-service",
+	})
+	if err != nil {
+		t.Fatalf("Attest failed: %v", err)
+	}
+	if !result.Attested {
+		t.Error("expected attested=true")
+	}
+	if !strings.Contains(result.Identity.SPIFFEID, "spiffe://cluster.local/ns/default/sa/my-service") {
+		t.Errorf("unexpected SPIFFE ID: %s", result.Identity.SPIFFEID)
+	}
+}
+
+func TestAttestor_AttestK8s_NamespaceNotAllowed(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:              AttestationK8sPSAT,
+		TrustDomain:       "cluster.local",
+		AllowedNamespaces: []string{"production"},
+	})
+
+	_, err := attestor.Attest(context.Background(), &AttestationRequest{
+		Token:          "valid-token",
+		Namespace:      "dev",
+		ServiceAccount: "my-service",
+	})
+	if err == nil {
+		t.Error("expected error for namespace not in allowlist")
+	}
+}
+
+func TestAttestor_AttestK8s_ServiceAccountNotAllowed(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:                   AttestationK8sSAT,
+		TrustDomain:            "cluster.local",
+		AllowedServiceAccounts: []string{"allowed-sa"},
+	})
+
+	_, err := attestor.Attest(context.Background(), &AttestationRequest{
+		Token:          "valid-token",
+		Namespace:      "default",
+		ServiceAccount: "other-sa",
+	})
+	if err == nil {
+		t.Error("expected error for SA not in allowlist")
+	}
+}
+
+func TestAttestor_AttestK8s_NoToken(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:        AttestationK8sPSAT,
+		TrustDomain: "cluster.local",
+	})
+
+	_, err := attestor.Attest(context.Background(), &AttestationRequest{
+		Namespace:      "default",
+		ServiceAccount: "my-service",
+	})
+	if err == nil {
+		t.Error("expected error when token is missing")
+	}
+}
+
+func TestAttestor_AttestAWS(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:        AttestationAWSIID,
+		TrustDomain: "aws.example.com",
+	})
+
+	result, err := attestor.Attest(context.Background(), &AttestationRequest{
+		Token:          "aws-iid-document",
+		ServiceAccount: "instance-id-123",
+	})
+	if err != nil {
+		t.Fatalf("AWS attestation failed: %v", err)
+	}
+	if result.Method != AttestationAWSIID {
+		t.Errorf("method = %s, want %s", result.Method, AttestationAWSIID)
+	}
+}
+
+func TestAttestor_AttestGCP(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:        AttestationGCPIIT,
+		TrustDomain: "gcp.example.com",
+	})
+
+	result, err := attestor.Attest(context.Background(), &AttestationRequest{
+		Token:          "gcp-identity-token",
+		ServiceAccount: "gcp-sa",
+	})
+	if err != nil {
+		t.Fatalf("GCP attestation failed: %v", err)
+	}
+	if result.Method != AttestationGCPIIT {
+		t.Errorf("method = %s, want %s", result.Method, AttestationGCPIIT)
+	}
+}
+
+func TestAttestor_AttestJoinToken(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:        AttestationJoinToken,
+		TrustDomain: "example.com",
+	})
+
+	result, err := attestor.Attest(context.Background(), &AttestationRequest{
+		Token:          "my-join-token",
+		ServiceAccount: "agent-1",
+	})
+	if err != nil {
+		t.Fatalf("Join token attestation failed: %v", err)
+	}
+	if !result.Attested {
+		t.Error("should be attested")
+	}
+}
+
+func TestAttestor_AttestX509(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:        AttestationX509Pop,
+		TrustDomain: "example.com",
+	})
+
+	result, err := attestor.Attest(context.Background(), &AttestationRequest{
+		Token:          "x509-cert-data",
+		ServiceAccount: "workload",
+	})
+	if err != nil {
+		t.Fatalf("X509 attestation failed: %v", err)
+	}
+	if result.Method != AttestationX509Pop {
+		t.Errorf("method = %s, want %s", result.Method, AttestationX509Pop)
+	}
+}
+
+func TestAttestor_AttestNilRequest(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:        AttestationK8sPSAT,
+		TrustDomain: "cluster.local",
+	})
+
+	_, err := attestor.Attest(context.Background(), nil)
+	if err == nil {
+		t.Error("expected error for nil request")
+	}
+}
+
+func TestAttestor_AttestUnsupportedType(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:        AttestationType("unsupported"),
+		TrustDomain: "cluster.local",
+	})
+
+	_, err := attestor.Attest(context.Background(), &AttestationRequest{Token: "tok"})
+	if err == nil {
+		t.Error("expected error for unsupported attestation type")
+	}
+}
+
+func TestAttestor_CacheHit(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:        AttestationK8sPSAT,
+		TrustDomain: "cluster.local",
+	})
+
+	req := &AttestationRequest{
+		Token:          "cached-token",
+		Namespace:      "default",
+		ServiceAccount: "svc",
+	}
+
+	// First call populates cache
+	attestor.Attest(context.Background(), req)
+	// Second call should hit cache
+	attestor.Attest(context.Background(), req)
+
+	stats := attestor.GetStats()
+	if stats["cache_hits"] != 1 {
+		t.Errorf("cache_hits = %d, want 1", stats["cache_hits"])
+	}
+}
+
+func TestAttestor_GetStats(t *testing.T) {
+	attestor := NewAttestor(&AttestationConfig{
+		Type:        AttestationK8sPSAT,
+		TrustDomain: "cluster.local",
+	})
+
+	stats := attestor.GetStats()
+	if stats["total"] != 0 {
+		t.Errorf("initial total = %d, want 0", stats["total"])
+	}
+}
+
+// ============================================================================
+// CedarEngine Tests
+// ============================================================================
+
+func TestCedarEngine_AddAndEvaluate_Permit(t *testing.T) {
+	engine := NewCedarEngine()
+	engine.AddPolicy(&CedarPolicy{
+		ID:     "allow-read",
+		Effect: CedarPermit,
+		Principal: CedarPrincipal{Type: "Service", ID: "*"},
+		Action:    CedarAction{IDs: []string{"GET"}},
+		Resource:  CedarResource{Type: "Route", ID: "*"},
+	})
+
+	decision := engine.Evaluate(&CedarRequest{
+		Principal: CedarPrincipal{Type: "Service", ID: "api-gw"},
+		Action:    "GET",
+		Resource:  CedarResource{Type: "Route", ID: "/api/users"},
+	})
+
+	if decision.Effect != CedarPermit {
+		t.Errorf("effect = %s, want permit", decision.Effect)
+	}
+}
+
+func TestCedarEngine_DefaultDeny(t *testing.T) {
+	engine := NewCedarEngine()
+	// No policies added
+
+	decision := engine.Evaluate(&CedarRequest{
+		Principal: CedarPrincipal{Type: "Service", ID: "unknown"},
+		Action:    "DELETE",
+		Resource:  CedarResource{Type: "Route", ID: "/admin"},
+	})
+
+	if decision.Effect != CedarForbid {
+		t.Errorf("effect = %s, want forbid (default deny)", decision.Effect)
+	}
+}
+
+func TestCedarEngine_ForbidOverridesPermit(t *testing.T) {
+	engine := NewCedarEngine()
+	engine.AddPolicy(&CedarPolicy{
+		ID:        "allow-all",
+		Effect:    CedarPermit,
+		Principal: CedarPrincipal{ID: "*"},
+		Action:    CedarAction{IDs: []string{"*"}},
+		Resource:  CedarResource{ID: "*"},
+	})
+	engine.AddPolicy(&CedarPolicy{
+		ID:        "deny-admin",
+		Effect:    CedarForbid,
+		Principal: CedarPrincipal{ID: "*"},
+		Action:    CedarAction{IDs: []string{"DELETE"}},
+		Resource:  CedarResource{Type: "Route", ID: "/admin"},
+	})
+
+	decision := engine.Evaluate(&CedarRequest{
+		Principal: CedarPrincipal{Type: "User", ID: "attacker"},
+		Action:    "DELETE",
+		Resource:  CedarResource{Type: "Route", ID: "/admin"},
+	})
+
+	if decision.Effect != CedarForbid {
+		t.Errorf("effect = %s, want forbid (forbid should override permit)", decision.Effect)
+	}
+}
+
+func TestCedarEngine_ConditionEvaluation(t *testing.T) {
+	engine := NewCedarEngine()
+	engine.AddPolicy(&CedarPolicy{
+		ID:        "allow-with-condition",
+		Effect:    CedarPermit,
+		Principal: CedarPrincipal{ID: "*"},
+		Action:    CedarAction{IDs: []string{"GET"}},
+		Resource:  CedarResource{ID: "*"},
+		Conditions: []CedarCondition{
+			{Kind: "when", Field: "context.env", Op: "==", Value: "production"},
+		},
+	})
+
+	// Should permit when condition matches
+	decision := engine.Evaluate(&CedarRequest{
+		Principal: CedarPrincipal{Type: "Service", ID: "svc"},
+		Action:    "GET",
+		Resource:  CedarResource{ID: "/api/prod"},
+		Context:   map[string]string{"env": "production"},
+	})
+	if decision.Effect != CedarPermit {
+		t.Errorf("with matching condition: effect = %s, want permit", decision.Effect)
+	}
+
+	// Should deny when condition doesn't match (use different resource to avoid cache)
+	decision = engine.Evaluate(&CedarRequest{
+		Principal: CedarPrincipal{Type: "Service", ID: "svc"},
+		Action:    "GET",
+		Resource:  CedarResource{ID: "/api/staging"},
+		Context:   map[string]string{"env": "staging"},
+	})
+	if decision.Effect != CedarForbid {
+		t.Errorf("without matching condition: effect = %s, want forbid", decision.Effect)
+	}
+}
+
+func TestCedarEngine_AddPolicyNoID(t *testing.T) {
+	engine := NewCedarEngine()
+	err := engine.AddPolicy(&CedarPolicy{Effect: CedarPermit})
+	if err == nil {
+		t.Error("expected error for policy without ID")
+	}
+}
+
+func TestCedarEngine_RemovePolicy(t *testing.T) {
+	engine := NewCedarEngine()
+	engine.AddPolicy(&CedarPolicy{
+		ID:     "test-policy",
+		Effect: CedarPermit,
+	})
+
+	if err := engine.RemovePolicy("test-policy"); err != nil {
+		t.Errorf("RemovePolicy failed: %v", err)
+	}
+	if err := engine.RemovePolicy("nonexistent"); err == nil {
+		t.Error("expected error removing nonexistent policy")
+	}
+}
+
+func TestCedarEngine_ListPolicies(t *testing.T) {
+	engine := NewCedarEngine()
+	engine.AddPolicy(&CedarPolicy{ID: "p1", Effect: CedarPermit})
+	engine.AddPolicy(&CedarPolicy{ID: "p2", Effect: CedarForbid})
+
+	policies := engine.ListPolicies()
+	if len(policies) != 2 {
+		t.Errorf("got %d policies, want 2", len(policies))
+	}
+}
+
+func TestCedarEngine_CacheHit(t *testing.T) {
+	engine := NewCedarEngine()
+	engine.AddPolicy(&CedarPolicy{
+		ID:        "cache-test",
+		Effect:    CedarPermit,
+		Principal: CedarPrincipal{ID: "*"},
+		Action:    CedarAction{IDs: []string{"GET"}},
+		Resource:  CedarResource{ID: "*"},
+	})
+
+	req := &CedarRequest{
+		Principal: CedarPrincipal{Type: "Service", ID: "svc"},
+		Action:    "GET",
+		Resource:  CedarResource{ID: "/api"},
+	}
+
+	engine.Evaluate(req) // Populates cache
+	engine.Evaluate(req) // Should hit cache
+
+	stats := engine.GetStats()
+	if stats["cache_hits"] != 1 {
+		t.Errorf("cache_hits = %d, want 1", stats["cache_hits"])
+	}
+}
+
+// ============================================================================
+// StructuredAuditLogger Tests
+// ============================================================================
+
+func TestStructuredAuditLogger_LogAndVerifyChain(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:     100,
+		FlushInterval:  time.Second,
+		EnableChaining: true,
+		EnableSigning:  true,
+		SigningKey:     "test-hmac-key",
+	})
+	defer logger.Stop()
+
+	entries := make([]*StructuredAuditEntry, 0, 3)
+	for i := 0; i < 3; i++ {
+		entry := &StructuredAuditEntry{
+			ID:        fmt.Sprintf("entry-%d", i),
+			EventType: AuditEventAuthSuccess,
+			Severity:  SeverityInfo,
+			Timestamp: time.Now().UTC(),
+			Actor:     &AuditActor{ID: "user-1", IPAddress: "10.0.0.1"},
+			Target:    &AuditTarget{ID: "resource-1", Path: "/api/test"},
+			Outcome:   &AuditOutcome{Status: "allow"},
+		}
+		logger.LogStructured(entry)
+		entries = append(entries, entry)
+	}
+
+	// Verify chain integrity
+	valid, badIdx, err := logger.VerifyChain(entries)
+	if !valid {
+		t.Errorf("chain verification failed at index %d: %v", badIdx, err)
+	}
+}
+
+func TestStructuredAuditLogger_TamperDetection(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:     100,
+		FlushInterval:  time.Second,
+		EnableChaining: true,
+	})
+	defer logger.Stop()
+
+	entries := make([]*StructuredAuditEntry, 0, 3)
+	for i := 0; i < 3; i++ {
+		entry := &StructuredAuditEntry{
+			ID:        fmt.Sprintf("tamper-%d", i),
+			EventType: AuditEventAuthzAllow,
+			Severity:  SeverityInfo,
+			Timestamp: time.Now().UTC(),
+			Outcome:   &AuditOutcome{Status: "allow"},
+		}
+		logger.LogStructured(entry)
+		entries = append(entries, entry)
+	}
+
+	// Tamper with middle entry
+	entries[1].Hash = "tampered-hash"
+
+	valid, badIdx, _ := logger.VerifyChain(entries)
+	if valid {
+		t.Error("should detect tampered chain")
+	}
+	if badIdx != 1 {
+		t.Errorf("bad index = %d, want 1", badIdx)
+	}
+}
+
+func TestStructuredAuditLogger_HMACSigning(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:     100,
+		FlushInterval:  time.Second,
+		EnableChaining: true,
+		EnableSigning:  true,
+		SigningKey:     "secret-key-for-hmac",
+	})
+	defer logger.Stop()
+
+	entry := &StructuredAuditEntry{
+		ID:        "signed-entry",
+		EventType: AuditEventAuthSuccess,
+		Severity:  SeverityHigh,
+		Timestamp: time.Now().UTC(),
+		Outcome:   &AuditOutcome{Status: "allow"},
+	}
+	logger.LogStructured(entry)
+
+	if entry.Signature == "" {
+		t.Error("entry should have HMAC signature")
+	}
+	if entry.Hash == "" {
+		t.Error("entry should have hash")
+	}
+}
+
+func TestStructuredAuditLogger_HeaderRedaction(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:     100,
+		FlushInterval:  time.Second,
+		ExcludeHeaders: []string{"Authorization", "Cookie"},
+	})
+	defer logger.Stop()
+
+	entry := &StructuredAuditEntry{
+		ID:        "header-test",
+		EventType: AuditEventDataAccess,
+		Severity:  SeverityInfo,
+		Timestamp: time.Now().UTC(),
+		Request: &AuditRequest{
+			Headers: map[string]string{
+				"Authorization": "Bearer secret-token",
+				"Cookie":        "session=abc123",
+				"Content-Type":  "application/json",
+			},
+		},
+		Outcome: &AuditOutcome{Status: "allow"},
+	}
+	logger.LogStructured(entry)
+
+	if entry.Request.Headers["Authorization"] != "[REDACTED]" {
+		t.Errorf("Authorization should be redacted, got %q", entry.Request.Headers["Authorization"])
+	}
+	if entry.Request.Headers["Cookie"] != "[REDACTED]" {
+		t.Errorf("Cookie should be redacted, got %q", entry.Request.Headers["Cookie"])
+	}
+	if entry.Request.Headers["Content-Type"] != "application/json" {
+		t.Error("Content-Type should not be redacted")
+	}
+}
+
+func TestStructuredAuditLogger_SeverityFiltering(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:    100,
+		FlushInterval: time.Second,
+		MinSeverity:   SeverityHigh,
+	})
+	defer logger.Stop()
+
+	// Low severity should be dropped
+	logger.LogStructured(&StructuredAuditEntry{
+		ID:        "low",
+		EventType: AuditEventDataAccess,
+		Severity:  SeverityInfo,
+		Outcome:   &AuditOutcome{Status: "allow"},
+	})
+
+	// High severity should be logged
+	logger.LogStructured(&StructuredAuditEntry{
+		ID:        "high",
+		EventType: AuditEventAuthFailure,
+		Severity:  SeverityHigh,
+		Outcome:   &AuditOutcome{Status: "deny"},
+	})
+
+	stats := logger.GetStats()
+	if stats["events_logged"] != 1 {
+		t.Errorf("events_logged = %d, want 1", stats["events_logged"])
+	}
+	if stats["events_dropped"] != 1 {
+		t.Errorf("events_dropped = %d, want 1", stats["events_dropped"])
+	}
+}
+
+func TestStructuredAuditLogger_EventTypeFiltering(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:        100,
+		FlushInterval:     time.Second,
+		ExcludeEventTypes: []AuditEventType{AuditEventHealthCheck},
+	})
+	defer logger.Stop()
+
+	logger.LogStructured(&StructuredAuditEntry{
+		ID:        "health",
+		EventType: AuditEventHealthCheck,
+		Severity:  SeverityInfo,
+		Outcome:   &AuditOutcome{Status: "ok"},
+	})
+
+	stats := logger.GetStats()
+	if stats["events_dropped"] != 1 {
+		t.Errorf("health check events should be dropped")
+	}
+}
+
+// ============================================================================
+// ComplianceAuditTrail Tests
+// ============================================================================
+
+func TestComplianceAuditTrail_RecordAndVerify(t *testing.T) {
+	trail := NewComplianceAuditTrail(&ComplianceConfig{
+		Framework:             "SOC2",
+		MaxEvents:             100,
+		EnableTamperDetection: true,
+	})
+
+	for i := 0; i < 5; i++ {
+		trail.RecordEvent("access", fmt.Sprintf("user-%d", i), "read", "/data", "allow", nil)
+	}
+
+	valid, badIdx := trail.VerifyIntegrity()
+	if !valid {
+		t.Errorf("integrity check failed at index %d", badIdx)
+	}
+
+	events := trail.GetEvents("", "", time.Time{})
+	if len(events) != 5 {
+		t.Errorf("got %d events, want 5", len(events))
+	}
+}
+
+func TestComplianceAuditTrail_FilterByType(t *testing.T) {
+	trail := NewComplianceAuditTrail(&ComplianceConfig{
+		Framework: "FedRAMP",
+		MaxEvents: 100,
+	})
+
+	trail.RecordEvent("access", "u1", "read", "/data", "allow", nil)
+	trail.RecordEvent("modify", "u2", "write", "/data", "allow", nil)
+	trail.RecordEvent("access", "u3", "read", "/data", "deny", nil)
+
+	events := trail.GetEvents("access", "", time.Time{})
+	if len(events) != 2 {
+		t.Errorf("filtered events = %d, want 2", len(events))
+	}
+}
+
+func TestComplianceAuditTrail_Stats(t *testing.T) {
+	trail := NewComplianceAuditTrail(&ComplianceConfig{
+		Framework: "SOC2",
+		MaxEvents: 100,
+	})
+
+	trail.RecordEvent("access", "u1", "read", "/data", "allow", nil)
+
+	stats := trail.GetStats()
+	if stats == nil {
+		t.Fatal("GetStats returned nil")
 	}
 }
