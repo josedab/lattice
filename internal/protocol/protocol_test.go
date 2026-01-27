@@ -1,9 +1,11 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -417,3 +419,427 @@ func TestHandlerFunc(t *testing.T) {
 	}
 }
 
+// ============================================================================
+// TLS Record Detection Tests
+// ============================================================================
+
+func TestIsTLSHandshake(t *testing.T) {
+	tests := []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{"valid TLS 1.0", []byte{0x16, 0x03, 0x01, 0x00, 0x05}, true},
+		{"valid TLS 1.1", []byte{0x16, 0x03, 0x02, 0x00, 0x05}, true},
+		{"valid TLS 1.2", []byte{0x16, 0x03, 0x03, 0x00, 0x05}, true},
+		{"valid SSL 3.0", []byte{0x16, 0x03, 0x00, 0x00, 0x05}, true},
+		{"not TLS - wrong type", []byte{0x17, 0x03, 0x01, 0x00, 0x05}, false},
+		{"not TLS - wrong version", []byte{0x16, 0x04, 0x01, 0x00, 0x05}, false},
+		{"too short", []byte{0x16, 0x03}, false},
+		{"empty", []byte{}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isTLSHandshake(tt.data); got != tt.want {
+				t.Errorf("isTLSHandshake() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// HTTP/2 Preface Detection Tests
+// ============================================================================
+
+func TestIsHTTP2Preface(t *testing.T) {
+	h2Preface := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+
+	tests := []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{"valid preface", h2Preface, true},
+		{"preface with extra data", append(h2Preface, 0x00, 0x01), true},
+		{"partial preface", h2Preface[:10], false},
+		{"wrong data", []byte("GET / HTTP/1.1\r\n"), false},
+		{"empty", []byte{}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isHTTP2Preface(tt.data); got != tt.want {
+				t.Errorf("isHTTP2Preface() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// gRPC Binary Detection Tests
+// ============================================================================
+
+func TestIsGRPC(t *testing.T) {
+	h2Preface := []byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n")
+
+	tests := []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{"HTTP/2 preface (potential gRPC)", h2Preface, true},
+		{"gRPC frame no compression", []byte{0x00, 0x00, 0x00, 0x00, 0x05}, true},
+		{"gRPC frame with compression", []byte{0x01, 0x00, 0x00, 0x00, 0x10}, true},
+		{"invalid compression flag", []byte{0x02, 0x00, 0x00, 0x00, 0x05}, false},
+		{"too short", []byte{0x00, 0x00}, false},
+		{"HTTP request", []byte("GET / HTTP/1.1\r\n"), false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isGRPC(tt.data); got != tt.want {
+				t.Errorf("isGRPC() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// HTTP Request Detection Tests
+// ============================================================================
+
+func TestIsHTTPRequest(t *testing.T) {
+	tests := []struct {
+		name string
+		data []byte
+		want bool
+	}{
+		{"GET", []byte("GET / HTTP/1.1\r\n"), true},
+		{"POST", []byte("POST /api HTTP/1.1\r\n"), true},
+		{"PUT", []byte("PUT /resource HTTP/1.1\r\n"), true},
+		{"DELETE", []byte("DELETE /item HTTP/1.1\r\n"), true},
+		{"HEAD", []byte("HEAD / HTTP/1.1\r\n"), true},
+		{"OPTIONS", []byte("OPTIONS * HTTP/1.1\r\n"), true},
+		{"PATCH", []byte("PATCH /item HTTP/1.1\r\n"), true},
+		{"CONNECT", []byte("CONNECT host:443 HTTP/1.1\r\n"), true},
+		{"TRACE", []byte("TRACE / HTTP/1.1\r\n"), true},
+		{"binary data", []byte{0x16, 0x03, 0x01}, false},
+		{"empty", []byte{}, false},
+		{"too short", []byte("GE"), false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isHTTPRequest(tt.data); got != tt.want {
+				t.Errorf("isHTTPRequest() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// WebSocket Upgrade Detection Tests
+// ============================================================================
+
+func TestIsWebSocketUpgrade(t *testing.T) {
+	tests := []struct {
+		name    string
+		headers map[string]string
+		want    bool
+	}{
+		{"valid upgrade", map[string]string{
+			"upgrade": "websocket", "connection": "upgrade",
+		}, true},
+		{"case insensitive", map[string]string{
+			"upgrade": "WebSocket", "connection": "Upgrade",
+		}, true},
+		{"missing upgrade header", map[string]string{
+			"connection": "upgrade",
+		}, false},
+		{"missing connection header", map[string]string{
+			"upgrade": "websocket",
+		}, false},
+		{"wrong upgrade value", map[string]string{
+			"upgrade": "h2c", "connection": "upgrade",
+		}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isWebSocketUpgrade(tt.headers); got != tt.want {
+				t.Errorf("isWebSocketUpgrade() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// gRPC-Web Detection Tests
+// ============================================================================
+
+func TestIsGRPCWeb(t *testing.T) {
+	tests := []struct {
+		name    string
+		headers map[string]string
+		want    bool
+	}{
+		{"grpc-web", map[string]string{"content-type": "application/grpc-web"}, true},
+		{"grpc-web+proto", map[string]string{"content-type": "application/grpc-web+proto"}, true},
+		{"grpc-web-text", map[string]string{"content-type": "application/grpc-web-text"}, true},
+		{"not grpc-web", map[string]string{"content-type": "application/json"}, false},
+		{"empty", map[string]string{}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isGRPCWeb(tt.headers); got != tt.want {
+				t.Errorf("isGRPCWeb() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// GraphQL Detection Tests
+// ============================================================================
+
+func TestIsGraphQL(t *testing.T) {
+	tests := []struct {
+		name    string
+		data    []byte
+		headers map[string]string
+		want    bool
+	}{
+		{"content-type graphql", nil, map[string]string{
+			"content-type": "application/graphql",
+		}, true},
+		{"path /graphql", nil, map[string]string{"path": "/graphql"}, true},
+		{"path suffix /graphql", nil, map[string]string{"path": "/api/graphql"}, true},
+		{"query in body", []byte(`{"query": "{ users { id } }"}`), map[string]string{}, true},
+		{"mutation in body", []byte(`{"mutation": "{ createUser }"}`), map[string]string{}, true},
+		{"not graphql", []byte(`{"data": "test"}`), map[string]string{
+			"content-type": "application/json",
+			"path":         "/api/users",
+		}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isGraphQL(tt.data, tt.headers); got != tt.want {
+				t.Errorf("isGraphQL() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// SNI Wildcard Detection Tests
+// ============================================================================
+
+func TestSNIDetector_WildcardMatching(t *testing.T) {
+	detector := NewSNIDetector()
+	detector.AddRule("*.example.com", ProtocolGRPC)
+	detector.AddRule("api.specific.com", ProtocolHTTP2)
+
+	tests := []struct {
+		sni  string
+		want Protocol
+	}{
+		{"api.example.com", ProtocolGRPC},
+		{"grpc.example.com", ProtocolGRPC},
+		{"sub.deep.example.com", ProtocolGRPC},
+		{"api.specific.com", ProtocolHTTP2},
+		{"other.domain.com", ProtocolUnknown},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.sni, func(t *testing.T) {
+			if got := detector.Detect(tt.sni); got != tt.want {
+				t.Errorf("Detect(%q) = %s, want %s", tt.sni, got, tt.want)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// ALPN Negotiation Tests
+// ============================================================================
+
+func TestProtocolNegotiator_FallbackToClientProtocol(t *testing.T) {
+	negotiator := NewProtocolNegotiator([]string{"h2"})
+
+	// Client offers only http/1.1 which server doesn't prefer
+	// but may support as fallback
+	got := negotiator.Negotiate([]string{"http/1.1"})
+	// Should not match since server only supports h2
+	if got != "" {
+		t.Errorf("Negotiate() = %q, want empty string", got)
+	}
+}
+
+func TestProtocolNegotiator_EmptyClient(t *testing.T) {
+	negotiator := NewProtocolNegotiator([]string{"h2", "http/1.1"})
+	got := negotiator.Negotiate([]string{})
+	if got != "" {
+		t.Errorf("Negotiate(empty) = %q, want empty", got)
+	}
+}
+
+// ============================================================================
+// Detect via net.Conn (pipe) Tests
+// ============================================================================
+
+func TestDetector_Detect_HTTP1(t *testing.T) {
+	detector := NewDetector(&DetectorConfig{
+		ReadTimeout:  time.Second,
+		MaxPeekBytes: 1024,
+	})
+
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+
+	go func() {
+		client.Write([]byte("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))
+	}()
+
+	proto, _, err := detector.Detect(server)
+	if err != nil {
+		t.Fatalf("Detect failed: %v", err)
+	}
+	if proto != ProtocolHTTP1 {
+		t.Errorf("protocol = %s, want %s", proto, ProtocolHTTP1)
+	}
+}
+
+func TestDetector_Detect_HTTP2(t *testing.T) {
+	detector := NewDetector(&DetectorConfig{
+		ReadTimeout:        time.Second,
+		MaxPeekBytes:       1024,
+		EnableH2CDetection: true,
+	})
+
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+
+	go func() {
+		client.Write([]byte("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"))
+	}()
+
+	proto, _, err := detector.Detect(server)
+	if err != nil {
+		t.Fatalf("Detect failed: %v", err)
+	}
+	if proto != ProtocolHTTP2 {
+		t.Errorf("protocol = %s, want %s", proto, ProtocolHTTP2)
+	}
+}
+
+func TestDetector_Detect_TLS(t *testing.T) {
+	detector := NewDetector(&DetectorConfig{
+		ReadTimeout:        time.Second,
+		MaxPeekBytes:       1024,
+		EnableTLSDetection: true,
+	})
+
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+
+	go func() {
+		// TLS 1.2 ClientHello header
+		client.Write([]byte{0x16, 0x03, 0x03, 0x00, 0x05, 0x01, 0x02, 0x03, 0x04, 0x05})
+	}()
+
+	proto, _, err := detector.Detect(server)
+	if err != nil {
+		t.Fatalf("Detect failed: %v", err)
+	}
+	if proto != ProtocolTLS {
+		t.Errorf("protocol = %s, want %s", proto, ProtocolTLS)
+	}
+}
+
+// ============================================================================
+// ParseHTTPHeaders Tests
+// ============================================================================
+
+func TestParseHTTPHeaders(t *testing.T) {
+	data := []byte("GET /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n\r\n")
+	headers := parseHTTPHeaders(data)
+
+	if headers["method"] != "GET" {
+		t.Errorf("method = %q, want GET", headers["method"])
+	}
+	if headers["path"] != "/graphql" {
+		t.Errorf("path = %q, want /graphql", headers["path"])
+	}
+}
+
+// ============================================================================
+// ProtocolRouter ServeHTTP Tests
+// ============================================================================
+
+func TestProtocolRouter_ServeHTTP(t *testing.T) {
+	detector := NewDetector(nil)
+	router := NewProtocolRouter(detector)
+
+	called := false
+	router.SetDefault(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called = true
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if !called {
+		t.Error("default handler should have been called")
+	}
+}
+
+func TestProtocolRouter_ServeHTTP_GRPCWeb(t *testing.T) {
+	detector := NewDetector(nil)
+	router := NewProtocolRouter(detector)
+
+	grpcWebCalled := false
+	router.Handle(ProtocolGRPCWeb, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		grpcWebCalled = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	router.SetDefault(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/service/method", bytes.NewReader(nil))
+	req.Header.Set("Content-Type", "application/grpc-web")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if !grpcWebCalled {
+		t.Error("gRPC-Web handler should have been called")
+	}
+}
+
+// ============================================================================
+// ContentTypeDetector Prefix Matching Tests
+// ============================================================================
+
+func TestContentTypeDetector_PrefixMatching(t *testing.T) {
+	detector := NewContentTypeDetector()
+	detector.AddRule(ContentTypeRule{
+		ContentType: "application/custom-",
+		Protocol:    Protocol("custom"),
+		Prefix:      true,
+	})
+
+	if got := detector.Detect("application/custom-v1"); got != Protocol("custom") {
+		t.Errorf("prefix match failed: got %s", got)
+	}
+	if got := detector.Detect("application/other"); got == Protocol("custom") {
+		t.Error("should not match different prefix")
+	}
+}
