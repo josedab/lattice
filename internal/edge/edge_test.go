@@ -2,8 +2,10 @@ package edge
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1112,5 +1114,1209 @@ func TestCacheWarmer(t *testing.T) {
 	warmer := NewCacheWarmer(cache, 2)
 	if warmer == nil {
 		t.Fatal("NewCacheWarmer returned nil")
+	}
+}
+
+// ============================================================================
+// Additional Cache Invalidation Tests
+// ============================================================================
+
+func TestCache_Invalidate(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+	ctx := context.Background()
+
+	entry := &CacheEntry{
+		Key:       "invalidate-key",
+		Body:      []byte("test-data"),
+		ExpiresAt: time.Now().Add(5 * time.Minute),
+		Size:      9,
+	}
+	store.Set(ctx, "invalidate-key", entry)
+
+	// Invalidate
+	err := cache.Invalidate(ctx, "invalidate-key")
+	if err != nil {
+		t.Fatalf("Invalidate failed: %v", err)
+	}
+
+	// Verify deleted
+	retrieved, _ := store.Get(ctx, "invalidate-key")
+	if retrieved != nil {
+		t.Error("Entry still exists after invalidation")
+	}
+
+	// Check stats
+	stats := cache.GetStats()
+	if stats["deletes"].(int64) != 1 {
+		t.Errorf("Expected 1 delete stat, got %v", stats["deletes"])
+	}
+}
+
+func TestCache_InvalidateByTag(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+	ctx := context.Background()
+
+	entries := []*CacheEntry{
+		{Key: "tag-a-1", Tags: []string{"group-a"}, Body: []byte("a1"), ExpiresAt: time.Now().Add(5 * time.Minute), Size: 2},
+		{Key: "tag-a-2", Tags: []string{"group-a"}, Body: []byte("a2"), ExpiresAt: time.Now().Add(5 * time.Minute), Size: 2},
+		{Key: "tag-b-1", Tags: []string{"group-b"}, Body: []byte("b1"), ExpiresAt: time.Now().Add(5 * time.Minute), Size: 2},
+	}
+	for _, e := range entries {
+		store.Set(ctx, e.Key, e)
+	}
+
+	err := cache.InvalidateByTag(ctx, "group-a")
+	if err != nil {
+		t.Fatalf("InvalidateByTag failed: %v", err)
+	}
+
+	// group-a entries should be gone
+	for _, key := range []string{"tag-a-1", "tag-a-2"} {
+		if e, _ := store.Get(ctx, key); e != nil {
+			t.Errorf("%s should be deleted", key)
+		}
+	}
+
+	// group-b entry should remain
+	if e, _ := store.Get(ctx, "tag-b-1"); e == nil {
+		t.Error("tag-b-1 should still exist")
+	}
+}
+
+func TestCache_Clear(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+	ctx := context.Background()
+
+	for i := 0; i < 10; i++ {
+		entry := &CacheEntry{
+			Key:       fmt.Sprintf("clear-%d", i),
+			Body:      []byte("data"),
+			ExpiresAt: time.Now().Add(5 * time.Minute),
+			Size:      4,
+		}
+		store.Set(ctx, entry.Key, entry)
+	}
+
+	if store.Count() != 10 {
+		t.Fatalf("Expected 10 entries, got %d", store.Count())
+	}
+
+	err := cache.Clear(ctx)
+	if err != nil {
+		t.Fatalf("Clear failed: %v", err)
+	}
+
+	if store.Count() != 0 {
+		t.Errorf("Store not empty after clear: count=%d", store.Count())
+	}
+	if store.Size() != 0 {
+		t.Errorf("Store size not zero after clear: size=%d", store.Size())
+	}
+}
+
+func TestCachePurger_PurgeByKeys(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+	ctx := context.Background()
+
+	for _, key := range []string{"k1", "k2", "k3"} {
+		store.Set(ctx, key, &CacheEntry{Key: key, Body: []byte("v"), ExpiresAt: time.Now().Add(5 * time.Minute), Size: 1})
+	}
+
+	purger := NewCachePurger(cache)
+	resp := purger.Purge(ctx, &PurgeRequest{Keys: []string{"k1", "k2"}})
+
+	if resp.Purged != 2 {
+		t.Errorf("Expected 2 purged, got %d", resp.Purged)
+	}
+	if resp.Error != "" {
+		t.Errorf("Unexpected error: %s", resp.Error)
+	}
+
+	if e, _ := store.Get(ctx, "k3"); e == nil {
+		t.Error("k3 should still exist")
+	}
+}
+
+func TestCachePurger_PurgeByTags(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+	ctx := context.Background()
+
+	store.Set(ctx, "t1", &CacheEntry{Key: "t1", Tags: []string{"tagA"}, Body: []byte("v"), ExpiresAt: time.Now().Add(5 * time.Minute), Size: 1})
+	store.Set(ctx, "t2", &CacheEntry{Key: "t2", Tags: []string{"tagB"}, Body: []byte("v"), ExpiresAt: time.Now().Add(5 * time.Minute), Size: 1})
+
+	purger := NewCachePurger(cache)
+	resp := purger.Purge(ctx, &PurgeRequest{Tags: []string{"tagA", "tagB"}})
+
+	if resp.Purged != 2 {
+		t.Errorf("Expected 2 purged, got %d", resp.Purged)
+	}
+}
+
+func TestCachePurger_PurgeAll(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+	ctx := context.Background()
+
+	for i := 0; i < 5; i++ {
+		key := fmt.Sprintf("all-%d", i)
+		store.Set(ctx, key, &CacheEntry{Key: key, Body: []byte("v"), ExpiresAt: time.Now().Add(5 * time.Minute), Size: 1})
+	}
+
+	purger := NewCachePurger(cache)
+	resp := purger.Purge(ctx, &PurgeRequest{All: true})
+
+	if resp.Error != "" {
+		t.Errorf("Unexpected error: %s", resp.Error)
+	}
+	if store.Count() != 0 {
+		t.Errorf("Store not empty after purge all: count=%d", store.Count())
+	}
+}
+
+func TestCachePurger_ServeHTTP(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+	ctx := context.Background()
+	store.Set(ctx, "http-purge", &CacheEntry{Key: "http-purge", Body: []byte("v"), ExpiresAt: time.Now().Add(5 * time.Minute), Size: 1})
+
+	purger := NewCachePurger(cache)
+
+	tests := []struct {
+		name       string
+		method     string
+		body       string
+		wantCode   int
+	}{
+		{"POST purge", http.MethodPost, `{"keys":["http-purge"]}`, http.StatusOK},
+		{"GET not allowed", http.MethodGet, `{}`, http.StatusMethodNotAllowed},
+		{"invalid JSON", http.MethodPost, `{invalid`, http.StatusBadRequest},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, "/purge", strings.NewReader(tt.body))
+			w := httptest.NewRecorder()
+			purger.ServeHTTP(w, req)
+			if w.Code != tt.wantCode {
+				t.Errorf("StatusCode: got %d, want %d", w.Code, tt.wantCode)
+			}
+		})
+	}
+}
+
+// ============================================================================
+// Additional GeoRouter Tests
+// ============================================================================
+
+func TestGeoRouter_Route_ResolverError(t *testing.T) {
+	resolver := NewSimpleGeoIPResolver()
+	// No entries added — Resolve will return error for any IP
+
+	router := NewGeoRouter(&GeoRouterConfig{
+		DefaultRegion:     "us-east",
+		EnableFailover:    true,
+		FailoverThreshold: 3,
+	})
+	router.SetGeoIPResolver(resolver)
+
+	region := &Region{
+		ID:       "us-east",
+		Name:     "US East",
+		Priority: 10,
+		Enabled:  true,
+		Endpoints: []*RegionEndpoint{
+			{ID: "ep1", Address: "10.0.0.1:8080", Weight: 100, Healthy: true},
+		},
+	}
+	router.AddRegion(region)
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.RemoteAddr = "1.2.3.4:1234"
+
+	selectedRegion, endpoint, err := router.Route(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Route should succeed even when resolver errors: %v", err)
+	}
+
+	if selectedRegion == nil || endpoint == nil {
+		t.Fatal("Expected region and endpoint to be selected via fallback")
+	}
+
+	// Verify geo lookup error was recorded
+	stats := router.GetStats()
+	if stats["geo_lookup_errors"].(int64) != 1 {
+		t.Errorf("Expected 1 geo_lookup_error, got %v", stats["geo_lookup_errors"])
+	}
+}
+
+func TestGeoRouter_Route_NoRegions(t *testing.T) {
+	router := NewGeoRouter(nil)
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	_, _, err := router.Route(context.Background(), req)
+	if err == nil {
+		t.Error("Expected error when no regions configured")
+	}
+}
+
+func TestGeoRouter_Route_NoHealthyRegions(t *testing.T) {
+	router := NewGeoRouter(nil)
+
+	region := &Region{
+		ID:      "unhealthy-region",
+		Name:    "Unhealthy",
+		Enabled: true,
+	}
+	router.AddRegion(region)
+	// Mark as unhealthy
+	region.healthy.Store(false)
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	_, _, err := router.Route(context.Background(), req)
+	if err == nil {
+		t.Error("Expected error when no healthy regions")
+	}
+}
+
+func TestGeoRouter_Route_Failover(t *testing.T) {
+	router := NewGeoRouter(&GeoRouterConfig{
+		DefaultRegion:     "us-east",
+		EnableFailover:    true,
+		FailoverThreshold: 3,
+	})
+
+	primary := &Region{
+		ID:       "primary",
+		Name:     "Primary",
+		Priority: 10,
+		Enabled:  true,
+		Endpoints: []*RegionEndpoint{}, // No endpoints — forces failover
+	}
+	secondary := &Region{
+		ID:       "secondary",
+		Name:     "Secondary",
+		Priority: 5,
+		Enabled:  true,
+		Endpoints: []*RegionEndpoint{
+			{ID: "ep-secondary", Address: "10.0.1.1:8080", Weight: 100, Healthy: true},
+		},
+	}
+
+	router.AddRegion(primary)
+	router.AddRegion(secondary)
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	selectedRegion, endpoint, err := router.Route(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Route with failover should succeed: %v", err)
+	}
+
+	if selectedRegion.ID != "secondary" {
+		t.Errorf("Expected secondary region, got %s", selectedRegion.ID)
+	}
+	if endpoint.ID != "ep-secondary" {
+		t.Errorf("Expected ep-secondary endpoint, got %s", endpoint.ID)
+	}
+
+	stats := router.GetStats()
+	if stats["failovers"].(int64) != 1 {
+		t.Errorf("Expected 1 failover, got %v", stats["failovers"])
+	}
+}
+
+func TestGeoRouter_Route_FailoverDisabled(t *testing.T) {
+	router := NewGeoRouter(&GeoRouterConfig{
+		DefaultRegion:     "us-east",
+		EnableFailover:    false,
+		FailoverThreshold: 3,
+	})
+
+	region := &Region{
+		ID:        "no-eps",
+		Name:      "No Endpoints",
+		Priority:  10,
+		Enabled:   true,
+		Endpoints: []*RegionEndpoint{},
+	}
+	router.AddRegion(region)
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	_, _, err := router.Route(context.Background(), req)
+	if err == nil {
+		t.Error("Expected error when failover is disabled and no endpoints")
+	}
+}
+
+func TestGeoRouter_RecordLatencyAndFailure(t *testing.T) {
+	router := NewGeoRouter(&GeoRouterConfig{
+		FailoverThreshold: 3,
+	})
+
+	region := &Region{
+		ID:      "latency-test",
+		Name:    "Latency Test",
+		Enabled: true,
+	}
+	router.AddRegion(region)
+
+	// Record latency
+	router.RecordLatency("latency-test", 100)
+	r := router.GetRegion("latency-test")
+	if r.latencyMs.Load() == 0 {
+		t.Error("Latency should be updated")
+	}
+
+	// Record success resets failures
+	router.RecordFailure("latency-test")
+	if r.failures.Load() != 1 {
+		t.Error("Failures should be 1")
+	}
+	router.RecordSuccess("latency-test")
+	if r.failures.Load() != 0 {
+		t.Error("Failures should be reset to 0 after success")
+	}
+
+	// Exceed failover threshold
+	for i := 0; i < 3; i++ {
+		router.RecordFailure("latency-test")
+	}
+	if r.healthy.Load() != false {
+		t.Error("Region should be unhealthy after exceeding threshold")
+	}
+}
+
+func TestGeoRouter_Route_WithGeoLocation(t *testing.T) {
+	resolver := NewSimpleGeoIPResolver()
+	resolver.AddEntry("5.5.5.5", &GeoLocation{
+		IP:          "5.5.5.5",
+		Country:     "Germany",
+		CountryCode: "DE",
+		Latitude:    52.52,
+		Longitude:   13.405,
+	})
+
+	router := NewGeoRouter(&GeoRouterConfig{
+		EnableLatencyRouting: true,
+		EnableFailover:       true,
+		FailoverThreshold:    3,
+		MaxDistanceKm:        20000,
+	})
+	router.SetGeoIPResolver(resolver)
+
+	// EU region - closer to the client
+	router.AddRegion(&Region{
+		ID:        "eu-west",
+		Name:      "EU West",
+		Latitude:  48.8566,
+		Longitude: 2.3522,
+		Priority:  5,
+		Enabled:   true,
+		Endpoints: []*RegionEndpoint{
+			{ID: "eu-ep", Address: "10.0.2.1:8080", Weight: 100, Healthy: true},
+		},
+	})
+	// US region - farther from the client
+	router.AddRegion(&Region{
+		ID:        "us-east",
+		Name:      "US East",
+		Latitude:  40.7128,
+		Longitude: -74.006,
+		Priority:  5,
+		Enabled:   true,
+		Endpoints: []*RegionEndpoint{
+			{ID: "us-ep", Address: "10.0.3.1:8080", Weight: 100, Healthy: true},
+		},
+	})
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("X-Forwarded-For", "5.5.5.5")
+
+	selectedRegion, _, err := router.Route(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Route failed: %v", err)
+	}
+
+	if selectedRegion.ID != "eu-west" {
+		t.Errorf("Expected eu-west (closer), got %s", selectedRegion.ID)
+	}
+}
+
+// ============================================================================
+// Additional GeoFenceManager Tests
+// ============================================================================
+
+func TestGeoFenceManager_AddFence_EmptyID(t *testing.T) {
+	manager := NewGeoFenceManager()
+	err := manager.AddFence(&GeoFence{Name: "no id"})
+	if err == nil {
+		t.Error("Expected error for empty fence ID")
+	}
+}
+
+func TestGeoFenceManager_CheckCircleFence(t *testing.T) {
+	manager := NewGeoFenceManager()
+
+	fence := &GeoFence{
+		ID:   "circle-fence",
+		Name: "Circle Fence",
+		Type: GeoFenceTypeCircle,
+		Center: &GeoCoordinate{
+			Latitude:  48.8566,
+			Longitude: 2.3522,
+		},
+		RadiusKm: 100,
+		Action:   GeoFenceActionDeny,
+		Priority: 1,
+		Enabled:  true,
+	}
+	manager.AddFence(fence)
+
+	tests := []struct {
+		name       string
+		lat, lon   float64
+		wantMatch  bool
+		wantAction GeoFenceAction
+	}{
+		{"inside circle", 48.85, 2.35, true, GeoFenceActionDeny},
+		{"outside circle", 52.52, 13.405, false, GeoFenceActionAllow},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			loc := &GeoLocation{Latitude: tt.lat, Longitude: tt.lon}
+			matched, action := manager.Check(loc)
+			if (matched != nil) != tt.wantMatch {
+				t.Errorf("match: got %v, want %v", matched != nil, tt.wantMatch)
+			}
+			if action != tt.wantAction {
+				t.Errorf("action: got %s, want %s", action, tt.wantAction)
+			}
+		})
+	}
+}
+
+func TestGeoFenceManager_CheckCircleFence_NilCenter(t *testing.T) {
+	manager := NewGeoFenceManager()
+
+	fence := &GeoFence{
+		ID:       "no-center",
+		Name:     "No Center",
+		Type:     GeoFenceTypeCircle,
+		Center:   nil,
+		RadiusKm: 100,
+		Action:   GeoFenceActionDeny,
+		Enabled:  true,
+	}
+	manager.AddFence(fence)
+
+	loc := &GeoLocation{Latitude: 48.85, Longitude: 2.35}
+	matched, _ := manager.Check(loc)
+	if matched != nil {
+		t.Error("Should not match circle fence with nil center")
+	}
+}
+
+func TestGeoFenceManager_CheckPolygonFence(t *testing.T) {
+	manager := NewGeoFenceManager()
+
+	// Triangle around Paris
+	fence := &GeoFence{
+		ID:   "polygon-fence",
+		Name: "Paris Triangle",
+		Type: GeoFenceTypePolygon,
+		Coordinates: []GeoCoordinate{
+			{Latitude: 49.0, Longitude: 2.0},
+			{Latitude: 49.0, Longitude: 3.0},
+			{Latitude: 48.0, Longitude: 2.5},
+		},
+		Action:  GeoFenceActionRoute,
+		Enabled: true,
+	}
+	manager.AddFence(fence)
+
+	tests := []struct {
+		name      string
+		lat, lon  float64
+		wantMatch bool
+	}{
+		{"inside polygon", 48.8, 2.5, true},
+		{"outside polygon", 50.0, 5.0, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			loc := &GeoLocation{Latitude: tt.lat, Longitude: tt.lon}
+			matched, _ := manager.Check(loc)
+			if (matched != nil) != tt.wantMatch {
+				t.Errorf("match: got %v, want %v", matched != nil, tt.wantMatch)
+			}
+		})
+	}
+}
+
+func TestGeoFenceManager_CheckCountryDeny(t *testing.T) {
+	manager := NewGeoFenceManager()
+
+	manager.AddFence(&GeoFence{
+		ID:        "deny-cn",
+		Name:      "Deny CN",
+		Type:      GeoFenceTypeCountry,
+		Countries: []string{"CN"},
+		Action:    GeoFenceActionDeny,
+		Enabled:   true,
+	})
+
+	tests := []struct {
+		name        string
+		countryCode string
+		wantMatch   bool
+		wantAction  GeoFenceAction
+	}{
+		{"CN denied", "CN", true, GeoFenceActionDeny},
+		{"US allowed", "US", false, GeoFenceActionAllow},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			loc := &GeoLocation{CountryCode: tt.countryCode}
+			matched, action := manager.Check(loc)
+			if (matched != nil) != tt.wantMatch {
+				t.Errorf("match: got %v, want %v", matched != nil, tt.wantMatch)
+			}
+			if action != tt.wantAction {
+				t.Errorf("action: got %s, want %s", action, tt.wantAction)
+			}
+		})
+	}
+}
+
+func TestGeoFenceManager_PriorityOrdering(t *testing.T) {
+	manager := NewGeoFenceManager()
+
+	manager.AddFence(&GeoFence{
+		ID:        "low-priority",
+		Name:      "Low Priority Allow",
+		Type:      GeoFenceTypeCountry,
+		Countries: []string{"US"},
+		Action:    GeoFenceActionAllow,
+		Priority:  1,
+		Enabled:   true,
+	})
+	manager.AddFence(&GeoFence{
+		ID:        "high-priority",
+		Name:      "High Priority Deny",
+		Type:      GeoFenceTypeCountry,
+		Countries: []string{"US"},
+		Action:    GeoFenceActionDeny,
+		Priority:  10,
+		Enabled:   true,
+	})
+
+	loc := &GeoLocation{CountryCode: "US"}
+	matched, action := manager.Check(loc)
+
+	if matched == nil || matched.ID != "high-priority" {
+		t.Error("Higher priority fence should win")
+	}
+	if action != GeoFenceActionDeny {
+		t.Errorf("Expected deny, got %s", action)
+	}
+}
+
+func TestGeoFenceManager_DisabledFence(t *testing.T) {
+	manager := NewGeoFenceManager()
+
+	fence := &GeoFence{
+		ID:        "disabled",
+		Name:      "Disabled Fence",
+		Type:      GeoFenceTypeCountry,
+		Countries: []string{"US"},
+		Action:    GeoFenceActionDeny,
+		Enabled:   true,
+	}
+	manager.AddFence(fence)
+	// AddFence sets Enabled=true, so manually disable it
+	fence.Enabled = false
+
+	loc := &GeoLocation{CountryCode: "US"}
+	matched, action := manager.Check(loc)
+
+	if matched != nil {
+		t.Error("Disabled fence should not match")
+	}
+	if action != GeoFenceActionAllow {
+		t.Errorf("Default action should be allow, got %s", action)
+	}
+}
+
+func TestGeoFenceManager_RemoveFence_ThenCheck(t *testing.T) {
+	manager := NewGeoFenceManager()
+
+	manager.AddFence(&GeoFence{
+		ID:        "removable",
+		Name:      "Removable",
+		Type:      GeoFenceTypeCountry,
+		Countries: []string{"US"},
+		Action:    GeoFenceActionDeny,
+		Enabled:   true,
+	})
+
+	manager.RemoveFence("removable")
+
+	loc := &GeoLocation{CountryCode: "US"}
+	matched, _ := manager.Check(loc)
+	if matched != nil {
+		t.Error("Removed fence should not match")
+	}
+}
+
+// ============================================================================
+// Additional FunctionRuntime Tests
+// ============================================================================
+
+func TestFunctionRuntime_Invoke_ContextTimeout(t *testing.T) {
+	runtime := NewFunctionRuntime(&RuntimeConfig{
+		DefaultTimeout: 5 * time.Second,
+		EnableMetrics:  true,
+	})
+	ctx := context.Background()
+
+	fn := &EdgeFunction{
+		ID:      "timeout-fn",
+		Name:    "Timeout Function",
+		Runtime: RuntimeJavaScript,
+		Code:    "function handler() {}",
+		Triggers: []FunctionTrigger{
+			{Type: TriggerHTTP},
+		},
+	}
+	runtime.Deploy(ctx, fn)
+
+	// Use an already-cancelled context — JS executor checks ctx.Done()
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+
+	_, err := runtime.Invoke(cancelCtx, "timeout-fn", &FunctionRequest{
+		ID:        "req",
+		Method:    "GET",
+		Timestamp: time.Now(),
+	})
+	if err == nil {
+		t.Error("Expected error from cancelled context")
+	}
+}
+
+func TestFunctionRuntime_Undeploy_NotFound(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	err := runtime.Undeploy(context.Background(), "nonexistent")
+	if err == nil {
+		t.Error("Expected error for undeploying nonexistent function")
+	}
+}
+
+func TestFunctionRuntime_Pause_NotFound(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	err := runtime.Pause("nonexistent")
+	if err == nil {
+		t.Error("Expected error for pausing nonexistent function")
+	}
+}
+
+func TestFunctionRuntime_Resume_NotFound(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	err := runtime.Resume("nonexistent")
+	if err == nil {
+		t.Error("Expected error for resuming nonexistent function")
+	}
+}
+
+func TestFunctionRuntime_Resume_NotPaused(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	ctx := context.Background()
+
+	fn := &EdgeFunction{
+		ID:      "not-paused",
+		Name:    "Not Paused",
+		Runtime: RuntimeNative,
+		Triggers: []FunctionTrigger{
+			{Type: TriggerHTTP},
+		},
+	}
+	runtime.Deploy(ctx, fn)
+
+	err := runtime.Resume("not-paused")
+	if err == nil {
+		t.Error("Expected error when resuming a non-paused function")
+	}
+}
+
+func TestFunctionRuntime_Stats_NotFound(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	stats := runtime.Stats("nonexistent")
+	if stats != nil {
+		t.Error("Expected nil stats for nonexistent function")
+	}
+}
+
+func TestFunctionRuntime_NativeHandler_Error(t *testing.T) {
+	runtime := NewFunctionRuntime(&RuntimeConfig{
+		DefaultTimeout: 5 * time.Second,
+		EnableMetrics:  true,
+	})
+	ctx := context.Background()
+
+	fn := &EdgeFunction{
+		ID:      "error-fn",
+		Name:    "Error Function",
+		Runtime: RuntimeNative,
+		Triggers: []FunctionTrigger{
+			{Type: TriggerHTTP},
+		},
+	}
+	runtime.Deploy(ctx, fn)
+
+	// The NativeExecutor default handler returns success.
+	// Invoke successfully
+	resp, err := runtime.Invoke(ctx, "error-fn", &FunctionRequest{
+		ID:        "req",
+		Method:    "GET",
+		Timestamp: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("Invoke failed: %v", err)
+	}
+	if resp.StatusCode != 200 {
+		t.Errorf("Expected 200, got %d", resp.StatusCode)
+	}
+}
+
+// ============================================================================
+// Additional ChainExecutor Tests
+// ============================================================================
+
+func TestChainExecutor_Register_EmptyID(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	executor := NewChainExecutor(runtime)
+
+	err := executor.Register(&FunctionChain{Name: "no id"})
+	if err == nil {
+		t.Error("Expected error for empty chain ID")
+	}
+}
+
+func TestChainExecutor_Register_NoSteps(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	executor := NewChainExecutor(runtime)
+
+	err := executor.Register(&FunctionChain{ID: "no-steps", Name: "No Steps"})
+	if err == nil {
+		t.Error("Expected error for chain with no steps")
+	}
+}
+
+func TestChainExecutor_Execute_NotFound(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	executor := NewChainExecutor(runtime)
+
+	_, err := executor.Execute(context.Background(), "nonexistent", &FunctionRequest{})
+	if err == nil {
+		t.Error("Expected error for nonexistent chain")
+	}
+}
+
+func TestChainExecutor_ErrorStop(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	ctx := context.Background()
+
+	// Deploy only fn1, fn2 is missing — will cause error
+	fn1 := &EdgeFunction{
+		ID:      "chain-stop-fn1",
+		Name:    "Chain Stop Fn1",
+		Runtime: RuntimeNative,
+		Triggers: []FunctionTrigger{
+			{Type: TriggerChain},
+		},
+	}
+	runtime.Deploy(ctx, fn1)
+
+	executor := NewChainExecutor(runtime)
+	chain := &FunctionChain{
+		ID:   "error-stop-chain",
+		Name: "Error Stop Chain",
+		Steps: []ChainStep{
+			{FunctionID: "chain-stop-fn1"},
+			{FunctionID: "missing-fn"}, // will fail
+		},
+		OnError: ErrorStop,
+	}
+	executor.Register(chain)
+
+	_, err := executor.Execute(ctx, "error-stop-chain", &FunctionRequest{
+		ID:        "req",
+		Method:    "GET",
+		Timestamp: time.Now(),
+	})
+	if err == nil {
+		t.Error("Expected error to propagate with ErrorStop policy")
+	}
+}
+
+func TestChainExecutor_ErrorContinue(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	ctx := context.Background()
+
+	fn1 := &EdgeFunction{
+		ID:      "chain-cont-fn1",
+		Name:    "Chain Continue Fn1",
+		Runtime: RuntimeNative,
+		Triggers: []FunctionTrigger{
+			{Type: TriggerChain},
+		},
+	}
+	fn3 := &EdgeFunction{
+		ID:      "chain-cont-fn3",
+		Name:    "Chain Continue Fn3",
+		Runtime: RuntimeNative,
+		Triggers: []FunctionTrigger{
+			{Type: TriggerChain},
+		},
+	}
+	runtime.Deploy(ctx, fn1)
+	runtime.Deploy(ctx, fn3)
+
+	executor := NewChainExecutor(runtime)
+	chain := &FunctionChain{
+		ID:   "error-continue-chain",
+		Name: "Error Continue Chain",
+		Steps: []ChainStep{
+			{FunctionID: "chain-cont-fn1"},
+			{FunctionID: "missing-fn"}, // will fail but continue
+			{FunctionID: "chain-cont-fn3"},
+		},
+		OnError: ErrorContinue,
+	}
+	executor.Register(chain)
+
+	resp, err := executor.Execute(ctx, "error-continue-chain", &FunctionRequest{
+		ID:        "req",
+		Method:    "GET",
+		Timestamp: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("ErrorContinue should not return error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("Expected response from last successful step")
+	}
+}
+
+func TestChainExecutor_ErrorFallback(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	ctx := context.Background()
+
+	fn1 := &EdgeFunction{
+		ID:      "chain-fb-fn1",
+		Name:    "Chain Fallback Fn1",
+		Runtime: RuntimeNative,
+		Triggers: []FunctionTrigger{
+			{Type: TriggerChain},
+		},
+	}
+	runtime.Deploy(ctx, fn1)
+
+	executor := NewChainExecutor(runtime)
+	chain := &FunctionChain{
+		ID:   "error-fallback-chain",
+		Name: "Error Fallback Chain",
+		Steps: []ChainStep{
+			{FunctionID: "chain-fb-fn1"},
+			{FunctionID: "missing-fn"}, // will fail, fallback to fn1 response
+		},
+		OnError: ErrorFallback,
+	}
+	executor.Register(chain)
+
+	resp, err := executor.Execute(ctx, "error-fallback-chain", &FunctionRequest{
+		ID:        "req",
+		Method:    "GET",
+		Timestamp: time.Now(),
+	})
+	if err != nil {
+		t.Fatalf("ErrorFallback with prior response should not return error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("Expected fallback response from first step")
+	}
+	if resp.StatusCode != 200 {
+		t.Errorf("Expected 200 from fallback, got %d", resp.StatusCode)
+	}
+}
+
+func TestChainExecutor_ErrorFallback_NoPriorResponse(t *testing.T) {
+	runtime := NewFunctionRuntime(nil)
+	ctx := context.Background()
+
+	executor := NewChainExecutor(runtime)
+	chain := &FunctionChain{
+		ID:   "fb-no-prior",
+		Name: "Fallback No Prior",
+		Steps: []ChainStep{
+			{FunctionID: "missing-fn"}, // first step fails, no prior response
+		},
+		OnError: ErrorFallback,
+	}
+	executor.Register(chain)
+
+	_, err := executor.Execute(ctx, "fb-no-prior", &FunctionRequest{
+		ID:        "req",
+		Method:    "GET",
+		Timestamp: time.Now(),
+	})
+	if err == nil {
+		t.Error("Expected error when fallback has no prior response")
+	}
+}
+
+// ============================================================================
+// Additional CacheWarmer Tests
+// ============================================================================
+
+func TestCacheWarmer_WarmAndGetStats(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+
+	warmer := NewCacheWarmer(cache, 2)
+
+	// Use a test server so the warmer can actually fetch
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`{"warmed": true}`))
+	}))
+	defer ts.Close()
+
+	warmer.Warm(&CacheWarmRequest{
+		URL: ts.URL + "/api/data",
+	})
+
+	// Give time for the worker to process
+	time.Sleep(200 * time.Millisecond)
+
+	stats := warmer.GetStats()
+	if stats["requested"] != 1 {
+		t.Errorf("Expected 1 requested, got %d", stats["requested"])
+	}
+	if stats["succeeded"] != 1 {
+		t.Errorf("Expected 1 succeeded, got %d", stats["succeeded"])
+	}
+	if stats["failed"] != 0 {
+		t.Errorf("Expected 0 failed, got %d", stats["failed"])
+	}
+}
+
+func TestCacheWarmer_WarmBatch(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+
+	warmer := NewCacheWarmer(cache, 4)
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte(`ok`))
+	}))
+	defer ts.Close()
+
+	requests := []*CacheWarmRequest{
+		{URL: ts.URL + "/a"},
+		{URL: ts.URL + "/b"},
+		{URL: ts.URL + "/c"},
+	}
+	warmer.WarmBatch(requests)
+
+	time.Sleep(300 * time.Millisecond)
+
+	stats := warmer.GetStats()
+	if stats["requested"] != 3 {
+		t.Errorf("Expected 3 requested, got %d", stats["requested"])
+	}
+	if stats["succeeded"] != 3 {
+		t.Errorf("Expected 3 succeeded, got %d", stats["succeeded"])
+	}
+}
+
+func TestCacheWarmer_WarmFailure(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+
+	warmer := NewCacheWarmer(cache, 1)
+
+	// Use an invalid URL to trigger failure
+	warmer.Warm(&CacheWarmRequest{
+		URL: "http://127.0.0.1:1/unreachable",
+	})
+
+	time.Sleep(200 * time.Millisecond)
+
+	stats := warmer.GetStats()
+	if stats["requested"] != 1 {
+		t.Errorf("Expected 1 requested, got %d", stats["requested"])
+	}
+	if stats["failed"] != 1 {
+		t.Errorf("Expected 1 failed, got %d", stats["failed"])
+	}
+}
+
+func TestCacheWarmer_DefaultWorkers(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	cache := NewCache(&CacheConfig{DefaultTTL: 5 * time.Minute}, store)
+
+	// workers <= 0 should default to 4
+	warmer := NewCacheWarmer(cache, 0)
+	if warmer == nil {
+		t.Fatal("NewCacheWarmer returned nil with 0 workers")
+	}
+	if warmer.workers != 4 {
+		t.Errorf("Expected 4 default workers, got %d", warmer.workers)
+	}
+}
+
+// ============================================================================
+// Additional MemoryCacheStore Tests
+// ============================================================================
+
+func TestMemoryCacheStore_Eviction(t *testing.T) {
+	// Small store: max 3 entries
+	store := NewMemoryCacheStore(1024*1024, 3)
+	ctx := context.Background()
+
+	for i := 0; i < 5; i++ {
+		key := fmt.Sprintf("evict-%d", i)
+		entry := &CacheEntry{
+			Key:        key,
+			Body:       []byte("data"),
+			ExpiresAt:  time.Now().Add(5 * time.Minute),
+			LastAccess: time.Now(),
+			Size:       4,
+		}
+		store.Set(ctx, key, entry)
+		time.Sleep(time.Millisecond) // Ensure different LastAccess
+	}
+
+	if store.Count() > 3 {
+		t.Errorf("Expected at most 3 entries, got %d", store.Count())
+	}
+}
+
+func TestMemoryCacheStore_SizeTracking(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	ctx := context.Background()
+
+	entry := &CacheEntry{
+		Key:       "size-test",
+		Body:      []byte("hello"),
+		ExpiresAt: time.Now().Add(5 * time.Minute),
+		Size:      5,
+	}
+	store.Set(ctx, "size-test", entry)
+
+	if store.Size() != 5 {
+		t.Errorf("Expected size 5, got %d", store.Size())
+	}
+
+	// Replace with larger entry
+	entry2 := &CacheEntry{
+		Key:       "size-test",
+		Body:      []byte("hello world"),
+		ExpiresAt: time.Now().Add(5 * time.Minute),
+		Size:      11,
+	}
+	store.Set(ctx, "size-test", entry2)
+
+	if store.Size() != 11 {
+		t.Errorf("Expected size 11 after replace, got %d", store.Size())
+	}
+
+	store.Delete(ctx, "size-test")
+	if store.Size() != 0 {
+		t.Errorf("Expected size 0 after delete, got %d", store.Size())
+	}
+}
+
+func TestMemoryCacheStore_GetNonexistent(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	ctx := context.Background()
+
+	entry, err := store.Get(ctx, "nonexistent")
+	if err != nil {
+		t.Fatalf("Get should not error for nonexistent key: %v", err)
+	}
+	if entry != nil {
+		t.Error("Expected nil entry for nonexistent key")
+	}
+}
+
+func TestMemoryCacheStore_DeleteNonexistent(t *testing.T) {
+	store := NewMemoryCacheStore(1024*1024, 100)
+	ctx := context.Background()
+
+	err := store.Delete(ctx, "nonexistent")
+	if err != nil {
+		t.Fatalf("Delete should not error for nonexistent key: %v", err)
+	}
+}
+
+// ============================================================================
+// Additional extractClientIP Tests
+// ============================================================================
+
+func TestExtractClientIP(t *testing.T) {
+	tests := []struct {
+		name     string
+		headers  map[string]string
+		remote   string
+		wantIP   string
+	}{
+		{
+			name:    "X-Forwarded-For",
+			headers: map[string]string{"X-Forwarded-For": "1.2.3.4, 5.6.7.8"},
+			remote:  "9.9.9.9:1234",
+			wantIP:  "1.2.3.4",
+		},
+		{
+			name:    "X-Real-IP",
+			headers: map[string]string{"X-Real-IP": "10.0.0.1"},
+			remote:  "9.9.9.9:1234",
+			wantIP:  "10.0.0.1",
+		},
+		{
+			name:    "CF-Connecting-IP",
+			headers: map[string]string{"CF-Connecting-IP": "172.16.0.1"},
+			remote:  "9.9.9.9:1234",
+			wantIP:  "172.16.0.1",
+		},
+		{
+			name:   "RemoteAddr",
+			remote: "192.168.1.1:8080",
+			wantIP: "192.168.1.1",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/", nil)
+			req.RemoteAddr = tt.remote
+			for k, v := range tt.headers {
+				req.Header.Set(k, v)
+			}
+			got := extractClientIP(req)
+			if got != tt.wantIP {
+				t.Errorf("extractClientIP: got %s, want %s", got, tt.wantIP)
+			}
+		})
 	}
 }
