@@ -2,6 +2,7 @@ package canary
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -810,6 +811,856 @@ func BenchmarkController_RecordRequest(b *testing.B) {
 
 	for i := 0; i < b.N; i++ {
 		controller.RecordRequest("test-service", "v1.1.0", 1000, false)
+	}
+}
+
+// =============================================================================
+// FlagManager tests
+// =============================================================================
+
+func TestFlagManager_CreateFlag(t *testing.T) {
+	fm := NewFlagManager()
+
+	tests := []struct {
+		name    string
+		flag    *FeatureFlag
+		wantErr bool
+	}{
+		{
+			name:    "valid flag",
+			flag:    &FeatureFlag{ID: "flag-1", Name: "test flag", Enabled: true, DefaultValue: "on"},
+			wantErr: false,
+		},
+		{
+			name:    "empty ID",
+			flag:    &FeatureFlag{ID: "", Name: "no id"},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := fm.CreateFlag(tt.flag)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("CreateFlag() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr {
+				if tt.flag.CreatedAt.IsZero() {
+					t.Error("CreatedAt should be set")
+				}
+				if tt.flag.UpdatedAt.IsZero() {
+					t.Error("UpdatedAt should be set")
+				}
+			}
+		})
+	}
+}
+
+func TestFlagManager_GetFlag(t *testing.T) {
+	fm := NewFlagManager()
+	fm.CreateFlag(&FeatureFlag{ID: "flag-1", Name: "test"})
+
+	tests := []struct {
+		name    string
+		flagID  string
+		wantErr bool
+	}{
+		{"existing flag", "flag-1", false},
+		{"nonexistent flag", "nope", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			flag, err := fm.GetFlag(tt.flagID)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("GetFlag() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr && flag.ID != tt.flagID {
+				t.Errorf("expected ID %s, got %s", tt.flagID, flag.ID)
+			}
+		})
+	}
+}
+
+func TestFlagManager_UpdateFlag(t *testing.T) {
+	fm := NewFlagManager()
+	fm.CreateFlag(&FeatureFlag{ID: "flag-1", Name: "original", Enabled: false})
+
+	err := fm.UpdateFlag("flag-1", func(f *FeatureFlag) {
+		f.Name = "updated"
+		f.Enabled = true
+	})
+	if err != nil {
+		t.Fatalf("UpdateFlag() error = %v", err)
+	}
+
+	flag, _ := fm.GetFlag("flag-1")
+	if flag.Name != "updated" {
+		t.Errorf("expected name 'updated', got %s", flag.Name)
+	}
+	if !flag.Enabled {
+		t.Error("expected flag to be enabled")
+	}
+
+	// Update nonexistent
+	err = fm.UpdateFlag("nope", func(f *FeatureFlag) {})
+	if err == nil {
+		t.Error("expected error for nonexistent flag")
+	}
+}
+
+func TestFlagManager_DeleteFlag(t *testing.T) {
+	fm := NewFlagManager()
+	fm.CreateFlag(&FeatureFlag{ID: "flag-1", Name: "test"})
+
+	err := fm.DeleteFlag("flag-1")
+	if err != nil {
+		t.Fatalf("DeleteFlag() error = %v", err)
+	}
+
+	_, err = fm.GetFlag("flag-1")
+	if err == nil {
+		t.Error("expected error after deletion")
+	}
+
+	// Delete nonexistent
+	err = fm.DeleteFlag("nope")
+	if err == nil {
+		t.Error("expected error for nonexistent flag")
+	}
+}
+
+func TestFlagManager_ListFlags(t *testing.T) {
+	fm := NewFlagManager()
+
+	flags := fm.ListFlags()
+	if len(flags) != 0 {
+		t.Errorf("expected 0 flags, got %d", len(flags))
+	}
+
+	for i := 0; i < 5; i++ {
+		fm.CreateFlag(&FeatureFlag{ID: fmt.Sprintf("flag-%d", i), Name: fmt.Sprintf("flag %d", i)})
+	}
+
+	flags = fm.ListFlags()
+	if len(flags) != 5 {
+		t.Errorf("expected 5 flags, got %d", len(flags))
+	}
+}
+
+func TestFlagManager_Evaluate(t *testing.T) {
+	fm := NewFlagManager()
+
+	t.Run("flag not found", func(t *testing.T) {
+		result := fm.Evaluate("nonexistent", &EvaluationContext{UserID: "user1"})
+		if result.Reason != "not_found" {
+			t.Errorf("expected reason 'not_found', got %s", result.Reason)
+		}
+		if result.Value != "" {
+			t.Errorf("expected empty value, got %s", result.Value)
+		}
+	})
+
+	t.Run("disabled flag returns default", func(t *testing.T) {
+		fm.CreateFlag(&FeatureFlag{
+			ID:           "disabled-flag",
+			Enabled:      false,
+			DefaultValue: "off",
+		})
+		result := fm.Evaluate("disabled-flag", &EvaluationContext{UserID: "user1"})
+		if result.Reason != "disabled" {
+			t.Errorf("expected reason 'disabled', got %s", result.Reason)
+		}
+		if result.Value != "off" {
+			t.Errorf("expected value 'off', got %s", result.Value)
+		}
+	})
+
+	t.Run("rule match eq", func(t *testing.T) {
+		fm.CreateFlag(&FeatureFlag{
+			ID:           "rule-flag",
+			Enabled:      true,
+			Percentage:   100,
+			DefaultValue: "default",
+			Rules: []FlagRule{
+				{Attribute: "role", Operator: "eq", Value: "admin", Variant: "admin-variant"},
+			},
+		})
+		result := fm.Evaluate("rule-flag", &EvaluationContext{
+			UserID:     "user1",
+			Attributes: map[string]string{"role": "admin"},
+		})
+		if result.Reason != "rule" {
+			t.Errorf("expected reason 'rule', got %s", result.Reason)
+		}
+		if result.Value != "admin-variant" {
+			t.Errorf("expected value 'admin-variant', got %s", result.Value)
+		}
+	})
+
+	t.Run("rule match neq", func(t *testing.T) {
+		fm.CreateFlag(&FeatureFlag{
+			ID:           "neq-flag",
+			Enabled:      true,
+			Percentage:   100,
+			DefaultValue: "default",
+			Rules: []FlagRule{
+				{Attribute: "env", Operator: "neq", Value: "prod", Variant: "nonprod"},
+			},
+		})
+		result := fm.Evaluate("neq-flag", &EvaluationContext{
+			UserID:     "user1",
+			Attributes: map[string]string{"env": "staging"},
+		})
+		if result.Reason != "rule" {
+			t.Errorf("expected reason 'rule', got %s", result.Reason)
+		}
+		if result.Value != "nonprod" {
+			t.Errorf("expected value 'nonprod', got %s", result.Value)
+		}
+	})
+
+	t.Run("rule match contains", func(t *testing.T) {
+		fm.CreateFlag(&FeatureFlag{
+			ID:           "contains-flag",
+			Enabled:      true,
+			Percentage:   100,
+			DefaultValue: "default",
+			Rules: []FlagRule{
+				{Attribute: "email", Operator: "contains", Value: "@company.com", Variant: "internal"},
+			},
+		})
+		result := fm.Evaluate("contains-flag", &EvaluationContext{
+			UserID:     "user1",
+			Attributes: map[string]string{"email": "user@company.com"},
+		})
+		if result.Reason != "rule" {
+			t.Errorf("expected reason 'rule', got %s", result.Reason)
+		}
+		if result.Value != "internal" {
+			t.Errorf("expected value 'internal', got %s", result.Value)
+		}
+	})
+
+	t.Run("rule no match - unknown operator", func(t *testing.T) {
+		fm.CreateFlag(&FeatureFlag{
+			ID:           "unknown-op-flag",
+			Enabled:      true,
+			Percentage:   100,
+			DefaultValue: "fallback",
+			Rules: []FlagRule{
+				{Attribute: "role", Operator: "regex", Value: ".*", Variant: "matched"},
+			},
+		})
+		result := fm.Evaluate("unknown-op-flag", &EvaluationContext{
+			UserID:     "user1",
+			Attributes: map[string]string{"role": "admin"},
+		})
+		if result.Reason == "rule" {
+			t.Error("should not match with unknown operator")
+		}
+	})
+
+	t.Run("rule no match - nil context", func(t *testing.T) {
+		fm.CreateFlag(&FeatureFlag{
+			ID:           "nil-ctx-flag",
+			Enabled:      true,
+			Percentage:   100,
+			DefaultValue: "fallback",
+			Rules: []FlagRule{
+				{Attribute: "role", Operator: "eq", Value: "admin", Variant: "matched"},
+			},
+		})
+		result := fm.Evaluate("nil-ctx-flag", &EvaluationContext{UserID: "user1"})
+		if result.Reason == "rule" {
+			t.Error("should not match with nil attributes")
+		}
+	})
+
+	t.Run("rule no match - missing attribute", func(t *testing.T) {
+		fm.CreateFlag(&FeatureFlag{
+			ID:           "missing-attr-flag",
+			Enabled:      true,
+			Percentage:   100,
+			DefaultValue: "fallback",
+			Rules: []FlagRule{
+				{Attribute: "role", Operator: "eq", Value: "admin", Variant: "matched"},
+			},
+		})
+		result := fm.Evaluate("missing-attr-flag", &EvaluationContext{
+			UserID:     "user1",
+			Attributes: map[string]string{"env": "prod"},
+		})
+		if result.Reason == "rule" {
+			t.Error("should not match with missing attribute")
+		}
+	})
+
+	t.Run("percentage rollout exclusion", func(t *testing.T) {
+		fm.CreateFlag(&FeatureFlag{
+			ID:           "pct-flag",
+			Enabled:      true,
+			Percentage:   0, // 0% rollout - excludes everyone
+			DefaultValue: "excluded",
+		})
+		result := fm.Evaluate("pct-flag", &EvaluationContext{UserID: "user1"})
+		if result.Reason != "percentage_excluded" {
+			t.Errorf("expected reason 'percentage_excluded', got %s", result.Reason)
+		}
+	})
+
+	t.Run("100 percent rollout returns default", func(t *testing.T) {
+		fm.CreateFlag(&FeatureFlag{
+			ID:           "full-flag",
+			Enabled:      true,
+			Percentage:   100,
+			DefaultValue: "on",
+		})
+		result := fm.Evaluate("full-flag", &EvaluationContext{UserID: "user1"})
+		if result.Reason != "percentage" {
+			t.Errorf("expected reason 'percentage', got %s", result.Reason)
+		}
+		if result.Value != "on" {
+			t.Errorf("expected value 'on', got %s", result.Value)
+		}
+	})
+
+	t.Run("variant selection", func(t *testing.T) {
+		fm.CreateFlag(&FeatureFlag{
+			ID:         "variant-flag",
+			Enabled:    true,
+			Percentage: 100,
+			Variants: []FlagVariant{
+				{Key: "control", Value: "v1", Weight: 50},
+				{Key: "treatment", Value: "v2", Weight: 50},
+			},
+		})
+
+		v1Count, v2Count := 0, 0
+		for i := 0; i < 1000; i++ {
+			result := fm.Evaluate("variant-flag", &EvaluationContext{
+				UserID: fmt.Sprintf("user-%d", i),
+			})
+			if result.Reason != "variant" {
+				t.Fatalf("expected reason 'variant', got %s", result.Reason)
+			}
+			if result.Value == "v1" {
+				v1Count++
+			} else if result.Value == "v2" {
+				v2Count++
+			}
+		}
+		if v1Count == 0 || v2Count == 0 {
+			t.Errorf("expected both variants selected, got v1=%d v2=%d", v1Count, v2Count)
+		}
+	})
+}
+
+func TestFlagManager_GetStats(t *testing.T) {
+	fm := NewFlagManager()
+	fm.CreateFlag(&FeatureFlag{ID: "f1", Enabled: true, Percentage: 100, DefaultValue: "on"})
+	fm.CreateFlag(&FeatureFlag{ID: "f2", Enabled: false, DefaultValue: "off"})
+
+	fm.Evaluate("f1", &EvaluationContext{UserID: "u1"})
+	fm.Evaluate("f2", &EvaluationContext{UserID: "u1"})
+	fm.Evaluate("nonexistent", &EvaluationContext{UserID: "u1"})
+
+	stats := fm.GetStats()
+	if stats["evaluations"] != 3 {
+		t.Errorf("expected 3 evaluations, got %d", stats["evaluations"])
+	}
+	if stats["enabled"] != 1 {
+		t.Errorf("expected 1 enabled, got %d", stats["enabled"])
+	}
+	if stats["disabled"] != 1 {
+		t.Errorf("expected 1 disabled, got %d", stats["disabled"])
+	}
+}
+
+func TestFlagManager_Evaluate_RuleMatchStats(t *testing.T) {
+	fm := NewFlagManager()
+	fm.CreateFlag(&FeatureFlag{
+		ID:         "rule-stats-flag",
+		Enabled:    true,
+		Percentage: 100,
+		Rules: []FlagRule{
+			{Attribute: "tier", Operator: "eq", Value: "premium", Variant: "premium-v"},
+		},
+	})
+
+	fm.Evaluate("rule-stats-flag", &EvaluationContext{
+		UserID:     "u1",
+		Attributes: map[string]string{"tier": "premium"},
+	})
+
+	stats := fm.GetStats()
+	if stats["rule_matches"] != 1 {
+		t.Errorf("expected 1 rule match, got %d", stats["rule_matches"])
+	}
+}
+
+// =============================================================================
+// ProgressiveDeliveryPlatform tests
+// =============================================================================
+
+func TestNewProgressiveDeliveryPlatform(t *testing.T) {
+	controller := NewController(nil)
+	platform := NewProgressiveDeliveryPlatform(controller)
+
+	if platform == nil {
+		t.Fatal("platform should not be nil")
+	}
+	if platform.FlagManager() == nil {
+		t.Error("flag manager should not be nil")
+	}
+}
+
+func TestProgressiveDeliveryPlatform_CreateRollout(t *testing.T) {
+	platform := NewProgressiveDeliveryPlatform(NewController(nil))
+	ctx := context.Background()
+
+	tests := []struct {
+		name    string
+		rollout *ProgressiveRollout
+		wantErr bool
+	}{
+		{
+			name:    "valid rollout",
+			rollout: &ProgressiveRollout{ID: "rollout-1", Strategy: StrategyCanary},
+			wantErr: false,
+		},
+		{
+			name:    "empty ID",
+			rollout: &ProgressiveRollout{ID: ""},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := platform.CreateRollout(ctx, tt.rollout)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("CreateRollout() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr {
+				if tt.rollout.Status != PhasePending {
+					t.Errorf("expected status pending, got %s", tt.rollout.Status)
+				}
+				if tt.rollout.StartTime.IsZero() {
+					t.Error("StartTime should be set")
+				}
+			}
+		})
+	}
+}
+
+func TestProgressiveDeliveryPlatform_GetRollout(t *testing.T) {
+	platform := NewProgressiveDeliveryPlatform(NewController(nil))
+	ctx := context.Background()
+
+	platform.CreateRollout(ctx, &ProgressiveRollout{ID: "rollout-1"})
+
+	tests := []struct {
+		name      string
+		rolloutID string
+		wantErr   bool
+	}{
+		{"existing", "rollout-1", false},
+		{"nonexistent", "nope", true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, err := platform.GetRollout(tt.rolloutID)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("GetRollout() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if !tt.wantErr && r.ID != tt.rolloutID {
+				t.Errorf("expected ID %s, got %s", tt.rolloutID, r.ID)
+			}
+		})
+	}
+}
+
+func TestProgressiveDeliveryPlatform_CompleteRollout(t *testing.T) {
+	platform := NewProgressiveDeliveryPlatform(NewController(nil))
+	ctx := context.Background()
+
+	tests := []struct {
+		name       string
+		success    bool
+		wantPhase  DeploymentPhase
+		wantActive int64
+	}{
+		{"success", true, PhaseCompleted, -1},
+		{"failure", false, PhaseFailed, -1},
+	}
+
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			id := fmt.Sprintf("rollout-%d", i)
+			platform.CreateRollout(ctx, &ProgressiveRollout{ID: id})
+
+			err := platform.CompleteRollout(id, tt.success)
+			if err != nil {
+				t.Fatalf("CompleteRollout() error = %v", err)
+			}
+
+			r, _ := platform.GetRollout(id)
+			if r.Status != tt.wantPhase {
+				t.Errorf("expected phase %s, got %s", tt.wantPhase, r.Status)
+			}
+			if r.EndTime == nil {
+				t.Error("EndTime should be set")
+			}
+		})
+	}
+
+	// Complete nonexistent
+	err := platform.CompleteRollout("nonexistent", true)
+	if err == nil {
+		t.Error("expected error for nonexistent rollout")
+	}
+}
+
+func TestProgressiveDeliveryPlatform_ListRollouts(t *testing.T) {
+	platform := NewProgressiveDeliveryPlatform(NewController(nil))
+	ctx := context.Background()
+
+	rollouts := platform.ListRollouts()
+	if len(rollouts) != 0 {
+		t.Errorf("expected 0 rollouts, got %d", len(rollouts))
+	}
+
+	for i := 0; i < 3; i++ {
+		platform.CreateRollout(ctx, &ProgressiveRollout{ID: fmt.Sprintf("r-%d", i)})
+	}
+
+	rollouts = platform.ListRollouts()
+	if len(rollouts) != 3 {
+		t.Errorf("expected 3 rollouts, got %d", len(rollouts))
+	}
+}
+
+func TestProgressiveDeliveryPlatform_GetStats(t *testing.T) {
+	platform := NewProgressiveDeliveryPlatform(NewController(nil))
+	ctx := context.Background()
+
+	platform.CreateRollout(ctx, &ProgressiveRollout{ID: "r-1"})
+	platform.CreateRollout(ctx, &ProgressiveRollout{ID: "r-2"})
+	platform.CreateRollout(ctx, &ProgressiveRollout{ID: "r-3"})
+
+	platform.CompleteRollout("r-1", true)
+	platform.CompleteRollout("r-2", false)
+
+	stats := platform.GetStats()
+	if stats["active_rollouts"] != 1 {
+		t.Errorf("expected 1 active rollout, got %d", stats["active_rollouts"])
+	}
+	if stats["completed_rollouts"] != 1 {
+		t.Errorf("expected 1 completed rollout, got %d", stats["completed_rollouts"])
+	}
+	if stats["failed_rollouts"] != 1 {
+		t.Errorf("expected 1 failed rollout, got %d", stats["failed_rollouts"])
+	}
+}
+
+// =============================================================================
+// ArgoRolloutsCompatibility tests
+// =============================================================================
+
+func TestToArgoRollout_Canary(t *testing.T) {
+	deployment := &Deployment{
+		Service:  "my-service",
+		Strategy: StrategyCanary,
+		Steps: []DeploymentStep{
+			{Weight: 25, Duration: 5 * time.Minute},
+			{Weight: 50, Duration: 10 * time.Minute},
+			{Weight: 100, Duration: 0},
+		},
+	}
+
+	argo := ToArgoRollout(deployment)
+
+	if argo.APIVersion != "argoproj.io/v1alpha1" {
+		t.Errorf("expected apiVersion argoproj.io/v1alpha1, got %s", argo.APIVersion)
+	}
+	if argo.Kind != "Rollout" {
+		t.Errorf("expected kind Rollout, got %s", argo.Kind)
+	}
+	if argo.Metadata["name"] != "my-service" {
+		t.Errorf("expected name my-service, got %s", argo.Metadata["name"])
+	}
+	if argo.Spec.Selector["app"] != "my-service" {
+		t.Errorf("expected selector app=my-service")
+	}
+	if argo.Spec.Strategy.Canary == nil {
+		t.Fatal("canary strategy should not be nil")
+	}
+	if argo.Spec.Strategy.BlueGreen != nil {
+		t.Error("blue-green strategy should be nil for canary")
+	}
+
+	// Steps: weight25, pause5m, weight50, pause10m, weight100 (no pause for 0 duration)
+	steps := argo.Spec.Strategy.Canary.Steps
+	if len(steps) != 5 {
+		t.Fatalf("expected 5 argo steps (3 weights + 2 pauses), got %d", len(steps))
+	}
+	if *steps[0].SetWeight != 25 {
+		t.Errorf("expected step 0 weight 25, got %d", *steps[0].SetWeight)
+	}
+	if steps[1].Pause == nil {
+		t.Fatal("expected step 1 to be a pause")
+	}
+	if *steps[2].SetWeight != 50 {
+		t.Errorf("expected step 2 weight 50, got %d", *steps[2].SetWeight)
+	}
+	if steps[3].Pause == nil {
+		t.Fatal("expected step 3 to be a pause")
+	}
+	if *steps[4].SetWeight != 100 {
+		t.Errorf("expected step 4 weight 100, got %d", *steps[4].SetWeight)
+	}
+}
+
+func TestToArgoRollout_BlueGreen(t *testing.T) {
+	deployment := &Deployment{
+		Service:  "bg-service",
+		Strategy: StrategyBlueGreen,
+	}
+
+	argo := ToArgoRollout(deployment)
+
+	if argo.Spec.Strategy.BlueGreen == nil {
+		t.Fatal("blue-green strategy should not be nil")
+	}
+	if argo.Spec.Strategy.Canary != nil {
+		t.Error("canary strategy should be nil for blue-green")
+	}
+
+	bg := argo.Spec.Strategy.BlueGreen
+	if bg.ActiveService != "bg-service-active" {
+		t.Errorf("expected active service 'bg-service-active', got %s", bg.ActiveService)
+	}
+	if bg.PreviewService != "bg-service-preview" {
+		t.Errorf("expected preview service 'bg-service-preview', got %s", bg.PreviewService)
+	}
+	if !bg.AutoPromotion {
+		t.Error("expected auto promotion to be true")
+	}
+}
+
+func TestToArgoRollout_UnknownStrategy(t *testing.T) {
+	deployment := &Deployment{
+		Service:  "rolling-service",
+		Strategy: StrategyRolling,
+	}
+
+	argo := ToArgoRollout(deployment)
+	if argo.Spec.Strategy.Canary != nil {
+		t.Error("canary should be nil for rolling strategy")
+	}
+	if argo.Spec.Strategy.BlueGreen != nil {
+		t.Error("blue-green should be nil for rolling strategy")
+	}
+}
+
+// =============================================================================
+// Additional BlueGreenController tests
+// =============================================================================
+
+func TestBlueGreenController_Switch_NotFound(t *testing.T) {
+	controller := NewBlueGreenController(nil)
+	err := controller.Switch("nonexistent")
+	if err == nil {
+		t.Error("expected error for nonexistent deployment")
+	}
+}
+
+func TestBlueGreenController_Switch_Stats(t *testing.T) {
+	controller := NewBlueGreenController(nil)
+
+	spec := &DeploymentSpec{
+		Service:  "test-bg",
+		Baseline: "v1",
+		Canary:   "v2",
+		Strategy: StrategyBlueGreen,
+	}
+
+	d, _ := controller.CreateDeployment(spec)
+	controller.Switch(d.ID)
+
+	stats := controller.GetStats()
+	if stats.SuccessfulRollouts.Load() != 1 {
+		t.Errorf("expected 1 successful rollout, got %d", stats.SuccessfulRollouts.Load())
+	}
+}
+
+// =============================================================================
+// Additional A/B test controller tests
+// =============================================================================
+
+func TestABTestController_SelectVariant_NotFound(t *testing.T) {
+	controller := NewABTestController(nil)
+	version := controller.SelectVariant("nonexistent", 42)
+	if version != "" {
+		t.Errorf("expected empty version, got %s", version)
+	}
+}
+
+func TestABTestController_RecordConversion_Nonexistent(t *testing.T) {
+	controller := NewABTestController(nil)
+	// Should not panic
+	controller.RecordConversion("nonexistent", "control")
+	controller.RecordImpression("nonexistent", "control")
+}
+
+func TestABTestController_RecordConversion_UnknownVariant(t *testing.T) {
+	controller := NewABTestController(nil)
+
+	variants := []ABVariant{
+		{Name: "control", Version: "v1", Weight: 100},
+	}
+	exp, _ := controller.CreateExperiment("svc", variants)
+
+	// Unknown variant should not panic
+	controller.RecordConversion(exp.ID, "unknown")
+	controller.RecordImpression(exp.ID, "unknown")
+
+	rates := controller.GetConversionRates(exp.ID)
+	if len(rates) != 0 {
+		t.Errorf("expected no rates for unknown variant, got %v", rates)
+	}
+}
+
+func TestABTestController_GetConversionRates_Nonexistent(t *testing.T) {
+	controller := NewABTestController(nil)
+	rates := controller.GetConversionRates("nonexistent")
+	if rates != nil {
+		t.Errorf("expected nil rates, got %v", rates)
+	}
+}
+
+func TestABTestController_GetConversionRates_ZeroImpressions(t *testing.T) {
+	controller := NewABTestController(nil)
+
+	variants := []ABVariant{
+		{Name: "control", Version: "v1", Weight: 50},
+		{Name: "treatment", Version: "v2", Weight: 50},
+	}
+	exp, _ := controller.CreateExperiment("svc", variants)
+
+	rates := controller.GetConversionRates(exp.ID)
+	if len(rates) != 0 {
+		t.Errorf("expected 0 rates with no impressions, got %v", rates)
+	}
+}
+
+// =============================================================================
+// Rollout completion flow tests
+// =============================================================================
+
+func TestController_CompleteDeployment_SuccessFlow(t *testing.T) {
+	controller := NewController(nil)
+
+	spec := &DeploymentSpec{
+		Service: "svc",
+		Canary:  "v2",
+		Steps:   []DeploymentStep{{Weight: 100, Duration: time.Millisecond}},
+	}
+
+	d, _ := controller.CreateDeployment(spec)
+	ctx := context.Background()
+	controller.StartDeployment(ctx, d.ID)
+
+	// Wait for auto-promote after step completion
+	time.Sleep(50 * time.Millisecond)
+
+	retrieved, _ := controller.GetDeployment(d.ID)
+	if retrieved.GetPhase() != PhaseCompleted {
+		t.Errorf("expected completed phase, got %s", retrieved.GetPhase())
+	}
+	if retrieved.GetTrafficWeight() != 100 {
+		t.Errorf("expected 100%% weight, got %d", retrieved.GetTrafficWeight())
+	}
+}
+
+func TestController_RollbackDeployment_NotFound(t *testing.T) {
+	controller := NewController(nil)
+	err := controller.RollbackDeployment("nonexistent", "reason")
+	if err == nil {
+		t.Error("expected error for nonexistent deployment")
+	}
+}
+
+func TestController_StartDeployment_NotFound(t *testing.T) {
+	controller := NewController(nil)
+	err := controller.StartDeployment(context.Background(), "nonexistent")
+	if err == nil {
+		t.Error("expected error for nonexistent deployment")
+	}
+}
+
+func TestController_PromoteDeployment_NotFound(t *testing.T) {
+	controller := NewController(nil)
+	err := controller.PromoteDeployment("nonexistent")
+	if err == nil {
+		t.Error("expected error for nonexistent deployment")
+	}
+}
+
+func TestController_PauseDeployment_NotProgressing(t *testing.T) {
+	controller := NewController(nil)
+	spec := &DeploymentSpec{Service: "svc", Canary: "v2"}
+	d, _ := controller.CreateDeployment(spec)
+
+	// Pause without starting should fail
+	err := controller.PauseDeployment(d.ID)
+	if err == nil {
+		t.Error("expected error pausing non-progressing deployment")
+	}
+}
+
+func TestController_GetAnalysisHistory(t *testing.T) {
+	controller := NewController(nil)
+	spec := &DeploymentSpec{
+		Service:  "svc",
+		Baseline: "v1",
+		Canary:   "v2",
+	}
+	d, _ := controller.CreateDeployment(spec)
+
+	history := d.GetAnalysisHistory()
+	if len(history) != 0 {
+		t.Errorf("expected 0 analysis history, got %d", len(history))
+	}
+}
+
+func TestController_StartStop(t *testing.T) {
+	controller := NewController(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	err := controller.Start(ctx)
+	if err != nil {
+		t.Fatalf("Start() error = %v", err)
+	}
+
+	// Double start should fail
+	err = controller.Start(ctx)
+	if err == nil {
+		t.Error("expected error on double start")
+	}
+
+	err = controller.Stop()
+	if err != nil {
+		t.Fatalf("Stop() error = %v", err)
+	}
+
+	// Double stop should fail
+	err = controller.Stop()
+	if err == nil {
+		t.Error("expected error on double stop")
 	}
 }
 
