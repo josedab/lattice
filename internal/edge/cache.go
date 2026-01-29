@@ -512,7 +512,10 @@ func (c *Cache) serveFromCache(w http.ResponseWriter, entry *CacheEntry) {
 	if entry.Compressed {
 		reader, err := gzip.NewReader(bytes.NewReader(entry.Body))
 		if err == nil {
-			body, _ = io.ReadAll(io.LimitReader(reader, 10*1024*1024)) // 10MB limit
+			decompressed, readErr := io.ReadAll(io.LimitReader(reader, 10*1024*1024)) // 10MB limit
+			if readErr == nil {
+				body = decompressed
+			}
 			reader.Close()
 		}
 	}
