@@ -38,18 +38,18 @@ type RuntimeConfig struct {
 
 // EdgeFunction represents a deployable edge function.
 type EdgeFunction struct {
-	ID          string                 `json:"id"`
-	Name        string                 `json:"name"`
-	Runtime     FunctionRuntimeType    `json:"runtime"`
-	Code        string                 `json:"code"`
-	Handler     string                 `json:"handler"`
-	Triggers    []FunctionTrigger      `json:"triggers"`
-	Config      FunctionConfig         `json:"config"`
-	Metadata    map[string]string      `json:"metadata"`
-	CreatedAt   time.Time              `json:"created_at"`
-	UpdatedAt   time.Time              `json:"updated_at"`
-	Version     int                    `json:"version"`
-	State       FunctionState          `json:"state"`
+	ID          string              `json:"id"`
+	Name        string              `json:"name"`
+	Runtime     FunctionRuntimeType `json:"runtime"`
+	Code        string              `json:"code"`
+	Handler     string              `json:"handler"`
+	Triggers    []FunctionTrigger   `json:"triggers"`
+	Config      FunctionConfig      `json:"config"`
+	Metadata    map[string]string   `json:"metadata"`
+	CreatedAt   time.Time           `json:"created_at"`
+	UpdatedAt   time.Time           `json:"updated_at"`
+	Version     int                 `json:"version"`
+	State       FunctionState       `json:"state"`
 	invocations atomic.Int64
 	errors      atomic.Int64
 	totalTime   atomic.Int64
@@ -199,13 +199,13 @@ type executionResult struct {
 
 // FunctionMetrics tracks function execution metrics.
 type FunctionMetrics struct {
-	mu               sync.RWMutex
-	invocations      map[string]int64
-	errors           map[string]int64
-	durations        map[string][]time.Duration
-	coldStarts       map[string]int64
-	concurrentExecs  atomic.Int32
-	memoryUsage      atomic.Int64
+	mu              sync.RWMutex
+	invocations     map[string]int64
+	errors          map[string]int64
+	durations       map[string][]time.Duration
+	coldStarts      map[string]int64
+	concurrentExecs atomic.Int32
+	memoryUsage     atomic.Int64
 }
 
 // NewFunctionRuntime creates a new edge function runtime.
@@ -708,20 +708,20 @@ func sortDurations(durations []time.Duration) {
 
 // FunctionChain enables function composition.
 type FunctionChain struct {
-	ID       string              `json:"id"`
-	Name     string              `json:"name"`
-	Steps    []ChainStep         `json:"steps"`
-	OnError  ChainErrorBehavior  `json:"on_error"`
-	Metadata map[string]string   `json:"metadata"`
+	ID       string             `json:"id"`
+	Name     string             `json:"name"`
+	Steps    []ChainStep        `json:"steps"`
+	OnError  ChainErrorBehavior `json:"on_error"`
+	Metadata map[string]string  `json:"metadata"`
 }
 
 // ChainStep represents a step in a function chain.
 type ChainStep struct {
-	FunctionID    string            `json:"function_id"`
-	Transform     *TransformConfig  `json:"transform,omitempty"`
-	Condition     string            `json:"condition,omitempty"`
-	Parallel      []string          `json:"parallel,omitempty"`
-	RetryPolicy   *RetryPolicy      `json:"retry_policy,omitempty"`
+	FunctionID  string           `json:"function_id"`
+	Transform   *TransformConfig `json:"transform,omitempty"`
+	Condition   string           `json:"condition,omitempty"`
+	Parallel    []string         `json:"parallel,omitempty"`
+	RetryPolicy *RetryPolicy     `json:"retry_policy,omitempty"`
 }
 
 // TransformConfig configures request/response transformation.
@@ -733,10 +733,10 @@ type TransformConfig struct {
 
 // RetryPolicy defines retry behavior.
 type RetryPolicy struct {
-	MaxRetries  int           `json:"max_retries"`
-	Backoff     time.Duration `json:"backoff"`
-	MaxBackoff  time.Duration `json:"max_backoff"`
-	RetryOn     []int         `json:"retry_on"`
+	MaxRetries int           `json:"max_retries"`
+	Backoff    time.Duration `json:"backoff"`
+	MaxBackoff time.Duration `json:"max_backoff"`
+	RetryOn    []int         `json:"retry_on"`
 }
 
 // ChainErrorBehavior defines error handling in chains.
@@ -969,7 +969,10 @@ func mergeResponses(responses []*FunctionResponse) *FunctionResponse {
 	}
 
 	if len(bodies) > 0 {
-		merged.Body, _ = json.Marshal(bodies)
+		marshaled, err := json.Marshal(bodies)
+		if err == nil {
+			merged.Body = marshaled
+		}
 	}
 
 	return merged
@@ -1174,7 +1177,7 @@ func (e *JSExecutor) CPUUsage() float64 { return 0.0 }
 // Note: This is a simplified implementation. For production use,
 // integrate with wazero (pure Go WebAssembly runtime).
 type WasmExecutor struct {
-	fn          *EdgeFunction
+	fn           *EdgeFunction
 	instantiated bool
 	memoryUsed   int64
 	environment  map[string]string
@@ -1360,7 +1363,7 @@ func (e *NativeExecutor) Execute(ctx context.Context, req *FunctionRequest) (*Fu
 	}, nil
 }
 
-func (e *NativeExecutor) Warmup(ctx context.Context) error  { return nil }
+func (e *NativeExecutor) Warmup(ctx context.Context) error   { return nil }
 func (e *NativeExecutor) Shutdown(ctx context.Context) error { return nil }
 func (e *NativeExecutor) MemoryUsage() int64                 { return 0 }
 func (e *NativeExecutor) CPUUsage() float64                  { return 0 }
@@ -1372,9 +1375,9 @@ type RequestTransformer struct {
 
 // TransformRule defines a transformation rule.
 type TransformRule struct {
-	Match     TransformMatch  `json:"match"`
-	Actions   []TransformAction `json:"actions"`
-	Priority  int             `json:"priority"`
+	Match    TransformMatch    `json:"match"`
+	Actions  []TransformAction `json:"actions"`
+	Priority int               `json:"priority"`
 }
 
 // TransformMatch defines what requests to transform.
