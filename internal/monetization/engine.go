@@ -24,68 +24,68 @@ const (
 
 // Plan defines an API usage plan.
 type Plan struct {
-	ID             string        `json:"id"`
-	Name           string        `json:"name"`
-	Tier           PlanTier      `json:"tier"`
-	RateLimit      int           `json:"rate_limit"`      // requests per second
-	DailyQuota     int64         `json:"daily_quota"`     // requests per day
-	MonthlyQuota   int64         `json:"monthly_quota"`   // requests per month
-	PricePerRequest float64      `json:"price_per_request,omitempty"`
-	MonthlyPrice   float64       `json:"monthly_price"`
-	Features       []string      `json:"features,omitempty"`
-	CreatedAt      time.Time     `json:"created_at"`
+	ID              string    `json:"id"`
+	Name            string    `json:"name"`
+	Tier            PlanTier  `json:"tier"`
+	RateLimit       int       `json:"rate_limit"`    // requests per second
+	DailyQuota      int64     `json:"daily_quota"`   // requests per day
+	MonthlyQuota    int64     `json:"monthly_quota"` // requests per month
+	PricePerRequest float64   `json:"price_per_request,omitempty"`
+	MonthlyPrice    float64   `json:"monthly_price"`
+	Features        []string  `json:"features,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // APIKey represents an API key for authentication and billing.
 type APIKey struct {
-	ID          string            `json:"id"`
-	Key         string            `json:"key"`
-	HashedKey   string            `json:"hashed_key"`
-	Name        string            `json:"name"`
-	OwnerID     string            `json:"owner_id"`
-	PlanID      string            `json:"plan_id"`
-	Scopes      []string          `json:"scopes,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
-	RateLimit   int               `json:"rate_limit"`
-	Active      bool              `json:"active"`
-	ExpiresAt   *time.Time        `json:"expires_at,omitempty"`
-	CreatedAt   time.Time         `json:"created_at"`
-	LastUsedAt  time.Time         `json:"last_used_at"`
+	ID         string            `json:"id"`
+	Key        string            `json:"key"`
+	HashedKey  string            `json:"hashed_key"`
+	Name       string            `json:"name"`
+	OwnerID    string            `json:"owner_id"`
+	PlanID     string            `json:"plan_id"`
+	Scopes     []string          `json:"scopes,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitempty"`
+	RateLimit  int               `json:"rate_limit"`
+	Active     bool              `json:"active"`
+	ExpiresAt  *time.Time        `json:"expires_at,omitempty"`
+	CreatedAt  time.Time         `json:"created_at"`
+	LastUsedAt time.Time         `json:"last_used_at"`
 }
 
 // UsageRecord tracks API usage for billing.
 type UsageRecord struct {
-	APIKeyID    string    `json:"api_key_id"`
-	Endpoint    string    `json:"endpoint"`
-	Method      string    `json:"method"`
-	StatusCode  int       `json:"status_code"`
-	Latency     time.Duration `json:"latency"`
-	RequestSize int64     `json:"request_size"`
-	ResponseSize int64    `json:"response_size"`
-	Timestamp   time.Time `json:"timestamp"`
+	APIKeyID     string        `json:"api_key_id"`
+	Endpoint     string        `json:"endpoint"`
+	Method       string        `json:"method"`
+	StatusCode   int           `json:"status_code"`
+	Latency      time.Duration `json:"latency"`
+	RequestSize  int64         `json:"request_size"`
+	ResponseSize int64         `json:"response_size"`
+	Timestamp    time.Time     `json:"timestamp"`
 }
 
 // UsageSummary aggregates usage for a billing period.
 type UsageSummary struct {
-	APIKeyID       string    `json:"api_key_id"`
-	OwnerID        string    `json:"owner_id"`
-	PeriodStart    time.Time `json:"period_start"`
-	PeriodEnd      time.Time `json:"period_end"`
-	TotalRequests  int64     `json:"total_requests"`
-	TotalErrors    int64     `json:"total_errors"`
-	TotalBytesIn   int64     `json:"total_bytes_in"`
-	TotalBytesOut  int64     `json:"total_bytes_out"`
-	AvgLatency     time.Duration `json:"avg_latency"`
-	EstimatedCost  float64   `json:"estimated_cost"`
+	APIKeyID      string        `json:"api_key_id"`
+	OwnerID       string        `json:"owner_id"`
+	PeriodStart   time.Time     `json:"period_start"`
+	PeriodEnd     time.Time     `json:"period_end"`
+	TotalRequests int64         `json:"total_requests"`
+	TotalErrors   int64         `json:"total_errors"`
+	TotalBytesIn  int64         `json:"total_bytes_in"`
+	TotalBytesOut int64         `json:"total_bytes_out"`
+	AvgLatency    time.Duration `json:"avg_latency"`
+	EstimatedCost float64       `json:"estimated_cost"`
 }
 
 // BillingWebhook represents a webhook for billing events.
 type BillingWebhook struct {
-	ID       string   `json:"id"`
-	URL      string   `json:"url"`
-	Secret   string   `json:"secret"`
-	Events   []string `json:"events"` // quota_exceeded, usage_threshold, billing_cycle
-	Active   bool     `json:"active"`
+	ID     string   `json:"id"`
+	URL    string   `json:"url"`
+	Secret string   `json:"secret"`
+	Events []string `json:"events"` // quota_exceeded, usage_threshold, billing_cycle
+	Active bool     `json:"active"`
 }
 
 // BillingEvent represents an event sent to billing webhooks.
@@ -124,23 +124,23 @@ func DefaultEngineConfig() *EngineConfig {
 
 // Engine is the API monetization engine.
 type Engine struct {
-	config    *EngineConfig
-	plans     sync.Map // planID -> *Plan
-	keys      sync.Map // hashedKey -> *APIKey
-	keysByID  sync.Map // keyID -> *APIKey
-	usage     *UsageMeter
-	webhooks  sync.Map // webhookID -> *BillingWebhook
-	stats     *MonetizationStats
-	mu        sync.RWMutex
+	config   *EngineConfig
+	plans    sync.Map // planID -> *Plan
+	keys     sync.Map // hashedKey -> *APIKey
+	keysByID sync.Map // keyID -> *APIKey
+	usage    *UsageMeter
+	webhooks sync.Map // webhookID -> *BillingWebhook
+	stats    *MonetizationStats
+	mu       sync.RWMutex
 }
 
 // MonetizationStats tracks monetization statistics.
 type MonetizationStats struct {
-	ActiveKeys      atomic.Int64
-	TotalRequests   atomic.Int64
-	TotalRevenue    atomic.Int64 // in microcents for precision
-	QuotaExceeded   atomic.Int64
-	WebhooksSent    atomic.Int64
+	ActiveKeys    atomic.Int64
+	TotalRequests atomic.Int64
+	TotalRevenue  atomic.Int64 // in microcents for precision
+	QuotaExceeded atomic.Int64
+	WebhooksSent  atomic.Int64
 }
 
 // NewEngine creates a new monetization engine.
@@ -325,11 +325,11 @@ func (e *Engine) RemoveWebhook(webhookID string) error {
 // GetStats returns monetization statistics.
 func (e *Engine) GetStats() map[string]int64 {
 	return map[string]int64{
-		"active_keys":     e.stats.ActiveKeys.Load(),
-		"total_requests":  e.stats.TotalRequests.Load(),
-		"total_revenue":   e.stats.TotalRevenue.Load(),
-		"quota_exceeded":  e.stats.QuotaExceeded.Load(),
-		"webhooks_sent":   e.stats.WebhooksSent.Load(),
+		"active_keys":    e.stats.ActiveKeys.Load(),
+		"total_requests": e.stats.TotalRequests.Load(),
+		"total_revenue":  e.stats.TotalRevenue.Load(),
+		"quota_exceeded": e.stats.QuotaExceeded.Load(),
+		"webhooks_sent":  e.stats.WebhooksSent.Load(),
 	}
 }
 
@@ -350,8 +350,7 @@ func (e *Engine) sendWebhookEvent(eventType string, key *APIKey, data any) {
 		for _, evt := range webhook.Events {
 			if evt == eventType || evt == "*" {
 				e.stats.WebhooksSent.Add(1)
-				// In production, send HTTP POST to webhook.URL
-				_ = event
+				_ = event //nolint:errcheck // webhook delivery is a stub; no-op in current implementation
 				break
 			}
 		}
@@ -372,11 +371,11 @@ type UsageMeter struct {
 }
 
 type dailyCounter struct {
-	date    string
-	count   atomic.Int64
-	errors  atomic.Int64
-	bytesIn atomic.Int64
-	bytesOut atomic.Int64
+	date       string
+	count      atomic.Int64
+	errors     atomic.Int64
+	bytesIn    atomic.Int64
+	bytesOut   atomic.Int64
 	latencySum atomic.Int64
 }
 
