@@ -43,15 +43,15 @@ type SpanEvent struct {
 // It defers sampling decisions until a trace is complete (or timeout),
 // allowing decisions based on the full trace context.
 type TailSampler struct {
-	config     *SamplingConfig
-	pending    map[string]*pendingTrace
-	mu         sync.Mutex
+	config  *SamplingConfig
+	pending map[string]*pendingTrace
+	mu      sync.Mutex
 }
 
 type pendingTrace struct {
-	spans     []*Span
-	firstSeen time.Time
-	hasError  bool
+	spans       []*Span
+	firstSeen   time.Time
+	hasError    bool
 	maxDuration time.Duration
 }
 
@@ -155,10 +155,10 @@ type SpanBatch struct {
 
 // CostAwareBatcher batches spans while respecting cost budgets.
 type CostAwareBatcher struct {
-	config     *BatchConfig
-	buffer     []*Span
-	bufferSize int
-	mu         sync.Mutex
+	config        *BatchConfig
+	buffer        []*Span
+	bufferSize    int
+	mu            sync.Mutex
 	spansThisHour int64
 	bytesThisHour int64
 	hourStart     time.Time
@@ -265,9 +265,9 @@ func estimateSpanSize(span *Span) int {
 
 // Pipeline manages the processing pipeline.
 type Pipeline struct {
-	workers  int
-	queue    chan *Span
-	stopCh   chan struct{}
+	workers int
+	queue   chan *Span
+	stopCh  chan struct{}
 }
 
 // NewPipeline creates a new processing pipeline.
@@ -299,7 +299,7 @@ func (e *StdoutExporter) Name() string { return "stdout" }
 // Export exports a batch of spans to stdout.
 func (e *StdoutExporter) Export(_ context.Context, batch *SpanBatch) error {
 	for _, span := range batch.Spans {
-		_ = span // In production, would write to stdout
+		_ = span //nolint:errcheck // stub exporter - no-op by design
 	}
 	return nil
 }
