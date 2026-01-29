@@ -287,12 +287,12 @@ type PolicyRequest struct {
 
 // PolicyResult represents a policy decision.
 type PolicyResult struct {
-	Action    PolicyAction `json:"action"`
-	PolicyID  string       `json:"policy_id,omitempty"`
-	Reason    string       `json:"reason,omitempty"`
-	Cached    bool         `json:"cached"`
+	Action    PolicyAction  `json:"action"`
+	PolicyID  string        `json:"policy_id,omitempty"`
+	Reason    string        `json:"reason,omitempty"`
+	Cached    bool          `json:"cached"`
 	EvalTime  time.Duration `json:"eval_time"`
-	Timestamp time.Time    `json:"timestamp"`
+	Timestamp time.Time     `json:"timestamp"`
 }
 
 type policyResult struct {
@@ -302,12 +302,12 @@ type policyResult struct {
 
 // PolicyStats tracks policy engine statistics.
 type PolicyStats struct {
-	Evaluations    atomic.Int64
-	Allowed        atomic.Int64
-	Denied         atomic.Int64
-	CacheHits      atomic.Int64
-	CacheMisses    atomic.Int64
-	AvgEvalTime    atomic.Int64
+	Evaluations atomic.Int64
+	Allowed     atomic.Int64
+	Denied      atomic.Int64
+	CacheHits   atomic.Int64
+	CacheMisses atomic.Int64
+	AvgEvalTime atomic.Int64
 }
 
 // NewPolicyEngine creates a new policy engine.
@@ -814,13 +814,13 @@ type AuditEntry struct {
 
 // AuditFilter filters audit queries.
 type AuditFilter struct {
-	StartTime   time.Time
-	EndTime     time.Time
-	Actions     []string
-	SourceIPs   []string
-	Paths       []string
-	Limit       int
-	Offset      int
+	StartTime time.Time
+	EndTime   time.Time
+	Actions   []string
+	SourceIPs []string
+	Paths     []string
+	Limit     int
+	Offset    int
 }
 
 // InMemoryAuditLogger is an in-memory audit logger.
@@ -953,12 +953,12 @@ func (l *InMemoryAuditLogger) GetAll() []*AuditEntry {
 
 // SecurityFilter is an HTTP filter that enforces security policies.
 type SecurityFilter struct {
-	identity  IdentityProvider
-	policy    *PolicyEngine
-	jwt       *JWTValidator
-	audit     AuditLogger
-	config    *SecurityFilterConfig
-	stats     *SecurityFilterStats
+	identity IdentityProvider
+	policy   *PolicyEngine
+	jwt      *JWTValidator
+	audit    AuditLogger
+	config   *SecurityFilterConfig
+	stats    *SecurityFilterStats
 }
 
 // SecurityFilterConfig configures the security filter.
@@ -984,12 +984,12 @@ type SecurityFilterConfig struct {
 
 // SecurityFilterStats tracks security filter statistics.
 type SecurityFilterStats struct {
-	Requests          atomic.Int64
-	Allowed           atomic.Int64
-	Denied            atomic.Int64
-	MTLSFailures      atomic.Int64
-	JWTFailures       atomic.Int64
-	PolicyDenials     atomic.Int64
+	Requests      atomic.Int64
+	Allowed       atomic.Int64
+	Denied        atomic.Int64
+	MTLSFailures  atomic.Int64
+	JWTFailures   atomic.Int64
+	PolicyDenials atomic.Int64
 }
 
 // NewSecurityFilter creates a new security filter.
@@ -1062,7 +1062,12 @@ func (f *SecurityFilter) OnRequest(ctx context.Context, req *http.Request) (*htt
 	if f.config.EnablePolicy && f.policy != nil {
 		var sourceIdentity *Identity
 		if f.identity != nil {
-			sourceIdentity, _ = f.identity.GetIdentity(ctx)
+			var identityErr error
+			sourceIdentity, identityErr = f.identity.GetIdentity(ctx)
+			if identityErr != nil {
+				// Identity lookup failed; proceed with nil identity for policy evaluation
+				sourceIdentity = nil
+			}
 		}
 
 		policyReq := &PolicyRequest{
@@ -1100,12 +1105,12 @@ func (f *SecurityFilter) OnResponse(ctx context.Context, resp *http.Response) er
 // GetStats returns filter statistics.
 func (f *SecurityFilter) GetStats() map[string]int64 {
 	return map[string]int64{
-		"requests":        f.stats.Requests.Load(),
-		"allowed":         f.stats.Allowed.Load(),
-		"denied":          f.stats.Denied.Load(),
-		"mtls_failures":   f.stats.MTLSFailures.Load(),
-		"jwt_failures":    f.stats.JWTFailures.Load(),
-		"policy_denials":  f.stats.PolicyDenials.Load(),
+		"requests":       f.stats.Requests.Load(),
+		"allowed":        f.stats.Allowed.Load(),
+		"denied":         f.stats.Denied.Load(),
+		"mtls_failures":  f.stats.MTLSFailures.Load(),
+		"jwt_failures":   f.stats.JWTFailures.Load(),
+		"policy_denials": f.stats.PolicyDenials.Load(),
 	}
 }
 
@@ -1146,7 +1151,7 @@ type WAFRule struct {
 	Category    string         `json:"category"` // sqli, xss, path_traversal, cmd_injection
 	Pattern     *regexp.Regexp `json:"-"`
 	PatternStr  string         `json:"pattern"`
-	Target      string         `json:"target"` // path, query, body, header
+	Target      string         `json:"target"`   // path, query, body, header
 	Severity    string         `json:"severity"` // low, medium, high, critical
 	Action      string         `json:"action"`   // block, log
 }
@@ -1164,12 +1169,12 @@ type WAFStats struct {
 
 // WAFMatch represents a WAF rule match.
 type WAFMatch struct {
-	RuleID    string `json:"rule_id"`
-	RuleName  string `json:"rule_name"`
-	Category  string `json:"category"`
-	Severity  string `json:"severity"`
-	Target    string `json:"target"`
-	Value     string `json:"value"`
+	RuleID    string    `json:"rule_id"`
+	RuleName  string    `json:"rule_name"`
+	Category  string    `json:"category"`
+	Severity  string    `json:"severity"`
+	Target    string    `json:"target"`
+	Value     string    `json:"value"`
 	Timestamp time.Time `json:"timestamp"`
 }
 
@@ -1177,12 +1182,12 @@ type WAFMatch struct {
 func NewWAFEngine(config *WAFConfig) *WAFEngine {
 	if config == nil {
 		config = &WAFConfig{
-			Enabled:      true,
-			Mode:         "prevent",
-			EnableSQLi:   true,
-			EnableXSS:    true,
+			Enabled:        true,
+			Mode:           "prevent",
+			EnableSQLi:     true,
+			EnableXSS:      true,
 			EnablePathTrav: true,
-			MaxBodySize:  1024 * 1024, // 1MB
+			MaxBodySize:    1024 * 1024, // 1MB
 		}
 	}
 
@@ -1315,14 +1320,14 @@ func defaultSQLiRules() []*WAFRule {
 	var rules []*WAFRule
 	for i, p := range patterns {
 		rules = append(rules, &WAFRule{
-			ID:          fmt.Sprintf("sqli-%d", i+1),
-			Name:        fmt.Sprintf("SQL Injection Pattern %d", i+1),
-			Category:    "sqli",
-			Pattern:     regexp.MustCompile(p),
-			PatternStr:  p,
-			Target:      "all",
-			Severity:    "high",
-			Action:      "block",
+			ID:         fmt.Sprintf("sqli-%d", i+1),
+			Name:       fmt.Sprintf("SQL Injection Pattern %d", i+1),
+			Category:   "sqli",
+			Pattern:    regexp.MustCompile(p),
+			PatternStr: p,
+			Target:     "all",
+			Severity:   "high",
+			Action:     "block",
 		})
 	}
 	return rules
@@ -1340,14 +1345,14 @@ func defaultXSSRules() []*WAFRule {
 	var rules []*WAFRule
 	for i, p := range patterns {
 		rules = append(rules, &WAFRule{
-			ID:          fmt.Sprintf("xss-%d", i+1),
-			Name:        fmt.Sprintf("XSS Pattern %d", i+1),
-			Category:    "xss",
-			Pattern:     regexp.MustCompile(p),
-			PatternStr:  p,
-			Target:      "all",
-			Severity:    "high",
-			Action:      "block",
+			ID:         fmt.Sprintf("xss-%d", i+1),
+			Name:       fmt.Sprintf("XSS Pattern %d", i+1),
+			Category:   "xss",
+			Pattern:    regexp.MustCompile(p),
+			PatternStr: p,
+			Target:     "all",
+			Severity:   "high",
+			Action:     "block",
 		})
 	}
 	return rules
@@ -1364,14 +1369,14 @@ func defaultPathTraversalRules() []*WAFRule {
 	for i, p := range patterns {
 		// Use "all" target to check path, query, and body for path traversal attacks
 		rules = append(rules, &WAFRule{
-			ID:          fmt.Sprintf("path-trav-%d", i+1),
-			Name:        fmt.Sprintf("Path Traversal Pattern %d", i+1),
-			Category:    "path_traversal",
-			Pattern:     regexp.MustCompile(p),
-			PatternStr:  p,
-			Target:      "all",
-			Severity:    "high",
-			Action:      "block",
+			ID:         fmt.Sprintf("path-trav-%d", i+1),
+			Name:       fmt.Sprintf("Path Traversal Pattern %d", i+1),
+			Category:   "path_traversal",
+			Pattern:    regexp.MustCompile(p),
+			PatternStr: p,
+			Target:     "all",
+			Severity:   "high",
+			Action:     "block",
 		})
 	}
 	return rules
@@ -1386,14 +1391,14 @@ func defaultCmdInjectionRules() []*WAFRule {
 	var rules []*WAFRule
 	for i, p := range patterns {
 		rules = append(rules, &WAFRule{
-			ID:          fmt.Sprintf("cmd-inj-%d", i+1),
-			Name:        fmt.Sprintf("Command Injection Pattern %d", i+1),
-			Category:    "cmd_injection",
-			Pattern:     regexp.MustCompile(p),
-			PatternStr:  p,
-			Target:      "all",
-			Severity:    "critical",
-			Action:      "block",
+			ID:         fmt.Sprintf("cmd-inj-%d", i+1),
+			Name:       fmt.Sprintf("Command Injection Pattern %d", i+1),
+			Category:   "cmd_injection",
+			Pattern:    regexp.MustCompile(p),
+			PatternStr: p,
+			Target:     "all",
+			Severity:   "critical",
+			Action:     "block",
 		})
 	}
 	return rules
