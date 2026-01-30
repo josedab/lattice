@@ -78,26 +78,26 @@ type ConfigState struct {
 
 // DriftReport contains drift detection results.
 type DriftReport struct {
-	ID           string          `json:"id"`
-	Timestamp    time.Time       `json:"timestamp"`
-	HasDrift     bool            `json:"has_drift"`
-	DriftScore   float64         `json:"drift_score"`
-	Diffs        []*ConfigDiff   `json:"diffs"`
-	DesiredHash  string          `json:"desired_hash"`
-	ActualHash   string          `json:"actual_hash"`
-	Remediated   bool            `json:"remediated,omitempty"`
-	RemediatedAt *time.Time      `json:"remediated_at,omitempty"`
+	ID           string                 `json:"id"`
+	Timestamp    time.Time              `json:"timestamp"`
+	HasDrift     bool                   `json:"has_drift"`
+	DriftScore   float64                `json:"drift_score"`
+	Diffs        []*ConfigDiff          `json:"diffs"`
+	DesiredHash  string                 `json:"desired_hash"`
+	ActualHash   string                 `json:"actual_hash"`
+	Remediated   bool                   `json:"remediated,omitempty"`
+	RemediatedAt *time.Time             `json:"remediated_at,omitempty"`
 	Metadata     map[string]interface{} `json:"metadata,omitempty"`
 }
 
 // ConfigDiff represents a single configuration difference.
 type ConfigDiff struct {
-	Path         string      `json:"path"`
-	Type         DiffType    `json:"type"`
-	DesiredValue interface{} `json:"desired_value,omitempty"`
-	ActualValue  interface{} `json:"actual_value,omitempty"`
+	Path         string       `json:"path"`
+	Type         DiffType     `json:"type"`
+	DesiredValue interface{}  `json:"desired_value,omitempty"`
+	ActualValue  interface{}  `json:"actual_value,omitempty"`
 	Severity     DiffSeverity `json:"severity"`
-	Message      string      `json:"message,omitempty"`
+	Message      string       `json:"message,omitempty"`
 }
 
 // DiffType categorizes differences.
@@ -601,7 +601,7 @@ func (d *DriftDetector) detectionLoop(ctx context.Context) {
 		case <-d.stopChan:
 			return
 		case <-ticker.C:
-			_, _ = d.CheckDrift(ctx)
+			_, _ = d.CheckDrift(ctx) //nolint:errcheck // periodic check; errors are non-fatal and will retry on next tick
 		}
 	}
 }
@@ -654,14 +654,14 @@ func (d *DriftDetector) GetStats() map[string]interface{} {
 
 // DriftSummary provides a summary of current drift state.
 type DriftSummary struct {
-	HasDrift         bool          `json:"has_drift"`
-	DriftScore       float64       `json:"drift_score"`
-	TotalDiffs       int           `json:"total_diffs"`
-	CriticalDiffs    int           `json:"critical_diffs"`
-	HighDiffs        int           `json:"high_diffs"`
-	LastCheckTime    time.Time     `json:"last_check_time"`
-	LastDriftTime    *time.Time    `json:"last_drift_time,omitempty"`
-	TopDiffs         []*ConfigDiff `json:"top_diffs,omitempty"`
+	HasDrift      bool          `json:"has_drift"`
+	DriftScore    float64       `json:"drift_score"`
+	TotalDiffs    int           `json:"total_diffs"`
+	CriticalDiffs int           `json:"critical_diffs"`
+	HighDiffs     int           `json:"high_diffs"`
+	LastCheckTime time.Time     `json:"last_check_time"`
+	LastDriftTime *time.Time    `json:"last_drift_time,omitempty"`
+	TopDiffs      []*ConfigDiff `json:"top_diffs,omitempty"`
 }
 
 // GetSummary returns a summary of drift state.
