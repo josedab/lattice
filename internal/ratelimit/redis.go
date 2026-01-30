@@ -363,10 +363,10 @@ func toInt64Value(v interface{}) int64 {
 
 // MockRedisClient is a mock implementation for testing.
 type MockRedisClient struct {
-	data    sync.Map
-	evalFn  func(ctx context.Context, script string, keys []string, args ...interface{}) (interface{}, error)
-	closed  bool
-	mu      sync.Mutex
+	data   sync.Map
+	evalFn func(ctx context.Context, script string, keys []string, args ...interface{}) (interface{}, error)
+	closed bool
+	mu     sync.Mutex
 }
 
 // NewMockRedisClient creates a mock Redis client.
@@ -432,7 +432,7 @@ func (m *MockRedisClient) IncrBy(ctx context.Context, key string, delta int64) (
 	var current int64
 	if v, ok := m.data.Load(key); ok {
 		entry := v.(*mockEntry)
-		current, _ = strconv.ParseInt(entry.value, 10, 64)
+		current, _ = strconv.ParseInt(entry.value, 10, 64) //nolint:errcheck // mock: default 0 on parse failure is acceptable
 	}
 
 	newVal := current + delta
@@ -497,7 +497,7 @@ func (m *MockRedisClient) Eval(ctx context.Context, script string, keys []string
 		var current int64
 		if v, ok := m.data.Load(key); ok {
 			entry := v.(*mockEntry)
-			current, _ = strconv.ParseInt(entry.value, 10, 64)
+			current, _ = strconv.ParseInt(entry.value, 10, 64) //nolint:errcheck // mock: default 0 on parse failure is acceptable
 		}
 
 		newVal := current + delta
