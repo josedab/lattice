@@ -203,6 +203,79 @@ make check
 make build-all
 ```
 
+## Troubleshooting
+
+### Port already in use
+
+```
+Error starting server: listen tcp :8080: bind: address already in use
+```
+
+Another process is using the port. Find and stop it, or change the port:
+
+```bash
+lsof -i :8080          # find the process
+kill <PID>             # stop it
+# Or change port in your config YAML:
+#   listeners:
+#     - port: 9090
+```
+
+### TLS certificate errors
+
+```
+Error loading config: failed to load TLS certificate
+```
+
+Ensure your certificate and key files exist and are readable:
+
+```bash
+ls -la certs/server.crt certs/server.key
+# Generate self-signed certs for development:
+openssl req -x509 -newkey rsa:4096 -keyout certs/server.key -out certs/server.crt \
+  -days 365 -nodes -subj '/CN=localhost'
+```
+
+### Upstream connection refused
+
+```
+upstream connection error: dial tcp 127.0.0.1:9001: connect: connection refused
+```
+
+The backend service is not running or is listening on a different address. Verify your cluster endpoints match the actual backend:
+
+```bash
+curl -s http://localhost:15000/clusters | jq '.clusters[].endpoints'
+```
+
+### Admin API not responding
+
+If `curl http://localhost:15000/health` times out, the admin server may have failed to start. Check for port conflicts on the admin port (default `:15000`) and review log output for startup errors.
+
+```bash
+lsof -i :15000
+```
+
+### High memory usage
+
+If memory exceeds expected limits, inspect goroutine and heap profiles via the admin pprof endpoints:
+
+```bash
+# Enable pprof in config: admin.pprof: true
+go tool pprof http://localhost:15000/debug/pprof/heap
+go tool pprof http://localhost:15000/debug/pprof/goroutine
+```
+
+### Configuration validation fails
+
+Validate your configuration file before starting:
+
+```bash
+./bin/lattice -validate -c configs/your-config.yaml
+```
+
+Common issues: invalid YAML indentation, unknown fields, or missing required values (e.g., cluster endpoints without addresses).
+
 ## License
 
 Apache 2.0
