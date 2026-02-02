@@ -1,0 +1,18 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Launch Lattice",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd/lattice",
+      "env": {},
+      "args": [
+        "-c",
+        "${workspaceFolder}/configs/example.yaml"
+      ],
+      "showLog": true
+    }
+  ]
+}

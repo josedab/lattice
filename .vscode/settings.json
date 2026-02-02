@@ -1,0 +1,24 @@
+{
+  "[go]": {
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.organizeImports": "explicit"
+    }
+  },
+  "go.lintOnSave": "package",
+  "go.lintTool": "golangci-lint",
+  "go.lintArgs": [
+    "--fast"
+  ],
+  "go.useLanguageServer": true,
+  "gopls": {
+    "ui.completion.usePlaceholders": true,
+    "ui.diagnostic.staticcheck": true
+  },
+  "go.testFlags": [
+    "-race",
+    "-count=1"
+  ],
+  "go.coverOnSingleTest": true,
+  "go.coverOnTestPackage": true
+}
