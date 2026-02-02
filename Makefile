@@ -1,4 +1,4 @@
-.PHONY: build test test-quick lint run clean fmt vet docker help
+.PHONY: build test test-quick lint run clean fmt vet docker help install-hooks dev
 
 .DEFAULT_GOAL := help
 
@@ -100,8 +100,28 @@ tools:
 	go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
 	go install golang.org/x/tools/cmd/goimports@latest
 
+## Run with auto-rebuild on file changes (requires air: go install github.com/air-verse/air@latest)
+dev:
+	@command -v air >/dev/null 2>&1 && air -c /dev/stdin <<< '{"root":".","build":{"cmd":"go build $(LDFLAGS) -o $(BUILD_DIR)/$(APP_NAME) ./cmd/$(APP_NAME)","bin":"$(BUILD_DIR)/$(APP_NAME)","include_ext":["go","yaml"],"exclude_dir":["bin","vendor",".git"]}}' \
+	|| (echo "air not found. Install it with: go install github.com/air-verse/air@latest"; \
+	    echo "Falling back to watchexec..."; \
+	    command -v watchexec >/dev/null 2>&1 && watchexec -e go,yaml -- make run \
+	    || (echo "Neither air nor watchexec found."; \
+	        echo "Install one of:"; \
+	        echo "  go install github.com/air-verse/air@latest"; \
+	        echo "  brew install watchexec  OR  cargo install watchexec-cli"; \
+	        exit 1))
+
 ## Run all checks before commit
 check: fmt vet lint test
+
+## Install git pre-commit hook
+install-hooks:
+	@echo "Installing pre-commit hook..."
+	@mkdir -p .git/hooks
+	@printf '#!/bin/sh\nmake fmt && make vet\n' > .git/hooks/pre-commit
+	@chmod +x .git/hooks/pre-commit
+	@echo "Pre-commit hook installed."
 
 ## Show available targets
 help:
