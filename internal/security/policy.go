@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"regexp"
@@ -1416,8 +1417,9 @@ func (e *ZeroTrustEngine) Evaluate(ctx context.Context, req *ZeroTrustRequest) *
 			claims, err := e.jwt.Validate(ctx, token)
 			if err != nil {
 				result.Allowed = false
-				result.Reason = "JWT validation failed: " + err.Error()
+				result.Reason = "JWT validation failed"
 				result.Component = "jwt"
+				log.Printf("[security] JWT validation failed: %v", err)
 				e.stats.JWTFailed.Add(1)
 				e.stats.Denied.Add(1)
 				e.auditDecision(req, result)

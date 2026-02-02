@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -440,7 +441,8 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := streamHandler.Open(ctx); err != nil {
-		http.Error(w, fmt.Sprintf("failed to open backend stream: %v", err), http.StatusBadGateway)
+		log.Printf("[grpcweb] failed to open backend stream: %v", err)
+		http.Error(w, "failed to connect to backend", http.StatusBadGateway)
 		return
 	}
 	defer streamHandler.Close()
@@ -454,7 +456,8 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	conn, bufrw, err := hijacker.Hijack()
 	if err != nil {
-		http.Error(w, fmt.Sprintf("hijack failed: %v", err), http.StatusInternalServerError)
+		log.Printf("[grpcweb] hijack failed: %v", err)
+		http.Error(w, "WebSocket upgrade failed", http.StatusInternalServerError)
 		return
 	}
 	defer conn.Close()

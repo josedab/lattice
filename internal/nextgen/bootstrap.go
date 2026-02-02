@@ -6,6 +6,7 @@ package nextgen
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"time"
 
@@ -322,7 +323,8 @@ func RegisterAdminEndpoints(adminServer *admin.Server, components *Components) {
 func writeJSON(w http.ResponseWriter, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+		log.Printf("[nextgen] failed to encode JSON response: %v", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -1048,7 +1049,8 @@ func (f *SecurityFilter) OnRequest(ctx context.Context, req *http.Request) (*htt
 			if err != nil {
 				f.stats.JWTFailures.Add(1)
 				f.stats.Denied.Add(1)
-				return createErrorResponse(http.StatusUnauthorized, "Invalid token: "+err.Error()), nil
+				log.Printf("[security] JWT validation failed: %v", err)
+				return createErrorResponse(http.StatusUnauthorized, "Invalid token"), nil
 			}
 			jwtClaims = claims.Claims
 		} else if f.config.EnableJWT {
