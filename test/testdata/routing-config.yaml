@@ -1,0 +1,56 @@
+# Configuration with weighted routing and traffic splitting
+node:
+  id: test-node-routing
+  cluster: test-cluster
+
+admin:
+  address: ":15000"
+
+static_resources:
+  listeners:
+    - name: http_listener
+      address: "0.0.0.0"
+      port: 8080
+
+  clusters:
+    - name: service_v1
+      type: STATIC
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        endpoints:
+          - address: "127.0.0.1"
+            port: 9001
+
+    - name: service_v2
+      type: STATIC
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        endpoints:
+          - address: "127.0.0.1"
+            port: 9002
+
+routes:
+  - name: canary_route
+    match:
+      prefix: /api/
+    route:
+      weighted_clusters:
+        - name: service_v1
+          weight: 90
+        - name: service_v2
+          weight: 10
+
+  - name: header_route
+    match:
+      prefix: /api/
+      headers:
+        - name: x-version
+          exact_match: v2
+    route:
+      cluster: service_v2
+
+  - name: default_route
+    match:
+      prefix: /
+    route:
+      cluster: service_v1

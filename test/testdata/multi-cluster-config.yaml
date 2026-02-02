@@ -1,0 +1,53 @@
+# Configuration with multiple clusters and load balancer types
+node:
+  id: test-node-lb
+  cluster: test-cluster
+
+admin:
+  address: ":15000"
+
+static_resources:
+  listeners:
+    - name: http_listener
+      address: "0.0.0.0"
+      port: 8080
+
+  clusters:
+    - name: round_robin_cluster
+      type: STATIC
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        endpoints:
+          - address: "127.0.0.1"
+            port: 9001
+            weight: 100
+          - address: "127.0.0.1"
+            port: 9002
+            weight: 100
+
+    - name: least_request_cluster
+      type: STATIC
+      connect_timeout: 5s
+      lb_policy: LEAST_REQUEST
+      load_assignment:
+        endpoints:
+          - address: "127.0.0.1"
+            port: 9003
+            weight: 100
+          - address: "127.0.0.1"
+            port: 9004
+            weight: 50
+
+    - name: random_cluster
+      type: STATIC
+      connect_timeout: 3s
+      lb_policy: RANDOM
+      load_assignment:
+        endpoints:
+          - address: "127.0.0.1"
+            port: 9005
+          - address: "127.0.0.1"
+            port: 9006
+          - address: "127.0.0.1"
+            port: 9007

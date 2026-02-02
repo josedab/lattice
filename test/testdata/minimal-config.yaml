@@ -1,0 +1,22 @@
+# Minimal valid configuration for basic proxy tests
+node:
+  id: test-node-1
+  cluster: test-cluster
+
+admin:
+  address: ":15000"
+
+static_resources:
+  listeners:
+    - name: http_listener
+      address: "0.0.0.0"
+      port: 8080
+
+  clusters:
+    - name: backend_service
+      type: STATIC
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        endpoints:
+          - address: "127.0.0.1"
+            port: 9001

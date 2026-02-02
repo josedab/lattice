@@ -1,0 +1,51 @@
+# Configuration with filter chain for testing rate limiting, auth, and routing
+node:
+  id: test-node-filters
+  cluster: test-cluster
+
+admin:
+  address: ":15000"
+
+static_resources:
+  listeners:
+    - name: http_listener
+      address: "0.0.0.0"
+      port: 8080
+      filter_chains:
+        - name: main_filter_chain
+          filters:
+            - name: rate_limit
+              type: rate_limit
+              config:
+                requests_per_second: 100
+                burst: 10
+            - name: auth
+              type: auth
+              config:
+                type: jwt
+                jwt:
+                  issuer: "https://auth.example.com"
+                  audience: "lattice-test"
+            - name: router
+              type: router
+
+  clusters:
+    - name: backend_service
+      type: STATIC
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        endpoints:
+          - address: "127.0.0.1"
+            port: 9001
+
+routes:
+  - name: api_route
+    match:
+      prefix: /api/
+    route:
+      cluster: backend_service
+      timeout: 10s
+      retry_policy:
+        num_retries: 3
+        retry_on: "5xx,reset,connect-failure"

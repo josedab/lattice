@@ -1,0 +1,34 @@
+# Configuration with TLS/mTLS settings
+node:
+  id: test-node-tls
+  cluster: test-cluster
+
+admin:
+  address: ":15000"
+
+static_resources:
+  listeners:
+    - name: https_listener
+      address: "0.0.0.0"
+      port: 8443
+      filter_chains:
+        - name: tls_filter_chain
+          tls:
+            cert_file: /certs/server.crt
+            key_file: /certs/server.key
+            ca_file: /certs/ca.crt
+            require_client_cert: true
+            min_version: "1.2"
+            alpn_protocols:
+              - h2
+              - http/1.1
+
+  clusters:
+    - name: backend_service
+      type: STATIC
+      connect_timeout: 5s
+      lb_policy: ROUND_ROBIN
+      load_assignment:
+        endpoints:
+          - address: "127.0.0.1"
+            port: 9001
