@@ -635,24 +635,18 @@ func TestParseIDToken(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "valid token",
+			name: "unsigned token - fails signature verification",
 			token: func() string {
+				header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","kid":"test-key"}`))
 				claims := map[string]any{
 					"sub":   "user123",
 					"email": "test@example.com",
+					"exp":   float64(time.Now().Add(time.Hour).Unix()),
 				}
 				claimsJSON, _ := json.Marshal(claims)
-				return "header." + base64.RawURLEncoding.EncodeToString(claimsJSON) + ".signature"
+				return header + "." + base64.RawURLEncoding.EncodeToString(claimsJSON) + ".fakesignature"
 			}(),
-			wantErr: false,
-			check: func(t *testing.T, claims map[string]any) {
-				if claims["sub"] != "user123" {
-					t.Errorf("expected sub user123, got %v", claims["sub"])
-				}
-				if claims["email"] != "test@example.com" {
-					t.Errorf("expected email test@example.com, got %v", claims["email"])
-				}
-			},
+			wantErr: true,
 		},
 	}
 

@@ -3,11 +3,16 @@ package oauth2
 
 import (
 	"context"
+	"crypto"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/url"
 	"strings"
@@ -24,8 +29,129 @@ type Filter struct {
 	httpClient    *http.Client
 	tokenCache    *tokenCache
 	stateStore    *stateStore
+	jwksCache     *jwksCache
 	discoveryOnce sync.Once
 	discoveryErr  error
+}
+
+// jwksCache caches JWKS keys fetched from the provider.
+type jwksCache struct {
+	mu        sync.RWMutex
+	keys      map[string]crypto.PublicKey
+	lastFetch time.Time
+	ttl       time.Duration
+	uri       string
+	client    *http.Client
+}
+
+func newJWKSCache(client *http.Client, ttl time.Duration) *jwksCache {
+	return &jwksCache{
+		keys:   make(map[string]crypto.PublicKey),
+		ttl:    ttl,
+		client: client,
+	}
+}
+
+func (c *jwksCache) setURI(uri string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.uri = uri
+}
+
+func (c *jwksCache) getKey(kid string) (crypto.PublicKey, error) {
+	c.mu.RLock()
+	key, ok := c.keys[kid]
+	needsRefresh := c.uri != "" && (len(c.keys) == 0 || time.Since(c.lastFetch) > c.ttl)
+	uri := c.uri
+	c.mu.RUnlock()
+
+	if ok && !needsRefresh {
+		return key, nil
+	}
+
+	if uri == "" {
+		return nil, errors.New("no JWKS URI configured")
+	}
+
+	if err := c.refresh(uri); err != nil {
+		if ok {
+			return key, nil
+		}
+		return nil, fmt.Errorf("fetching JWKS: %w", err)
+	}
+
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	key, ok = c.keys[kid]
+	if !ok {
+		return nil, fmt.Errorf("key not found: %s", kid)
+	}
+	return key, nil
+}
+
+func (c *jwksCache) refresh(uri string) error {
+	resp, err := c.client.Get(uri)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("JWKS fetch failed: %d", resp.StatusCode)
+	}
+
+	var jwks struct {
+		Keys []struct {
+			Kid string   `json:"kid"`
+			Kty string   `json:"kty"`
+			Alg string   `json:"alg"`
+			N   string   `json:"n"`
+			E   string   `json:"e"`
+			X5c []string `json:"x5c"`
+		} `json:"keys"`
+	}
+
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1024*1024)).Decode(&jwks); err != nil {
+		return err
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	for _, key := range jwks.Keys {
+		if key.Kty != "RSA" {
+			continue
+		}
+		if len(key.X5c) > 0 {
+			certData, err := base64.StdEncoding.DecodeString(key.X5c[0])
+			if err != nil {
+				continue
+			}
+			cert, err := x509.ParseCertificate(certData)
+			if err != nil {
+				continue
+			}
+			c.keys[key.Kid] = cert.PublicKey
+		} else if key.N != "" && key.E != "" {
+			nBytes, err := base64.RawURLEncoding.DecodeString(key.N)
+			if err != nil {
+				continue
+			}
+			eBytes, err := base64.RawURLEncoding.DecodeString(key.E)
+			if err != nil {
+				continue
+			}
+			n := new(big.Int).SetBytes(nBytes)
+			e := 0
+			for _, b := range eBytes {
+				e = e<<8 + int(b)
+			}
+			c.keys[key.Kid] = &rsa.PublicKey{N: n, E: e}
+		}
+	}
+
+	c.lastFetch = time.Now()
+	return nil
 }
 
 // Config configures OAuth2/OIDC authentication.
@@ -150,11 +276,14 @@ func New(config *Config) *Filter {
 		config.PostLogoutPath = "/"
 	}
 
+	httpClient := &http.Client{Timeout: 10 * time.Second}
+
 	return &Filter{
 		config:     config,
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: httpClient,
 		tokenCache: newTokenCache(config.TokenCacheTTL),
 		stateStore: newStateStore(10 * time.Minute),
+		jwksCache:  newJWKSCache(httpClient, 1*time.Hour),
 	}
 }
 
@@ -384,6 +513,9 @@ func (f *Filter) ensureDiscovery() error {
 			JwksURI:               f.config.JwksURI,
 			IntrospectionEndpoint: f.config.IntrospectionEndpoint,
 		}
+		if f.discovery.JwksURI != "" {
+			f.jwksCache.setURI(f.discovery.JwksURI)
+		}
 		return nil
 	}
 
@@ -406,6 +538,9 @@ func (f *Filter) ensureDiscovery() error {
 		if err := json.NewDecoder(resp.Body).Decode(f.discovery); err != nil {
 			f.discoveryErr = fmt.Errorf("decoding discovery document: %w", err)
 			return
+		}
+		if f.discovery.JwksURI != "" {
+			f.jwksCache.setURI(f.discovery.JwksURI)
 		}
 	})
 
@@ -527,13 +662,35 @@ func (f *Filter) createSession(ctx context.Context, tokenResp *TokenResponse) (*
 	return session, nil
 }
 
-// parseIDToken parses claims from an ID token.
+// parseIDToken verifies and parses claims from an ID token.
 func (f *Filter) parseIDToken(idToken string) (map[string]any, error) {
 	parts := strings.Split(idToken, ".")
 	if len(parts) != 3 {
 		return nil, fmt.Errorf("invalid ID token format")
 	}
 
+	// Decode and parse header
+	headerBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return nil, fmt.Errorf("decoding header: %w", err)
+	}
+	var header struct {
+		Alg string `json:"alg"`
+		Kid string `json:"kid"`
+	}
+	if err := json.Unmarshal(headerBytes, &header); err != nil {
+		return nil, fmt.Errorf("parsing header: %w", err)
+	}
+	if header.Alg == "none" {
+		return nil, errors.New("algorithm 'none' is not allowed")
+	}
+
+	// Verify signature using JWKS
+	if err := f.verifyIDTokenSignature(parts, header.Alg, header.Kid); err != nil {
+		return nil, fmt.Errorf("signature verification failed: %w", err)
+	}
+
+	// Decode payload
 	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
 		return nil, err
@@ -544,7 +701,78 @@ func (f *Filter) parseIDToken(idToken string) (map[string]any, error) {
 		return nil, err
 	}
 
+	// Validate exp claim
+	exp, ok := claims["exp"].(float64)
+	if !ok {
+		return nil, errors.New("missing exp claim")
+	}
+	if time.Now().Unix() > int64(exp) {
+		return nil, errors.New("ID token expired")
+	}
+
+	// Validate issuer
+	if f.discovery != nil && f.discovery.Issuer != "" {
+		if iss, ok := claims["iss"].(string); !ok || iss != f.discovery.Issuer {
+			return nil, errors.New("invalid issuer")
+		}
+	}
+
+	// Validate audience (must contain our client ID)
+	if f.config.ClientID != "" {
+		validAud := false
+		switch aud := claims["aud"].(type) {
+		case string:
+			validAud = aud == f.config.ClientID
+		case []interface{}:
+			for _, a := range aud {
+				if s, ok := a.(string); ok && s == f.config.ClientID {
+					validAud = true
+					break
+				}
+			}
+		}
+		if !validAud {
+			return nil, errors.New("invalid audience")
+		}
+	}
+
 	return claims, nil
+}
+
+// verifyIDTokenSignature verifies the JWT signature of an ID token.
+func (f *Filter) verifyIDTokenSignature(parts []string, alg, kid string) error {
+	key, err := f.jwksCache.getKey(kid)
+	if err != nil {
+		return err
+	}
+
+	signature, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return fmt.Errorf("decoding signature: %w", err)
+	}
+
+	signingInput := parts[0] + "." + parts[1]
+
+	var hashFunc crypto.Hash
+	switch alg {
+	case "RS256":
+		hashFunc = crypto.SHA256
+	case "RS384":
+		hashFunc = crypto.SHA384
+	case "RS512":
+		hashFunc = crypto.SHA512
+	default:
+		return fmt.Errorf("unsupported algorithm: %s", alg)
+	}
+
+	rsaKey, ok := key.(*rsa.PublicKey)
+	if !ok {
+		return errors.New("key is not RSA")
+	}
+
+	h := hashFunc.New()
+	h.Write([]byte(signingInput))
+	return rsa.VerifyPKCS1v15(rsaKey, hashFunc, h.Sum(nil), signature)
 }
 
 // fetchUserinfo fetches user information from the userinfo endpoint.
