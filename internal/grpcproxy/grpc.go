@@ -102,17 +102,17 @@ func DefaultGatewayConfig() *GatewayConfig {
 
 // GatewayStats tracks gateway statistics.
 type GatewayStats struct {
-	TotalRPCs        atomic.Int64
-	UnaryRPCs        atomic.Int64
-	StreamingRPCs    atomic.Int64
-	SuccessfulRPCs   atomic.Int64
-	FailedRPCs       atomic.Int64
-	ActiveStreams    atomic.Int64
-	TranscodedCalls  atomic.Int64
-	GRPCWebCalls     atomic.Int64
-	BytesSent        atomic.Int64
-	BytesReceived    atomic.Int64
-	AvgLatencyNs     atomic.Int64
+	TotalRPCs       atomic.Int64
+	UnaryRPCs       atomic.Int64
+	StreamingRPCs   atomic.Int64
+	SuccessfulRPCs  atomic.Int64
+	FailedRPCs      atomic.Int64
+	ActiveStreams   atomic.Int64
+	TranscodedCalls atomic.Int64
+	GRPCWebCalls    atomic.Int64
+	BytesSent       atomic.Int64
+	BytesReceived   atomic.Int64
+	AvgLatencyNs    atomic.Int64
 }
 
 // NewGateway creates a new gRPC gateway.
@@ -130,40 +130,40 @@ func NewGateway(config *GatewayConfig) *Gateway {
 
 // ServiceDescriptor describes a gRPC service.
 type ServiceDescriptor struct {
-	Name     string                      `json:"name"`
-	Package  string                      `json:"package"`
+	Name     string                       `json:"name"`
+	Package  string                       `json:"package"`
 	Methods  map[string]*MethodDescriptor `json:"methods"`
-	Backends []string                    `json:"backends"`
+	Backends []string                     `json:"backends"`
 }
 
 // MethodDescriptor describes a gRPC method.
 type MethodDescriptor struct {
-	Name            string            `json:"name"`
-	FullName        string            `json:"full_name"`
-	StreamType      StreamType        `json:"stream_type"`
-	InputType       string            `json:"input_type"`
-	OutputType      string            `json:"output_type"`
-	HTTPBinding     *HTTPBinding      `json:"http_binding,omitempty"`
-	Timeout         time.Duration     `json:"timeout,omitempty"`
-	RetryPolicy     *RetryPolicy      `json:"retry_policy,omitempty"`
+	Name        string        `json:"name"`
+	FullName    string        `json:"full_name"`
+	StreamType  StreamType    `json:"stream_type"`
+	InputType   string        `json:"input_type"`
+	OutputType  string        `json:"output_type"`
+	HTTPBinding *HTTPBinding  `json:"http_binding,omitempty"`
+	Timeout     time.Duration `json:"timeout,omitempty"`
+	RetryPolicy *RetryPolicy  `json:"retry_policy,omitempty"`
 }
 
 // HTTPBinding describes HTTP-to-gRPC mapping.
 type HTTPBinding struct {
-	Method      string            `json:"method"` // GET, POST, PUT, DELETE, PATCH
+	Method      string            `json:"method"`  // GET, POST, PUT, DELETE, PATCH
 	Pattern     string            `json:"pattern"` // URL pattern with path params
-	Body        string            `json:"body"` // "*" for whole body, field name, or empty
+	Body        string            `json:"body"`    // "*" for whole body, field name, or empty
 	PathParams  map[string]string `json:"path_params,omitempty"`
 	QueryParams []string          `json:"query_params,omitempty"`
 }
 
 // RetryPolicy configures retry behavior.
 type RetryPolicy struct {
-	MaxRetries      int           `json:"max_retries"`
-	InitialBackoff  time.Duration `json:"initial_backoff"`
-	MaxBackoff      time.Duration `json:"max_backoff"`
-	BackoffMultiplier float64     `json:"backoff_multiplier"`
-	RetryableStatus []int         `json:"retryable_status"`
+	MaxRetries        int           `json:"max_retries"`
+	InitialBackoff    time.Duration `json:"initial_backoff"`
+	MaxBackoff        time.Duration `json:"max_backoff"`
+	BackoffMultiplier float64       `json:"backoff_multiplier"`
+	RetryableStatus   []int         `json:"retryable_status"`
 }
 
 // RegisterService registers a gRPC service.
@@ -336,9 +336,9 @@ func (g *Gateway) forwardServerStream(ctx context.Context, conn *Connection, cal
 	defer g.stats.ActiveStreams.Add(-1)
 
 	return &RPCResponse{
-		Status:    0,
-		IsStream:  true,
-		StreamID:  generateStreamID(),
+		Status:   0,
+		IsStream: true,
+		StreamID: generateStreamID(),
 	}, nil
 }
 
@@ -535,9 +535,9 @@ type GRPCWebConfig struct {
 
 // GRPCWebStats tracks gRPC-Web statistics.
 type GRPCWebStats struct {
-	Requests     atomic.Int64
-	BinaryMode   atomic.Int64
-	TextMode     atomic.Int64
+	Requests      atomic.Int64
+	BinaryMode    atomic.Int64
+	TextMode      atomic.Int64
 	CORSPreflight atomic.Int64
 }
 
@@ -545,7 +545,7 @@ type GRPCWebStats struct {
 func NewGRPCWebHandler(gateway *Gateway, config *GRPCWebConfig) *GRPCWebHandler {
 	if config == nil {
 		config = &GRPCWebConfig{
-			AllowCredentials: true,
+			AllowCredentials: false,
 			AllowedOrigins:   []string{"*"},
 			MaxRequestSize:   4 * 1024 * 1024,
 			EnableTextMode:   true,
@@ -646,23 +646,37 @@ func (h *GRPCWebHandler) handleCORS(w http.ResponseWriter, r *http.Request) {
 func (h *GRPCWebHandler) setCORSHeaders(w http.ResponseWriter, r *http.Request) {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
-		origin = "*"
+		return
 	}
 
-	allowed := false
+	// Check if wildcard is configured
+	hasWildcard := false
 	for _, o := range h.config.AllowedOrigins {
-		if o == "*" || o == origin {
-			allowed = true
+		if o == "*" {
+			hasWildcard = true
 			break
 		}
 	}
 
-	if allowed {
-		w.Header().Set("Access-Control-Allow-Origin", origin)
-	}
-
-	if h.config.AllowCredentials {
-		w.Header().Set("Access-Control-Allow-Credentials", "true")
+	if hasWildcard {
+		// Wildcard origin: set literal "*" and never combine with credentials
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	} else {
+		// Validate against whitelist
+		allowed := false
+		for _, o := range h.config.AllowedOrigins {
+			if o == origin {
+				allowed = true
+				break
+			}
+		}
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			if h.config.AllowCredentials {
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+			}
+		}
 	}
 
 	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
@@ -700,10 +714,10 @@ type TranscodeBinding struct {
 
 // TranscoderStats tracks transcoder statistics.
 type TranscoderStats struct {
-	Requests   atomic.Int64
-	Matched    atomic.Int64
-	Unmatched  atomic.Int64
-	Errors     atomic.Int64
+	Requests  atomic.Int64
+	Matched   atomic.Int64
+	Unmatched atomic.Int64
+	Errors    atomic.Int64
 }
 
 // NewTranscoder creates a new REST-to-gRPC transcoder.
