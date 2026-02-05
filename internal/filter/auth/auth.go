@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -131,8 +132,9 @@ func (f *Filter) Name() string {
 // OnRequest validates the JWT token.
 func (f *Filter) OnRequest(_ context.Context, reqCtx *types.RequestContext) types.FilterStatus {
 	// Check if path should skip authentication
-	for _, path := range f.config.SkipPaths {
-		if strings.HasPrefix(reqCtx.Request.URL.Path, path) {
+	cleanPath := path.Clean(reqCtx.Request.URL.Path)
+	for _, p := range f.config.SkipPaths {
+		if strings.HasPrefix(cleanPath, p) {
 			return types.FilterContinue
 		}
 	}
@@ -231,10 +233,12 @@ func (f *Filter) validateToken(tokenString string) (map[string]any, error) {
 	}
 
 	// Validate expiration
-	if exp, ok := claims["exp"].(float64); ok {
-		if time.Now().Unix() > int64(exp) {
-			return nil, errors.New("token expired")
-		}
+	exp, ok := claims["exp"].(float64)
+	if !ok {
+		return nil, errors.New("missing exp claim")
+	}
+	if time.Now().Unix() > int64(exp) {
+		return nil, errors.New("token expired")
 	}
 
 	// Validate issuer

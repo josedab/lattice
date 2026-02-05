@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 
@@ -175,8 +176,9 @@ func (f *Filter) OnRequest(ctx context.Context, reqCtx *types.RequestContext) ty
 		return types.FilterContinue
 	}
 
-	for _, path := range f.config.SkipPaths {
-		if strings.HasPrefix(reqCtx.Request.URL.Path, path) {
+	cleanPath := path.Clean(reqCtx.Request.URL.Path)
+	for _, p := range f.config.SkipPaths {
+		if strings.HasPrefix(cleanPath, p) {
 			return types.FilterContinue
 		}
 	}
