@@ -1101,6 +1101,7 @@ func (f *SecurityFilter) OnResponse(ctx context.Context, resp *http.Response) er
 	resp.Header.Set("X-Content-Type-Options", "nosniff")
 	resp.Header.Set("X-Frame-Options", "DENY")
 	resp.Header.Set("X-XSS-Protection", "1; mode=block")
+	resp.Header.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
 	return nil
 }
 

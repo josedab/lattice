@@ -84,12 +84,20 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 
 	s.server = &http.Server{
 		Addr:         cfg.Address,
-		Handler:      mux,
+		Handler:      s.hstsMiddleware(mux),
 		ReadTimeout:  cfg.ReadTimeout,
 		WriteTimeout: cfg.WriteTimeout,
 	}
 
 	return s
+}
+
+// hstsMiddleware adds Strict-Transport-Security header to all responses.
+func (s *Server) hstsMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		next.ServeHTTP(w, r)
+	})
 }
 
 // HandleFunc registers a custom handler for the given pattern.
@@ -460,9 +468,9 @@ func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	stats := Stats{
 		Server: ServerStats{
-			TotalConnections: 0,
+			TotalConnections:  0,
 			ActiveConnections: 0,
-			TotalRequests:    0,
+			TotalRequests:     0,
 		},
 		Memory: MemoryStats{
 			Allocated:  runtime.MemStats{}.Alloc,
@@ -544,15 +552,15 @@ const APIVersion = "v1"
 
 // Standard error codes.
 const (
-	ErrCodeNotFound          = "not_found"
-	ErrCodeBadRequest        = "bad_request"
-	ErrCodeUnauthorized      = "unauthorized"
-	ErrCodeForbidden         = "forbidden"
-	ErrCodeMethodNotAllowed  = "method_not_allowed"
-	ErrCodeInternalError     = "internal_error"
-	ErrCodeValidationFailed  = "validation_failed"
-	ErrCodeResourceExists    = "resource_exists"
-	ErrCodeResourceNotFound  = "resource_not_found"
+	ErrCodeNotFound           = "not_found"
+	ErrCodeBadRequest         = "bad_request"
+	ErrCodeUnauthorized       = "unauthorized"
+	ErrCodeForbidden          = "forbidden"
+	ErrCodeMethodNotAllowed   = "method_not_allowed"
+	ErrCodeInternalError      = "internal_error"
+	ErrCodeValidationFailed   = "validation_failed"
+	ErrCodeResourceExists     = "resource_exists"
+	ErrCodeResourceNotFound   = "resource_not_found"
 	ErrCodeServiceUnavailable = "service_unavailable"
 )
 
@@ -565,10 +573,10 @@ type ErrorResponse struct {
 
 // ListResponse represents a paginated list response.
 type ListResponse struct {
-	Items      any    `json:"items"`
-	TotalCount int    `json:"total_count"`
-	Offset     int    `json:"offset"`
-	Limit      int    `json:"limit"`
+	Items      any `json:"items"`
+	TotalCount int `json:"total_count"`
+	Offset     int `json:"offset"`
+	Limit      int `json:"limit"`
 }
 
 // writeError writes a standard error response.
@@ -725,19 +733,19 @@ type ConfigEntry struct {
 
 // ListenerInfo contains listener information.
 type ListenerInfo struct {
-	Name       string `json:"name"`
-	Address    string `json:"address"`
-	State      string `json:"state"`
-	Connections int   `json:"connections"`
+	Name        string `json:"name"`
+	Address     string `json:"address"`
+	State       string `json:"state"`
+	Connections int    `json:"connections"`
 }
 
 // ClusterInfo contains cluster information.
 type ClusterInfo struct {
-	Name                string        `json:"name"`
-	Type                string        `json:"type"`
-	HealthyEndpoints    int           `json:"healthy_endpoints"`
-	TotalEndpoints      int           `json:"total_endpoints"`
-	CircuitBreakerState string        `json:"circuit_breaker_state"`
+	Name                string         `json:"name"`
+	Type                string         `json:"type"`
+	HealthyEndpoints    int            `json:"healthy_endpoints"`
+	TotalEndpoints      int            `json:"total_endpoints"`
+	CircuitBreakerState string         `json:"circuit_breaker_state"`
 	Endpoints           []EndpointInfo `json:"endpoints"`
 }
 
@@ -797,8 +805,8 @@ type ipRateLimiter struct {
 }
 
 type clientWindow struct {
-	count    int
-	resetAt  time.Time
+	count   int
+	resetAt time.Time
 }
 
 func newIPRateLimiter(maxCount int, window time.Duration) *ipRateLimiter {

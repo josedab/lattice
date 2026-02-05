@@ -25,6 +25,9 @@ func (h *RequestHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	atomic.AddInt64(&h.server.activeConns, 1)
 	defer atomic.AddInt64(&h.server.activeConns, -1)
 
+	// Add HSTS header to all proxy responses
+	w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+
 	// Reject requests if draining
 	if h.server.IsDraining() {
 		w.Header().Set("Connection", "close")
