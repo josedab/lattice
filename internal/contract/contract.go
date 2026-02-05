@@ -40,40 +40,40 @@ const (
 
 // ValidatorConfig configures the contract validator.
 type ValidatorConfig struct {
-	Mode              ValidationMode
-	StrictMode        bool
+	Mode               ValidationMode
+	StrictMode         bool
 	AllowUnknownFields bool
-	RecordViolations  bool
-	MaxViolations     int
-	NotifyWebhook     string
-	SchemaCache       time.Duration
+	RecordViolations   bool
+	MaxViolations      int
+	NotifyWebhook      string
+	SchemaCache        time.Duration
 }
 
 // DefaultValidatorConfig returns sensible defaults.
 func DefaultValidatorConfig() *ValidatorConfig {
 	return &ValidatorConfig{
-		Mode:              ModeWarn,
-		StrictMode:        false,
+		Mode:               ModeWarn,
+		StrictMode:         false,
 		AllowUnknownFields: true,
-		RecordViolations:  true,
-		MaxViolations:     1000,
-		SchemaCache:       5 * time.Minute,
+		RecordViolations:   true,
+		MaxViolations:      1000,
+		SchemaCache:        5 * time.Minute,
 	}
 }
 
 // Contract represents an API contract.
 type Contract struct {
-	ID          string            `json:"id"`
-	Name        string            `json:"name"`
-	Version     string            `json:"version"`
-	Type        ContractType      `json:"type"`
-	Provider    string            `json:"provider"`
-	Consumer    string            `json:"consumer,omitempty"`
-	Schema      json.RawMessage   `json:"schema"`
-	Endpoints   []EndpointSpec    `json:"endpoints"`
-	CreatedAt   time.Time         `json:"created_at"`
-	UpdatedAt   time.Time         `json:"updated_at"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Version   string            `json:"version"`
+	Type      ContractType      `json:"type"`
+	Provider  string            `json:"provider"`
+	Consumer  string            `json:"consumer,omitempty"`
+	Schema    json.RawMessage   `json:"schema"`
+	Endpoints []EndpointSpec    `json:"endpoints"`
+	CreatedAt time.Time         `json:"created_at"`
+	UpdatedAt time.Time         `json:"updated_at"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
 
 	// Parsed schema
 	parsed interface{}
@@ -82,14 +82,14 @@ type Contract struct {
 
 // EndpointSpec defines a single endpoint specification.
 type EndpointSpec struct {
-	Path          string              `json:"path"`
-	Method        string              `json:"method"`
-	RequestSchema *SchemaSpec         `json:"request_schema,omitempty"`
+	Path           string              `json:"path"`
+	Method         string              `json:"method"`
+	RequestSchema  *SchemaSpec         `json:"request_schema,omitempty"`
 	ResponseSchema map[int]*SchemaSpec `json:"response_schema,omitempty"`
-	Headers       []HeaderSpec        `json:"headers,omitempty"`
-	QueryParams   []ParamSpec         `json:"query_params,omitempty"`
-	PathParams    []ParamSpec         `json:"path_params,omitempty"`
-	Description   string              `json:"description,omitempty"`
+	Headers        []HeaderSpec        `json:"headers,omitempty"`
+	QueryParams    []ParamSpec         `json:"query_params,omitempty"`
+	PathParams     []ParamSpec         `json:"path_params,omitempty"`
+	Description    string              `json:"description,omitempty"`
 }
 
 // SchemaSpec defines a JSON schema specification.
@@ -116,31 +116,31 @@ type HeaderSpec struct {
 
 // ParamSpec defines a parameter specification.
 type ParamSpec struct {
-	Name     string      `json:"name"`
-	Type     string      `json:"type"`
-	Required bool        `json:"required"`
-	Pattern  string      `json:"pattern,omitempty"`
-	Enum     []string    `json:"enum,omitempty"`
+	Name     string   `json:"name"`
+	Type     string   `json:"type"`
+	Required bool     `json:"required"`
+	Pattern  string   `json:"pattern,omitempty"`
+	Enum     []string `json:"enum,omitempty"`
 }
 
 // Validator validates API contracts.
 type Validator struct {
-	config      *ValidatorConfig
-	contracts   sync.Map // map[string]*Contract
-	violations  *ViolationStore
-	stats       *ValidatorStats
-	hooks       []ValidationHook
-	mu          sync.RWMutex
+	config     *ValidatorConfig
+	contracts  sync.Map // map[string]*Contract
+	violations *ViolationStore
+	stats      *ValidatorStats
+	hooks      []ValidationHook
+	mu         sync.RWMutex
 }
 
 // ValidatorStats tracks validation statistics.
 type ValidatorStats struct {
-	TotalValidations atomic.Int64
-	PassedValidations atomic.Int64
-	FailedValidations atomic.Int64
-	RequestViolations atomic.Int64
+	TotalValidations   atomic.Int64
+	PassedValidations  atomic.Int64
+	FailedValidations  atomic.Int64
+	RequestViolations  atomic.Int64
 	ResponseViolations atomic.Int64
-	SchemaErrors      atomic.Int64
+	SchemaErrors       atomic.Int64
 }
 
 // ValidationHook is called on validation events.
@@ -376,15 +376,15 @@ type ValidationError struct {
 
 // Violation represents a recorded contract violation.
 type Violation struct {
-	ID             string              `json:"id"`
-	Timestamp      time.Time           `json:"timestamp"`
-	ContractID     string              `json:"contract_id"`
-	ContractVersion string             `json:"contract_version"`
-	Direction      ValidationDirection `json:"direction"`
-	Method         string              `json:"method"`
-	Path           string              `json:"path"`
-	Error          ValidationError     `json:"error"`
-	Count          atomic.Int64        `json:"count"`
+	ID              string              `json:"id"`
+	Timestamp       time.Time           `json:"timestamp"`
+	ContractID      string              `json:"contract_id"`
+	ContractVersion string              `json:"contract_version"`
+	Direction       ValidationDirection `json:"direction"`
+	Method          string              `json:"method"`
+	Path            string              `json:"path"`
+	Error           ValidationError     `json:"error"`
+	Count           atomic.Int64        `json:"count"`
 }
 
 // ViolationStore stores recorded violations.
@@ -693,20 +693,20 @@ func (v *Validator) validateString(path string, value interface{}, schema *Schem
 	if schema.MinLength != nil && len(str) < *schema.MinLength {
 		result.Valid = false
 		result.Errors = append(result.Errors, ValidationError{
-			Field:    path,
-			Message:  fmt.Sprintf("length less than minimum %d", *schema.MinLength),
-			Actual:   fmt.Sprintf("%d", len(str)),
-			Code:     "MIN_LENGTH",
+			Field:   path,
+			Message: fmt.Sprintf("length less than minimum %d", *schema.MinLength),
+			Actual:  fmt.Sprintf("%d", len(str)),
+			Code:    "MIN_LENGTH",
 		})
 	}
 
 	if schema.MaxLength != nil && len(str) > *schema.MaxLength {
 		result.Valid = false
 		result.Errors = append(result.Errors, ValidationError{
-			Field:    path,
-			Message:  fmt.Sprintf("length exceeds maximum %d", *schema.MaxLength),
-			Actual:   fmt.Sprintf("%d", len(str)),
-			Code:     "MAX_LENGTH",
+			Field:   path,
+			Message: fmt.Sprintf("length exceeds maximum %d", *schema.MaxLength),
+			Actual:  fmt.Sprintf("%d", len(str)),
+			Code:    "MAX_LENGTH",
 		})
 	}
 }
@@ -726,20 +726,20 @@ func (v *Validator) validateNumber(path string, value interface{}, schema *Schem
 	if schema.Minimum != nil && num < *schema.Minimum {
 		result.Valid = false
 		result.Errors = append(result.Errors, ValidationError{
-			Field:    path,
-			Message:  fmt.Sprintf("value less than minimum %v", *schema.Minimum),
-			Actual:   fmt.Sprintf("%v", num),
-			Code:     "MINIMUM",
+			Field:   path,
+			Message: fmt.Sprintf("value less than minimum %v", *schema.Minimum),
+			Actual:  fmt.Sprintf("%v", num),
+			Code:    "MINIMUM",
 		})
 	}
 
 	if schema.Maximum != nil && num > *schema.Maximum {
 		result.Valid = false
 		result.Errors = append(result.Errors, ValidationError{
-			Field:    path,
-			Message:  fmt.Sprintf("value exceeds maximum %v", *schema.Maximum),
-			Actual:   fmt.Sprintf("%v", num),
-			Code:     "MAXIMUM",
+			Field:   path,
+			Message: fmt.Sprintf("value exceeds maximum %v", *schema.Maximum),
+			Actual:  fmt.Sprintf("%v", num),
+			Code:    "MAXIMUM",
 		})
 	}
 }
@@ -854,10 +854,10 @@ type ContractFilter struct {
 
 // ContractFilterStats tracks filter stats.
 type ContractFilterStats struct {
-	Processed     atomic.Int64
-	Passed        atomic.Int64
-	Failed        atomic.Int64
-	Blocked       atomic.Int64
+	Processed atomic.Int64
+	Passed    atomic.Int64
+	Failed    atomic.Int64
+	Blocked   atomic.Int64
 }
 
 // NewContractFilter creates a contract filter.
@@ -897,9 +897,9 @@ func (f *ContractFilter) GetStats() *ContractFilterStats {
 
 // SchemaRegistry manages contract schemas.
 type SchemaRegistry struct {
-	contracts   sync.Map // map[string]*Contract
-	versions    sync.Map // map[string][]string - service -> versions
-	mu          sync.RWMutex
+	contracts sync.Map // map[string]*Contract
+	versions  sync.Map // map[string][]string - service -> versions
+	mu        sync.RWMutex
 }
 
 // NewSchemaRegistry creates a schema registry.

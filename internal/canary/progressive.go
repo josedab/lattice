@@ -12,17 +12,17 @@ import (
 
 // FeatureFlag represents a feature flag for progressive delivery.
 type FeatureFlag struct {
-	ID           string             `json:"id"`
-	Name         string             `json:"name"`
-	Description  string             `json:"description"`
-	Enabled      bool               `json:"enabled"`
-	Percentage   float64            `json:"percentage"` // 0-100 rollout percentage
-	Variants     []FlagVariant      `json:"variants,omitempty"`
-	Rules        []FlagRule         `json:"rules,omitempty"`
-	DefaultValue string             `json:"default_value"`
-	Tags         []string           `json:"tags,omitempty"`
-	CreatedAt    time.Time          `json:"created_at"`
-	UpdatedAt    time.Time          `json:"updated_at"`
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Description  string        `json:"description"`
+	Enabled      bool          `json:"enabled"`
+	Percentage   float64       `json:"percentage"` // 0-100 rollout percentage
+	Variants     []FlagVariant `json:"variants,omitempty"`
+	Rules        []FlagRule    `json:"rules,omitempty"`
+	DefaultValue string        `json:"default_value"`
+	Tags         []string      `json:"tags,omitempty"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
 }
 
 // FlagVariant represents a variant for A/B testing.
@@ -56,9 +56,9 @@ type FlagEvaluation struct {
 
 // FlagManager manages feature flags for progressive delivery.
 type FlagManager struct {
-	flags  sync.Map // flagID -> *FeatureFlag
-	stats  *FlagStats
-	mu     sync.RWMutex
+	flags sync.Map // flagID -> *FeatureFlag
+	stats *FlagStats
+	mu    sync.RWMutex
 }
 
 // FlagStats tracks feature flag statistics.
@@ -249,44 +249,44 @@ func selectVariant(userID, flagID string, variants []FlagVariant) FlagVariant {
 // ProgressiveDeliveryPlatform unifies canary, blue-green, and A/B strategies
 // with feature flag integration.
 type ProgressiveDeliveryPlatform struct {
-	controller   *Controller
-	flagManager  *FlagManager
-	rollouts     sync.Map // rolloutID -> *ProgressiveRollout
-	stats        *PlatformStats
+	controller  *Controller
+	flagManager *FlagManager
+	rollouts    sync.Map // rolloutID -> *ProgressiveRollout
+	stats       *PlatformStats
 }
 
 // PlatformStats tracks platform statistics.
 type PlatformStats struct {
-	ActiveRollouts   atomic.Int64
+	ActiveRollouts    atomic.Int64
 	CompletedRollouts atomic.Int64
-	FailedRollouts   atomic.Int64
+	FailedRollouts    atomic.Int64
 }
 
 // ProgressiveRollout ties together deployment and feature flags.
 type ProgressiveRollout struct {
-	ID           string              `json:"id"`
-	DeploymentID string              `json:"deployment_id"`
-	FlagID       string              `json:"flag_id,omitempty"`
-	Strategy     DeploymentStrategy  `json:"strategy"`
-	Status       DeploymentPhase     `json:"status"`
-	StartTime    time.Time           `json:"start_time"`
-	EndTime      *time.Time          `json:"end_time,omitempty"`
-	Metadata     map[string]string   `json:"metadata,omitempty"`
+	ID           string             `json:"id"`
+	DeploymentID string             `json:"deployment_id"`
+	FlagID       string             `json:"flag_id,omitempty"`
+	Strategy     DeploymentStrategy `json:"strategy"`
+	Status       DeploymentPhase    `json:"status"`
+	StartTime    time.Time          `json:"start_time"`
+	EndTime      *time.Time         `json:"end_time,omitempty"`
+	Metadata     map[string]string  `json:"metadata,omitempty"`
 }
 
 // ArgoRolloutsCompatibility provides Argo Rollouts compatible spec.
 type ArgoRolloutsCompatibility struct {
-	APIVersion string                 `json:"apiVersion"`
-	Kind       string                 `json:"kind"`
-	Metadata   map[string]string      `json:"metadata"`
-	Spec       ArgoRolloutSpec        `json:"spec"`
+	APIVersion string            `json:"apiVersion"`
+	Kind       string            `json:"kind"`
+	Metadata   map[string]string `json:"metadata"`
+	Spec       ArgoRolloutSpec   `json:"spec"`
 }
 
 // ArgoRolloutSpec mirrors the Argo Rollouts spec structure.
 type ArgoRolloutSpec struct {
-	Strategy    ArgoStrategySpec     `json:"strategy"`
-	Replicas    int                  `json:"replicas"`
-	Selector    map[string]string    `json:"selector"`
+	Strategy ArgoStrategySpec  `json:"strategy"`
+	Replicas int               `json:"replicas"`
+	Selector map[string]string `json:"selector"`
 }
 
 // ArgoStrategySpec defines the rollout strategy in Argo format.
@@ -302,9 +302,9 @@ type ArgoCanarySpec struct {
 
 // ArgoCanaryStep defines a single canary step.
 type ArgoCanaryStep struct {
-	SetWeight *int           `json:"setWeight,omitempty"`
-	Pause     *ArgoPause     `json:"pause,omitempty"`
-	Analysis  *ArgoAnalysis  `json:"analysis,omitempty"`
+	SetWeight *int          `json:"setWeight,omitempty"`
+	Pause     *ArgoPause    `json:"pause,omitempty"`
+	Analysis  *ArgoAnalysis `json:"analysis,omitempty"`
 }
 
 // ArgoPause defines a pause step.

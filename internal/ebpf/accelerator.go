@@ -17,13 +17,13 @@ var ErrNotSupported = errors.New("eBPF not supported on this platform")
 
 // Accelerator provides eBPF-based acceleration.
 type Accelerator struct {
-	config     *AcceleratorConfig
-	programs   map[string]*Program
-	maps       map[string]*Map
-	stats      *AcceleratorStats
-	mu         sync.RWMutex
-	running    atomic.Bool
-	supported  bool
+	config    *AcceleratorConfig
+	programs  map[string]*Program
+	maps      map[string]*Map
+	stats     *AcceleratorStats
+	mu        sync.RWMutex
+	running   atomic.Bool
+	supported bool
 }
 
 // AcceleratorConfig configures the eBPF accelerator.
@@ -73,42 +73,42 @@ func DefaultAcceleratorConfig() *AcceleratorConfig {
 
 // Program represents a loaded eBPF program.
 type Program struct {
-	Name       string
-	Type       ProgramType
-	Attached   bool
+	Name        string
+	Type        ProgramType
+	Attached    bool
 	AttachPoint string
-	Stats      ProgramStats
+	Stats       ProgramStats
 }
 
 // ProgramType represents the type of eBPF program.
 type ProgramType string
 
 const (
-	ProgramTypeSocketFilter  ProgramType = "socket_filter"
-	ProgramTypeKProbe        ProgramType = "kprobe"
-	ProgramTypeTracepoint    ProgramType = "tracepoint"
-	ProgramTypeXDP           ProgramType = "xdp"
-	ProgramTypeSchedCLS      ProgramType = "sched_cls"
-	ProgramTypeCgroupSock    ProgramType = "cgroup_sock"
+	ProgramTypeSocketFilter   ProgramType = "socket_filter"
+	ProgramTypeKProbe         ProgramType = "kprobe"
+	ProgramTypeTracepoint     ProgramType = "tracepoint"
+	ProgramTypeXDP            ProgramType = "xdp"
+	ProgramTypeSchedCLS       ProgramType = "sched_cls"
+	ProgramTypeCgroupSock     ProgramType = "cgroup_sock"
 	ProgramTypeCgroupSockAddr ProgramType = "cgroup_sock_addr"
 )
 
 // ProgramStats contains program statistics.
 type ProgramStats struct {
-	RunCount   atomic.Int64
-	RunTimeNs  atomic.Int64
+	RunCount       atomic.Int64
+	RunTimeNs      atomic.Int64
 	BytesProcessed atomic.Int64
 }
 
 // Map represents an eBPF map.
 type Map struct {
-	Name     string
-	Type     MapType
-	KeySize  int
-	ValSize  int
+	Name       string
+	Type       MapType
+	KeySize    int
+	ValSize    int
 	MaxEntries int
-	entries  map[string][]byte
-	mu       sync.RWMutex
+	entries    map[string][]byte
+	mu         sync.RWMutex
 }
 
 // MapType represents the type of eBPF map.
@@ -125,15 +125,15 @@ const (
 
 // AcceleratorStats tracks accelerator statistics.
 type AcceleratorStats struct {
-	PacketsProcessed  atomic.Int64
-	BytesProcessed    atomic.Int64
+	PacketsProcessed   atomic.Int64
+	BytesProcessed     atomic.Int64
 	ConnectionsSteered atomic.Int64
-	XDPDrops          atomic.Int64
-	XDPPasses         atomic.Int64
-	XDPRedirects      atomic.Int64
-	MapUpdates        atomic.Int64
-	MapLookups        atomic.Int64
-	ProgramErrors     atomic.Int64
+	XDPDrops           atomic.Int64
+	XDPPasses          atomic.Int64
+	XDPRedirects       atomic.Int64
+	MapUpdates         atomic.Int64
+	MapLookups         atomic.Int64
+	ProgramErrors      atomic.Int64
 }
 
 // NewAccelerator creates a new eBPF accelerator.
@@ -478,11 +478,11 @@ func (s *Service) Encode() []byte {
 
 // Backend represents a backend for eBPF load balancing.
 type Backend struct {
-	ID       string
-	Address  net.IP
-	Port     uint16
-	Weight   uint16
-	Healthy  bool
+	ID      string
+	Address net.IP
+	Port    uint16
+	Weight  uint16
+	Healthy bool
 }
 
 // Key returns the map key for this backend.

@@ -65,16 +65,16 @@ type DetectorConfig struct {
 
 // DetectorStats tracks detection statistics.
 type DetectorStats struct {
-	TotalDetections atomic.Int64
-	HTTP1Detected   atomic.Int64
-	HTTP2Detected   atomic.Int64
-	GRPCDetected    atomic.Int64
-	GRPCWebDetected atomic.Int64
-	GraphQLDetected atomic.Int64
+	TotalDetections   atomic.Int64
+	HTTP1Detected     atomic.Int64
+	HTTP2Detected     atomic.Int64
+	GRPCDetected      atomic.Int64
+	GRPCWebDetected   atomic.Int64
+	GraphQLDetected   atomic.Int64
 	WebSocketDetected atomic.Int64
-	TLSDetected     atomic.Int64
-	UnknownDetected atomic.Int64
-	DetectionErrors atomic.Int64
+	TLSDetected       atomic.Int64
+	UnknownDetected   atomic.Int64
+	DetectionErrors   atomic.Int64
 }
 
 // Handler handles requests for a specific protocol.
@@ -478,10 +478,10 @@ func (l *MultiProtocolListener) Stop() error {
 
 // ProtocolRouter routes HTTP requests based on detected protocol.
 type ProtocolRouter struct {
-	detector   *Detector
-	handlers   map[Protocol]http.Handler
+	detector       *Detector
+	handlers       map[Protocol]http.Handler
 	defaultHandler http.Handler
-	mu         sync.RWMutex
+	mu             sync.RWMutex
 }
 
 // NewProtocolRouter creates a new protocol router.
@@ -711,7 +711,7 @@ func (m *ProtocolMetrics) GetMetrics() map[string]interface{} {
 	}
 
 	return map[string]interface{}{
-		"total":      stats["total_detections"],
+		"total": stats["total_detections"],
 		"by_protocol": map[string]interface{}{
 			"http1":     stats["http1_detected"],
 			"http2":     stats["http2_detected"],

@@ -107,11 +107,11 @@ func (pm *PluginManager) LoadPlugin(name, path string, config map[string]string,
 	}
 
 	plugin := &Plugin{
-		Name:       name,
-		Path:       absPath,
-		Config:     config,
-		LoadedAt:   time.Now(),
-		HotReload:  hotReload,
+		Name:      name,
+		Path:      absPath,
+		Config:    config,
+		LoadedAt:  time.Now(),
+		HotReload: hotReload,
 	}
 
 	pm.plugins[name] = plugin

@@ -147,12 +147,12 @@ type Schedule struct {
 
 // ExperimentStats tracks experiment statistics.
 type ExperimentStats struct {
-	TotalRequests   atomic.Int64 `json:"total_requests"`
+	TotalRequests    atomic.Int64 `json:"total_requests"`
 	AffectedRequests atomic.Int64 `json:"affected_requests"`
-	LatencyInjected atomic.Int64 `json:"latency_injected_ms"`
-	ErrorsInjected  atomic.Int64 `json:"errors_injected"`
-	StartedAt       time.Time    `json:"started_at"`
-	LastTriggered   atomic.Value `json:"last_triggered"` // time.Time
+	LatencyInjected  atomic.Int64 `json:"latency_injected_ms"`
+	ErrorsInjected   atomic.Int64 `json:"errors_injected"`
+	StartedAt        time.Time    `json:"started_at"`
+	LastTriggered    atomic.Value `json:"last_triggered"` // time.Time
 }
 
 // Engine manages chaos experiments.
@@ -167,8 +167,8 @@ type Engine struct {
 
 // EngineStats tracks overall engine statistics.
 type EngineStats struct {
-	TotalExperiments   atomic.Int64
-	ActiveExperiments  atomic.Int64
+	TotalExperiments    atomic.Int64
+	ActiveExperiments   atomic.Int64
 	TotalFaultsInjected atomic.Int64
 }
 
@@ -529,11 +529,11 @@ func (f *Filter) OnResponse(ctx context.Context, resp *http.Response) error {
 
 // Scenarios provides pre-built chaos scenarios.
 var Scenarios = struct {
-	NetworkLatency    func(latency time.Duration, percentage float64) *Experiment
+	NetworkLatency     func(latency time.Duration, percentage float64) *Experiment
 	ServiceUnavailable func(percentage float64) *Experiment
-	SlowResponses     func(minLatency, maxLatency time.Duration, percentage float64) *Experiment
-	RandomErrors      func(errorCodes []int, percentage float64) *Experiment
-	Thundering        func(burstSize int, interval time.Duration) *Experiment
+	SlowResponses      func(minLatency, maxLatency time.Duration, percentage float64) *Experiment
+	RandomErrors       func(errorCodes []int, percentage float64) *Experiment
+	Thundering         func(burstSize int, interval time.Duration) *Experiment
 }{
 	NetworkLatency: func(latency time.Duration, percentage float64) *Experiment {
 		return &Experiment{

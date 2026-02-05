@@ -729,4 +729,3 @@ func BenchmarkTrafficSplitter_ShouldMirror(b *testing.B) {
 		splitter.ShouldMirror(req)
 	}
 }
-

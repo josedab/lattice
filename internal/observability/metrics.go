@@ -14,11 +14,11 @@ import (
 // Metrics contains all Lattice metrics.
 type Metrics struct {
 	// Request metrics
-	RequestsTotal     *prometheus.CounterVec
-	RequestDuration   *prometheus.HistogramVec
-	RequestSize       *prometheus.HistogramVec
-	ResponseSize      *prometheus.HistogramVec
-	ActiveRequests    *prometheus.GaugeVec
+	RequestsTotal   *prometheus.CounterVec
+	RequestDuration *prometheus.HistogramVec
+	RequestSize     *prometheus.HistogramVec
+	ResponseSize    *prometheus.HistogramVec
+	ActiveRequests  *prometheus.GaugeVec
 
 	// Request latency summary (for direct percentile access)
 	RequestLatencySummary *prometheus.SummaryVec
@@ -36,9 +36,9 @@ type Metrics struct {
 	CircuitBreakerStateChanges *prometheus.CounterVec
 
 	// Connection metrics
-	ConnectionsTotal    *prometheus.CounterVec
-	ConnectionsActive   *prometheus.GaugeVec
-	ConnectionDuration  *prometheus.HistogramVec
+	ConnectionsTotal   *prometheus.CounterVec
+	ConnectionsActive  *prometheus.GaugeVec
+	ConnectionDuration *prometheus.HistogramVec
 
 	// Connection pool metrics
 	ConnectionPoolSize     *prometheus.GaugeVec
@@ -61,10 +61,10 @@ type Metrics struct {
 	HealthCheckDuration *prometheus.HistogramVec
 
 	// TLS metrics
-	TLSHandshakesTotal    *prometheus.CounterVec
-	TLSHandshakeDuration  *prometheus.HistogramVec
-	CertificateExpiry     *prometheus.GaugeVec
-	TLSSessionReuse       *prometheus.CounterVec
+	TLSHandshakesTotal   *prometheus.CounterVec
+	TLSHandshakeDuration *prometheus.HistogramVec
+	CertificateExpiry    *prometheus.GaugeVec
+	TLSSessionReuse      *prometheus.CounterVec
 
 	// DNS metrics
 	DNSResolutionDuration *prometheus.HistogramVec
@@ -79,16 +79,16 @@ type Metrics struct {
 	LoadBalancerDuration   *prometheus.HistogramVec
 
 	// Filter metrics
-	FilterDuration *prometheus.HistogramVec
+	FilterDuration   *prometheus.HistogramVec
 	FilterExecutions *prometheus.CounterVec
 
 	// xDS metrics
-	XDSUpdatesTotal     *prometheus.CounterVec
-	XDSUpdateDuration   *prometheus.HistogramVec
-	XDSConnected        *prometheus.GaugeVec
+	XDSUpdatesTotal   *prometheus.CounterVec
+	XDSUpdateDuration *prometheus.HistogramVec
+	XDSConnected      *prometheus.GaugeVec
 
 	// Internal metrics
-	ConfigReloads       *prometheus.CounterVec
+	ConfigReloads        *prometheus.CounterVec
 	ConfigReloadDuration *prometheus.HistogramVec
 
 	registry *prometheus.Registry

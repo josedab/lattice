@@ -606,8 +606,8 @@ func TestImportService(t *testing.T) {
 
 	t.Run("import with policy", func(t *testing.T) {
 		policy := &ImportPolicy{
-			LocalName: "remote-api",
-			Priority:  10,
+			LocalName:       "remote-api",
+			Priority:        10,
 			ClusterSelector: map[string]string{"region": "us-east"},
 			ServiceSelector: map[string]string{"type": "api"},
 		}
@@ -749,9 +749,9 @@ func TestNewTunnel(t *testing.T) {
 
 	t.Run("with custom config", func(t *testing.T) {
 		cfg := &TunnelConfig{
-			RemoteAddress:       "10.0.0.1:443",
+			RemoteAddress:        "10.0.0.1:443",
 			MaxConcurrentStreams: 50,
-			KeepAliveInterval:   30 * time.Second,
+			KeepAliveInterval:    30 * time.Second,
 		}
 		tunnel := NewTunnel("custom", cfg)
 		if tunnel.config.RemoteAddress != "10.0.0.1:443" {

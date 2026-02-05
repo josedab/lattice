@@ -17,11 +17,11 @@ import (
 
 // xDS resource type URLs.
 const (
-	ListenerType  = "type.googleapis.com/envoy.config.listener.v3.Listener"
-	RouteType     = "type.googleapis.com/envoy.config.route.v3.RouteConfiguration"
-	ClusterType   = "type.googleapis.com/envoy.config.cluster.v3.Cluster"
-	EndpointType  = "type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment"
-	SecretType    = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
+	ListenerType = "type.googleapis.com/envoy.config.listener.v3.Listener"
+	RouteType    = "type.googleapis.com/envoy.config.route.v3.RouteConfiguration"
+	ClusterType  = "type.googleapis.com/envoy.config.cluster.v3.Cluster"
+	EndpointType = "type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment"
+	SecretType   = "type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret"
 )
 
 // Client manages xDS communication with the control plane.
@@ -57,10 +57,10 @@ type Config struct {
 	MaxReconnectBackoff time.Duration
 
 	// Initial resource names to subscribe to
-	InitialListeners  []string
-	InitialRoutes     []string
-	InitialClusters   []string
-	InitialEndpoints  []string
+	InitialListeners []string
+	InitialRoutes    []string
+	InitialClusters  []string
+	InitialEndpoints []string
 
 	// Delta/Incremental xDS settings
 	DeltaEnabled bool // Enable incremental xDS (Delta Discovery Service)
@@ -100,7 +100,7 @@ type TLSResource struct {
 
 // CommonTLSContext represents common TLS settings.
 type CommonTLSContext struct {
-	TLSCertificates []TLSCertificate
+	TLSCertificates   []TLSCertificate
 	ValidationContext *CertificateValidationContext
 }
 
@@ -156,13 +156,13 @@ type WeightedClusterResource struct {
 
 // ClusterResource represents a parsed CDS resource.
 type ClusterResource struct {
-	Name                 string
-	Type                 string // STATIC, STRICT_DNS, LOGICAL_DNS, EDS
-	LBPolicy             string
-	ConnectTimeout       time.Duration
-	CircuitBreakers      *CircuitBreakersResource
-	HealthChecks         []HealthCheckResource
-	LoadAssignment       *LoadAssignmentResource
+	Name            string
+	Type            string // STATIC, STRICT_DNS, LOGICAL_DNS, EDS
+	LBPolicy        string
+	ConnectTimeout  time.Duration
+	CircuitBreakers *CircuitBreakersResource
+	HealthChecks    []HealthCheckResource
+	LoadAssignment  *LoadAssignmentResource
 }
 
 // CircuitBreakersResource represents circuit breaker config.
@@ -204,9 +204,9 @@ type LocalityResource struct {
 
 // EndpointResource represents a single endpoint.
 type EndpointResource struct {
-	Address         string
-	Port            uint32
-	HealthStatus    string
+	Address             string
+	Port                uint32
+	HealthStatus        string
 	LoadBalancingWeight uint32
 }
 
@@ -333,9 +333,9 @@ func (m *SubscriptionManager) GetResourceVersions(typeURL string) map[string]str
 
 // DeltaSubscription represents a delta subscription request.
 type DeltaSubscription struct {
-	TypeURL                string
-	SubscribedResources    []string
-	UnsubscribedResources  []string
+	TypeURL                 string
+	SubscribedResources     []string
+	UnsubscribedResources   []string
 	InitialResourceVersions map[string]string
 }
 

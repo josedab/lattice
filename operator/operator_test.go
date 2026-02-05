@@ -1395,8 +1395,8 @@ func TestSplitKey(t *testing.T) {
 	}{
 		{"default/test", "default", "test"},
 		{"ns1/resource", "ns1", "resource"},
-		{"invalid", "default", "invalid"},   // No slash -> defaults namespace
-		{"a/b/c", "a", "b/c"},               // Only splits on first slash
+		{"invalid", "default", "invalid"}, // No slash -> defaults namespace
+		{"a/b/c", "a", "b/c"},             // Only splits on first slash
 	}
 
 	for _, tt := range tests {

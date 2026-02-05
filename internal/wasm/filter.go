@@ -14,21 +14,21 @@ import (
 
 // WasmFilter implements types.Filter using a WebAssembly plugin.
 type WasmFilter struct {
-	name     string
-	module   *Module
-	config   map[string]string
-	pool     *instancePool
-	runtime  *Runtime
+	name    string
+	module  *Module
+	config  map[string]string
+	pool    *instancePool
+	runtime *Runtime
 }
 
 // instancePool manages Wasm module instances for concurrent execution.
 type instancePool struct {
-	module   *Module
-	runtime  *Runtime
-	config   wazero.ModuleConfig
-	mu       sync.Mutex
-	free     []api.Module
-	maxSize  int
+	module  *Module
+	runtime *Runtime
+	config  wazero.ModuleConfig
+	mu      sync.Mutex
+	free    []api.Module
+	maxSize int
 }
 
 // newInstancePool creates a new pool for module instances.

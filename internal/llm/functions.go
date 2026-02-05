@@ -48,10 +48,10 @@ type FunctionCall struct {
 
 // FunctionCallResult represents the result of a function execution.
 type FunctionCallResult struct {
-	ID      string      `json:"id"`
-	Name    string      `json:"name"`
-	Result  interface{} `json:"result,omitempty"`
-	Error   string      `json:"error,omitempty"`
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Result  interface{}   `json:"result,omitempty"`
+	Error   string        `json:"error,omitempty"`
 	Latency time.Duration `json:"latency"`
 }
 
@@ -67,11 +67,11 @@ const (
 
 // FunctionRouter routes function calls to appropriate handlers.
 type FunctionRouter struct {
-	registry      *FunctionRegistry
-	executor      *FunctionExecutor
-	config        *FunctionRouterConfig
-	metrics       *FunctionMetrics
-	mu            sync.RWMutex
+	registry *FunctionRegistry
+	executor *FunctionExecutor
+	config   *FunctionRouterConfig
+	metrics  *FunctionMetrics
+	mu       sync.RWMutex
 }
 
 // FunctionRouterConfig configures the function router.
@@ -528,10 +528,10 @@ func NewFunctionExecutor(config *FunctionRouterConfig) *FunctionExecutor {
 
 // FunctionMetrics tracks function call metrics.
 type FunctionMetrics struct {
-	calls    map[string]int64
-	errors   map[string]map[string]int64
-	latency  map[string][]time.Duration
-	mu       sync.RWMutex
+	calls   map[string]int64
+	errors  map[string]map[string]int64
+	latency map[string][]time.Duration
+	mu      sync.RWMutex
 }
 
 // NewFunctionMetrics creates new function metrics.
@@ -764,9 +764,9 @@ func parseOpenAIFunctionCalls(data []byte) ([]*FunctionCall, error) {
 func parseAnthropicToolCalls(data []byte) ([]*FunctionCall, error) {
 	var resp struct {
 		Content []struct {
-			Type  string `json:"type"`
-			ID    string `json:"id"`
-			Name  string `json:"name"`
+			Type  string          `json:"type"`
+			ID    string          `json:"id"`
+			Name  string          `json:"name"`
 			Input json.RawMessage `json:"input"`
 		} `json:"content"`
 	}

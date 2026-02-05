@@ -13,11 +13,11 @@ import (
 
 // Graph represents the service dependency graph.
 type Graph struct {
-	nodes    map[string]*Node
-	edges    map[string]*Edge
-	mu       sync.RWMutex
-	config   *GraphConfig
-	stats    *GraphStats
+	nodes  map[string]*Node
+	edges  map[string]*Edge
+	mu     sync.RWMutex
+	config *GraphConfig
+	stats  *GraphStats
 }
 
 // GraphConfig configures the topology graph.
@@ -93,25 +93,25 @@ type Node struct {
 type NodeType string
 
 const (
-	NodeTypeService   NodeType = "service"
-	NodeTypeDatabase  NodeType = "database"
-	NodeTypeCache     NodeType = "cache"
-	NodeTypeQueue     NodeType = "queue"
-	NodeTypeExternal  NodeType = "external"
-	NodeTypeGateway   NodeType = "gateway"
-	NodeTypeUnknown   NodeType = "unknown"
+	NodeTypeService  NodeType = "service"
+	NodeTypeDatabase NodeType = "database"
+	NodeTypeCache    NodeType = "cache"
+	NodeTypeQueue    NodeType = "queue"
+	NodeTypeExternal NodeType = "external"
+	NodeTypeGateway  NodeType = "gateway"
+	NodeTypeUnknown  NodeType = "unknown"
 )
 
 // NodeStats contains traffic statistics for a node.
 type NodeStats struct {
-	RequestsIn    atomic.Int64 `json:"requests_in"`
-	RequestsOut   atomic.Int64 `json:"requests_out"`
-	BytesIn       atomic.Int64 `json:"bytes_in"`
-	BytesOut      atomic.Int64 `json:"bytes_out"`
-	ErrorsIn      atomic.Int64 `json:"errors_in"`
-	ErrorsOut     atomic.Int64 `json:"errors_out"`
-	LatencySum    atomic.Int64 `json:"latency_sum_ms"`
-	LatencyCount  atomic.Int64 `json:"latency_count"`
+	RequestsIn   atomic.Int64 `json:"requests_in"`
+	RequestsOut  atomic.Int64 `json:"requests_out"`
+	BytesIn      atomic.Int64 `json:"bytes_in"`
+	BytesOut     atomic.Int64 `json:"bytes_out"`
+	ErrorsIn     atomic.Int64 `json:"errors_in"`
+	ErrorsOut    atomic.Int64 `json:"errors_out"`
+	LatencySum   atomic.Int64 `json:"latency_sum_ms"`
+	LatencyCount atomic.Int64 `json:"latency_count"`
 }
 
 // HealthStatus represents health of a node.
@@ -153,11 +153,11 @@ type Edge struct {
 
 // EdgeStats contains traffic statistics for an edge.
 type EdgeStats struct {
-	Requests     atomic.Int64 `json:"requests"`
-	Errors       atomic.Int64 `json:"errors"`
-	Bytes        atomic.Int64 `json:"bytes"`
-	Timeouts     atomic.Int64 `json:"timeouts"`
-	Retries      atomic.Int64 `json:"retries"`
+	Requests      atomic.Int64 `json:"requests"`
+	Errors        atomic.Int64 `json:"errors"`
+	Bytes         atomic.Int64 `json:"bytes"`
+	Timeouts      atomic.Int64 `json:"timeouts"`
+	Retries       atomic.Int64 `json:"retries"`
 	CircuitBreaks atomic.Int64 `json:"circuit_breaks"`
 }
 
@@ -534,9 +534,9 @@ func (g *Graph) ImpactAnalysis(serviceID string) *ImpactReport {
 	defer g.mu.RUnlock()
 
 	report := &ImpactReport{
-		Service:         serviceID,
-		DirectlyAffected: make([]string, 0),
-		IndirectlyAffected: make([]string, 0),
+		Service:               serviceID,
+		DirectlyAffected:      make([]string, 0),
+		IndirectlyAffected:    make([]string, 0),
 		TotalRequestsAffected: 0,
 	}
 
@@ -578,10 +578,10 @@ func (g *Graph) ImpactAnalysis(serviceID string) *ImpactReport {
 
 // ImpactReport contains impact analysis results.
 type ImpactReport struct {
-	Service              string   `json:"service"`
-	DirectlyAffected     []string `json:"directly_affected"`
-	IndirectlyAffected   []string `json:"indirectly_affected"`
-	TotalRequestsAffected int64   `json:"total_requests_affected"`
+	Service               string   `json:"service"`
+	DirectlyAffected      []string `json:"directly_affected"`
+	IndirectlyAffected    []string `json:"indirectly_affected"`
+	TotalRequestsAffected int64    `json:"total_requests_affected"`
 }
 
 // Snapshot creates a point-in-time snapshot of the graph.
@@ -597,14 +597,14 @@ func (g *Graph) Snapshot() *GraphSnapshot {
 
 	for _, node := range g.nodes {
 		snapshot.Nodes = append(snapshot.Nodes, NodeSnapshot{
-			ID:         node.ID,
-			Name:       node.Name,
-			Type:       string(node.Type),
-			Health:     string(node.Health),
-			RequestsIn: node.Stats.RequestsIn.Load(),
+			ID:          node.ID,
+			Name:        node.Name,
+			Type:        string(node.Type),
+			Health:      string(node.Health),
+			RequestsIn:  node.Stats.RequestsIn.Load(),
 			RequestsOut: node.Stats.RequestsOut.Load(),
-			ErrorsIn:   node.Stats.ErrorsIn.Load(),
-			ErrorsOut:  node.Stats.ErrorsOut.Load(),
+			ErrorsIn:    node.Stats.ErrorsIn.Load(),
+			ErrorsOut:   node.Stats.ErrorsOut.Load(),
 		})
 	}
 
@@ -729,7 +729,6 @@ func (g *Graph) ExportJSON() ([]byte, error) {
 	snapshot := g.Snapshot()
 	return json.MarshalIndent(snapshot, "", "  ")
 }
-
 
 // Cleanup removes stale nodes and edges.
 func (g *Graph) Cleanup(ctx context.Context) {

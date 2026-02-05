@@ -10,8 +10,8 @@ import (
 
 // MockAdminClient implements AdminClient for testing.
 type MockAdminClient struct {
-	data     *DashboardData
-	err      error
+	data      *DashboardData
+	err       error
 	callCount int
 }
 

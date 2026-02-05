@@ -11,14 +11,14 @@ import (
 
 // GitOpsController provides a unified interface for GitOps tools (Flux, ArgoCD).
 type GitOpsController struct {
-	config           *GitOpsConfig
-	syncer           *ConfigSyncer
-	driftDetector    *DriftDetector
-	healthChecker    *HealthChecker
-	webhookServer    *WebhookServer
-	metricsExporter  *MetricsExporter
-	statusReporter   *StatusReporter
-	mu               sync.RWMutex
+	config          *GitOpsConfig
+	syncer          *ConfigSyncer
+	driftDetector   *DriftDetector
+	healthChecker   *HealthChecker
+	webhookServer   *WebhookServer
+	metricsExporter *MetricsExporter
+	statusReporter  *StatusReporter
+	mu              sync.RWMutex
 }
 
 // GitOpsConfig configures the GitOps controller.
@@ -256,19 +256,19 @@ func (c *GitOpsController) buildConditions(syncState *SyncState, driftSummary *D
 
 // HealthChecker performs health checks.
 type HealthChecker struct {
-	interval  time.Duration
-	status    *HealthStatus
-	checks    []HealthCheck
-	mu        sync.RWMutex
-	stopChan  chan struct{}
+	interval time.Duration
+	status   *HealthStatus
+	checks   []HealthCheck
+	mu       sync.RWMutex
+	stopChan chan struct{}
 }
 
 // HealthStatus represents health status.
 type HealthStatus struct {
-	Live    bool      `json:"live"`
-	Ready   bool      `json:"ready"`
-	LastCheck time.Time `json:"last_check"`
-	Checks  []CheckResult `json:"checks"`
+	Live      bool          `json:"live"`
+	Ready     bool          `json:"ready"`
+	LastCheck time.Time     `json:"last_check"`
+	Checks    []CheckResult `json:"checks"`
 }
 
 // CheckResult represents a health check result.
@@ -488,7 +488,7 @@ type ArgoCDWebhookPayload struct {
 		Name      string `json:"name"`
 		Namespace string `json:"namespace"`
 	} `json:"application"`
-	SyncStatus  string `json:"syncStatus"`
+	SyncStatus   string `json:"syncStatus"`
 	HealthStatus string `json:"healthStatus"`
 }
 
@@ -651,22 +651,22 @@ func (m *SyncWaveManager) ExecuteWaves(ctx context.Context, handler func(resourc
 
 // GitOpsAnnotations contains standard GitOps annotations.
 type GitOpsAnnotations struct {
-	SyncWave          string `json:"argocd.argoproj.io/sync-wave,omitempty"`
-	SyncOptions       string `json:"argocd.argoproj.io/sync-options,omitempty"`
-	Hook              string `json:"argocd.argoproj.io/hook,omitempty"`
-	HookDeletePolicy  string `json:"argocd.argoproj.io/hook-delete-policy,omitempty"`
-	FluxReconcileAt   string `json:"reconcile.fluxcd.io/requestedAt,omitempty"`
-	FluxForceAt       string `json:"fluxcd.io/force-request,omitempty"`
+	SyncWave         string `json:"argocd.argoproj.io/sync-wave,omitempty"`
+	SyncOptions      string `json:"argocd.argoproj.io/sync-options,omitempty"`
+	Hook             string `json:"argocd.argoproj.io/hook,omitempty"`
+	HookDeletePolicy string `json:"argocd.argoproj.io/hook-delete-policy,omitempty"`
+	FluxReconcileAt  string `json:"reconcile.fluxcd.io/requestedAt,omitempty"`
+	FluxForceAt      string `json:"fluxcd.io/force-request,omitempty"`
 }
 
 // ParseAnnotations parses GitOps annotations from a map.
 func ParseAnnotations(annotations map[string]string) *GitOpsAnnotations {
 	return &GitOpsAnnotations{
-		SyncWave:          annotations["argocd.argoproj.io/sync-wave"],
-		SyncOptions:       annotations["argocd.argoproj.io/sync-options"],
-		Hook:              annotations["argocd.argoproj.io/hook"],
-		HookDeletePolicy:  annotations["argocd.argoproj.io/hook-delete-policy"],
-		FluxReconcileAt:   annotations["reconcile.fluxcd.io/requestedAt"],
-		FluxForceAt:       annotations["fluxcd.io/force-request"],
+		SyncWave:         annotations["argocd.argoproj.io/sync-wave"],
+		SyncOptions:      annotations["argocd.argoproj.io/sync-options"],
+		Hook:             annotations["argocd.argoproj.io/hook"],
+		HookDeletePolicy: annotations["argocd.argoproj.io/hook-delete-policy"],
+		FluxReconcileAt:  annotations["reconcile.fluxcd.io/requestedAt"],
+		FluxForceAt:      annotations["fluxcd.io/force-request"],
 	}
 }

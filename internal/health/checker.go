@@ -474,10 +474,10 @@ func (c *Checker) GetHealth(clusterName, addr string) (*HealthSnapshot, bool) {
 
 // PassiveChecker tracks request outcomes for passive health checking.
 type PassiveChecker struct {
-	failures    sync.Map // endpoint addr -> *failureWindow
-	threshold   uint32
-	windowSize  time.Duration
-	ejectTime   time.Duration
+	failures   sync.Map // endpoint addr -> *failureWindow
+	threshold  uint32
+	windowSize time.Duration
+	ejectTime  time.Duration
 }
 
 type failureWindow struct {

@@ -106,10 +106,10 @@ type UpstreamConfig struct {
 
 // Upstream represents a GraphQL upstream service.
 type Upstream struct {
-	config     UpstreamConfig
-	client     *http.Client
-	healthy    atomic.Bool
-	stats      UpstreamStats
+	config  UpstreamConfig
+	client  *http.Client
+	healthy atomic.Bool
+	stats   UpstreamStats
 }
 
 // UpstreamStats tracks upstream statistics.
@@ -123,13 +123,13 @@ type UpstreamStats struct {
 
 // GatewayStats tracks gateway statistics.
 type GatewayStats struct {
-	TotalQueries      atomic.Int64
-	CacheHits         atomic.Int64
-	CacheMisses       atomic.Int64
-	BatchedQueries    atomic.Int64
-	PersistedHits     atomic.Int64
-	ValidationErrors  atomic.Int64
-	UpstreamErrors    atomic.Int64
+	TotalQueries     atomic.Int64
+	CacheHits        atomic.Int64
+	CacheMisses      atomic.Int64
+	BatchedQueries   atomic.Int64
+	PersistedHits    atomic.Int64
+	ValidationErrors atomic.Int64
+	UpstreamErrors   atomic.Int64
 }
 
 // Extensions contains GraphQL extensions (APQ support).
@@ -713,11 +713,11 @@ func (c *QueryCache) cleanupLoop() {
 
 // QueryBatcher batches multiple queries for efficiency.
 type QueryBatcher struct {
-	window    time.Duration
-	maxSize   int
-	pending   []*batchedQuery
-	mu        sync.Mutex
-	timer     *time.Timer
+	window  time.Duration
+	maxSize int
+	pending []*batchedQuery
+	mu      sync.Mutex
+	timer   *time.Timer
 }
 
 type batchedQuery struct {
@@ -790,9 +790,9 @@ type StitchedField struct {
 
 // SchemaStitcher stitches multiple schemas together.
 type SchemaStitcher struct {
-	schemas   map[string]*RemoteSchema
-	stitched  *StitchedSchema
-	mu        sync.RWMutex
+	schemas  map[string]*RemoteSchema
+	stitched *StitchedSchema
+	mu       sync.RWMutex
 }
 
 // RemoteSchema represents a remote GraphQL schema.

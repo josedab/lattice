@@ -13,10 +13,10 @@ import (
 
 // AccessLogger logs HTTP request/response information.
 type AccessLogger struct {
-	output  io.Writer
-	format  AccessLogFormat
-	mu      sync.Mutex
-	fields  []string
+	output io.Writer
+	format AccessLogFormat
+	mu     sync.Mutex
+	fields []string
 }
 
 // AccessLogFormat defines the log output format.
@@ -33,30 +33,30 @@ const (
 
 // AccessLogEntry represents a single access log entry.
 type AccessLogEntry struct {
-	Timestamp         time.Time         `json:"timestamp"`
-	RequestID         string            `json:"request_id,omitempty"`
-	Method            string            `json:"method"`
-	Path              string            `json:"path"`
-	Query             string            `json:"query,omitempty"`
-	Protocol          string            `json:"protocol"`
-	StatusCode        int               `json:"status_code"`
-	BytesSent         int64             `json:"bytes_sent"`
-	BytesReceived     int64             `json:"bytes_received"`
-	Duration          time.Duration     `json:"duration_ms"`
-	ClientIP          string            `json:"client_ip"`
-	UserAgent         string            `json:"user_agent,omitempty"`
-	Referer           string            `json:"referer,omitempty"`
-	Host              string            `json:"host"`
-	UpstreamCluster   string            `json:"upstream_cluster,omitempty"`
-	UpstreamAddress   string            `json:"upstream_address,omitempty"`
-	UpstreamDuration  time.Duration     `json:"upstream_duration_ms,omitempty"`
-	ResponseFlags     string            `json:"response_flags,omitempty"`
-	RouteName         string            `json:"route_name,omitempty"`
-	RequestHeaders    map[string]string `json:"request_headers,omitempty"`
-	ResponseHeaders   map[string]string `json:"response_headers,omitempty"`
-	TLSVersion        string            `json:"tls_version,omitempty"`
-	TLSCipher         string            `json:"tls_cipher,omitempty"`
-	SNIHostname       string            `json:"sni_hostname,omitempty"`
+	Timestamp        time.Time         `json:"timestamp"`
+	RequestID        string            `json:"request_id,omitempty"`
+	Method           string            `json:"method"`
+	Path             string            `json:"path"`
+	Query            string            `json:"query,omitempty"`
+	Protocol         string            `json:"protocol"`
+	StatusCode       int               `json:"status_code"`
+	BytesSent        int64             `json:"bytes_sent"`
+	BytesReceived    int64             `json:"bytes_received"`
+	Duration         time.Duration     `json:"duration_ms"`
+	ClientIP         string            `json:"client_ip"`
+	UserAgent        string            `json:"user_agent,omitempty"`
+	Referer          string            `json:"referer,omitempty"`
+	Host             string            `json:"host"`
+	UpstreamCluster  string            `json:"upstream_cluster,omitempty"`
+	UpstreamAddress  string            `json:"upstream_address,omitempty"`
+	UpstreamDuration time.Duration     `json:"upstream_duration_ms,omitempty"`
+	ResponseFlags    string            `json:"response_flags,omitempty"`
+	RouteName        string            `json:"route_name,omitempty"`
+	RequestHeaders   map[string]string `json:"request_headers,omitempty"`
+	ResponseHeaders  map[string]string `json:"response_headers,omitempty"`
+	TLSVersion       string            `json:"tls_version,omitempty"`
+	TLSCipher        string            `json:"tls_cipher,omitempty"`
+	SNIHostname      string            `json:"sni_hostname,omitempty"`
 }
 
 // AccessLogConfig configures the access logger.
@@ -160,25 +160,25 @@ func (l *AccessLogger) formatJSON(entry *AccessLogEntry) string {
 // entryToMap converts an entry to a map for field selection.
 func (l *AccessLogger) entryToMap(entry *AccessLogEntry) map[string]any {
 	return map[string]any{
-		"timestamp":          entry.Timestamp,
-		"request_id":         entry.RequestID,
-		"method":             entry.Method,
-		"path":               entry.Path,
-		"query":              entry.Query,
-		"protocol":           entry.Protocol,
-		"status_code":        entry.StatusCode,
-		"bytes_sent":         entry.BytesSent,
-		"bytes_received":     entry.BytesReceived,
-		"duration_ms":        entry.Duration.Milliseconds(),
-		"client_ip":          entry.ClientIP,
-		"user_agent":         entry.UserAgent,
-		"referer":            entry.Referer,
-		"host":               entry.Host,
-		"upstream_cluster":   entry.UpstreamCluster,
-		"upstream_address":   entry.UpstreamAddress,
+		"timestamp":            entry.Timestamp,
+		"request_id":           entry.RequestID,
+		"method":               entry.Method,
+		"path":                 entry.Path,
+		"query":                entry.Query,
+		"protocol":             entry.Protocol,
+		"status_code":          entry.StatusCode,
+		"bytes_sent":           entry.BytesSent,
+		"bytes_received":       entry.BytesReceived,
+		"duration_ms":          entry.Duration.Milliseconds(),
+		"client_ip":            entry.ClientIP,
+		"user_agent":           entry.UserAgent,
+		"referer":              entry.Referer,
+		"host":                 entry.Host,
+		"upstream_cluster":     entry.UpstreamCluster,
+		"upstream_address":     entry.UpstreamAddress,
 		"upstream_duration_ms": entry.UpstreamDuration.Milliseconds(),
-		"response_flags":     entry.ResponseFlags,
-		"route_name":         entry.RouteName,
+		"response_flags":       entry.ResponseFlags,
+		"route_name":           entry.RouteName,
 	}
 }
 
@@ -257,19 +257,19 @@ func LogFromRequest(req *http.Request, statusCode int, bytesSent int64, duration
 
 // ResponseFlags constants for common response conditions.
 const (
-	ResponseFlagUpstreamConnectionFailure    = "UF"
-	ResponseFlagUpstreamConnectionTerminated = "UT"
-	ResponseFlagUpstreamOverflow             = "UO"
-	ResponseFlagNoHealthyUpstream            = "NR"
-	ResponseFlagRateLimited                  = "RL"
+	ResponseFlagUpstreamConnectionFailure      = "UF"
+	ResponseFlagUpstreamConnectionTerminated   = "UT"
+	ResponseFlagUpstreamOverflow               = "UO"
+	ResponseFlagNoHealthyUpstream              = "NR"
+	ResponseFlagRateLimited                    = "RL"
 	ResponseFlagDownstreamConnectionTerminated = "DC"
-	ResponseFlagUpstreamRequestTimeout       = "UT"
-	ResponseFlagLocalReset                   = "LR"
-	ResponseFlagUpstreamRemoteReset          = "UR"
-	ResponseFlagStreamIdleTimeout            = "SI"
-	ResponseFlagDurationTimeout              = "DT"
-	ResponseFlagRouteNotFound                = "NR"
-	ResponseFlagNoClusterFound               = "NC"
-	ResponseFlagDelayInjected                = "DI"
-	ResponseFlagFaultInjected                = "FI"
+	ResponseFlagUpstreamRequestTimeout         = "UT"
+	ResponseFlagLocalReset                     = "LR"
+	ResponseFlagUpstreamRemoteReset            = "UR"
+	ResponseFlagStreamIdleTimeout              = "SI"
+	ResponseFlagDurationTimeout                = "DT"
+	ResponseFlagRouteNotFound                  = "NR"
+	ResponseFlagNoClusterFound                 = "NC"
+	ResponseFlagDelayInjected                  = "DI"
+	ResponseFlagFaultInjected                  = "FI"
 )

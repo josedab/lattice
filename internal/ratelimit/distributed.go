@@ -112,11 +112,11 @@ type Limiter struct {
 
 // limitState tracks rate limit state for a key.
 type limitState struct {
-	tokens     float64
-	lastUpdate time.Time
-	requests   int64
+	tokens      float64
+	lastUpdate  time.Time
+	requests    int64
 	windowStart time.Time
-	mu         sync.Mutex
+	mu          sync.Mutex
 }
 
 // LimiterStats tracks limiter statistics.
@@ -615,8 +615,8 @@ type QuotaConfig struct {
 
 // QuotaManager manages usage quotas.
 type QuotaManager struct {
-	config    *QuotaConfig
-	usage     sync.Map // map[string]*quotaUsage
+	config *QuotaConfig
+	usage  sync.Map // map[string]*quotaUsage
 }
 
 type quotaUsage struct {
@@ -713,16 +713,16 @@ type AdaptiveConfig struct {
 
 // AdaptiveController adjusts limits based on system behavior.
 type AdaptiveController struct {
-	config        *AdaptiveConfig
-	limits        sync.Map // map[string]float64
-	measurements  sync.Map // map[string]*measurement
+	config       *AdaptiveConfig
+	limits       sync.Map // map[string]float64
+	measurements sync.Map // map[string]*measurement
 }
 
 type measurement struct {
-	latencies   []time.Duration
-	errors      int64
-	total       int64
-	mu          sync.Mutex
+	latencies []time.Duration
+	errors    int64
+	total     int64
+	mu        sync.Mutex
 }
 
 // NewAdaptiveController creates an adaptive controller.

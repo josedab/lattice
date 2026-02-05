@@ -297,8 +297,8 @@ type Endpoint struct {
 	Port           uint16
 	Weight         uint32
 	Metadata       map[string]string
-	healthy        int32  // atomic: 1=healthy, 0=unhealthy
-	activeRequests int64  // atomic: current active requests
+	healthy        int32 // atomic: 1=healthy, 0=unhealthy
+	activeRequests int64 // atomic: current active requests
 	totalRequests  uint64
 	totalFailures  uint64
 	addrCache      string // cached address string to avoid fmt.Sprintf on hot path

@@ -282,9 +282,9 @@ func TestForwarder_CopyResponse(t *testing.T) {
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
 		Header: http.Header{
-			"Content-Type":   []string{"text/plain"},
-			"X-Request-Id":   []string{"12345"},
-			"Cache-Control":  []string{"no-cache"},
+			"Content-Type":  []string{"text/plain"},
+			"X-Request-Id":  []string{"12345"},
+			"Cache-Control": []string{"no-cache"},
 		},
 		Body: io.NopCloser(bytes.NewBufferString("response body content")),
 	}

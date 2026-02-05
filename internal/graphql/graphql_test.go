@@ -544,9 +544,9 @@ func TestCalculateQueryDepth_EdgeCases(t *testing.T) {
 
 func TestEstimateQueryComplexity_Values(t *testing.T) {
 	tests := []struct {
-		name       string
-		query      string
-		wantMinGt  int // complexity should be > this
+		name      string
+		query     string
+		wantMinGt int // complexity should be > this
 	}{
 		{"empty query", "", -1},
 		{"single field", "{ id }", 0},
@@ -1233,7 +1233,7 @@ func TestNewQueryAnalyzer_Default(t *testing.T) {
 func TestNewQueryAnalyzer_CustomConfig(t *testing.T) {
 	cfg := &AnalyzerConfig{
 		EnableNPlusOneDetection: false,
-		NPlusOneThreshold:      5,
+		NPlusOneThreshold:       5,
 		MaxQueryDepth:           20,
 	}
 	qa := NewQueryAnalyzer(cfg)

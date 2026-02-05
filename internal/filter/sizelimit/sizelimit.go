@@ -163,7 +163,10 @@ func (f *Filter) calculateHeaderSize(headers http.Header) int64 {
 
 // limitedReader wraps an io.ReadCloser with size limiting.
 type limitedReader struct {
-	reader    interface{ Read([]byte) (int, error); Close() error }
+	reader interface {
+		Read([]byte) (int, error)
+		Close() error
+	}
 	remaining int64
 	exceeded  bool
 }

@@ -322,11 +322,11 @@ func (r *ProviderRegistry) SupportsFunctionCalling(name Provider) bool {
 type StreamingResponse struct {
 	Provider     Provider
 	Model        string
-	Delta        string        // Incremental content
-	FinishReason string        // Set when stream completes
-	Usage        *TokenUsage   // Set when stream completes
-	Error        error         // Set if an error occurs
-	Done         bool          // True when stream is complete
+	Delta        string      // Incremental content
+	FinishReason string      // Set when stream completes
+	Usage        *TokenUsage // Set when stream completes
+	Error        error       // Set if an error occurs
+	Done         bool        // True when stream is complete
 }
 
 // TokenUsage represents token usage information.

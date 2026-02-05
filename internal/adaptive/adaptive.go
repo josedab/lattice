@@ -22,35 +22,35 @@ var (
 type Algorithm string
 
 const (
-	AlgorithmP2C            Algorithm = "p2c"              // Power of Two Choices
-	AlgorithmWeightedP2C    Algorithm = "weighted_p2c"     // Weighted Power of Two Choices
-	AlgorithmLeastLoaded    Algorithm = "least_loaded"     // Least Loaded
-	AlgorithmPEAK_EWMA      Algorithm = "peak_ewma"        // Peak EWMA
-	AlgorithmAdaptive       Algorithm = "adaptive"         // Adaptive (auto-tuning)
+	AlgorithmP2C             Algorithm = "p2c"              // Power of Two Choices
+	AlgorithmWeightedP2C     Algorithm = "weighted_p2c"     // Weighted Power of Two Choices
+	AlgorithmLeastLoaded     Algorithm = "least_loaded"     // Least Loaded
+	AlgorithmPEAK_EWMA       Algorithm = "peak_ewma"        // Peak EWMA
+	AlgorithmAdaptive        Algorithm = "adaptive"         // Adaptive (auto-tuning)
 	AlgorithmLatencyWeighted Algorithm = "latency_weighted" // Latency Weighted
 )
 
 // Endpoint represents a backend endpoint
 type Endpoint struct {
-	Address     string
-	Port        int
-	Weight      int
-	Healthy     atomic.Bool
+	Address string
+	Port    int
+	Weight  int
+	Healthy atomic.Bool
 
 	// Metrics
-	activeRequests  atomic.Int64
-	totalRequests   atomic.Int64
-	totalErrors     atomic.Int64
-	latencySum      atomic.Int64
-	latencyCount    atomic.Int64
-	lastLatency     atomic.Int64
-	ewmaLatency     atomic.Int64
-	peakLatency     atomic.Int64
+	activeRequests atomic.Int64
+	totalRequests  atomic.Int64
+	totalErrors    atomic.Int64
+	latencySum     atomic.Int64
+	latencyCount   atomic.Int64
+	lastLatency    atomic.Int64
+	ewmaLatency    atomic.Int64
+	peakLatency    atomic.Int64
 
 	// Timestamps
-	lastSuccess     atomic.Int64
-	lastError       atomic.Int64
-	lastUpdate      atomic.Int64
+	lastSuccess atomic.Int64
+	lastError   atomic.Int64
+	lastUpdate  atomic.Int64
 }
 
 // NewEndpoint creates a new endpoint
@@ -191,12 +191,12 @@ func (e *Endpoint) Stats() map[string]interface{} {
 
 // LoadBalancer is the adaptive load balancer
 type LoadBalancer struct {
-	algorithm   Algorithm
-	endpoints   []*Endpoint
-	config      *Config
-	stats       *Stats
-	mu          sync.RWMutex
-	rand        *rand.Rand
+	algorithm     Algorithm
+	endpoints     []*Endpoint
+	config        *Config
+	stats         *Stats
+	mu            sync.RWMutex
+	rand          *rand.Rand
 	adaptiveState *AdaptiveState
 }
 
@@ -611,10 +611,10 @@ func (lb *LoadBalancer) GetStats() map[string]interface{} {
 
 // WeightedRoundRobin implements weighted round robin with smooth distribution
 type WeightedRoundRobin struct {
-	endpoints     []*Endpoint
-	currentWeights []int
+	endpoints        []*Endpoint
+	currentWeights   []int
 	effectiveWeights []int
-	mu            sync.Mutex
+	mu               sync.Mutex
 }
 
 // NewWeightedRoundRobin creates a new weighted round robin balancer

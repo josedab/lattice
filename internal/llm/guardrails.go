@@ -48,13 +48,13 @@ type GuardrailsConfig struct {
 
 // PIIDetectionConfig configures PII detection.
 type PIIDetectionConfig struct {
-	Enabled       bool
-	RedactInput   bool
-	RedactOutput  bool
-	BlockOnDetect bool
-	PIITypes      []PIIType
+	Enabled        bool
+	RedactInput    bool
+	RedactOutput   bool
+	BlockOnDetect  bool
+	PIITypes       []PIIType
 	CustomPatterns map[string]string // name -> regex pattern
-	Allowlist     []string           // Allowed values (e.g., company names)
+	Allowlist      []string          // Allowed values (e.g., company names)
 }
 
 // PIIType represents types of PII to detect.
@@ -89,15 +89,15 @@ type ContentModerationConfig struct {
 type ContentCategory string
 
 const (
-	ContentCategoryHate        ContentCategory = "hate"
-	ContentCategoryViolence    ContentCategory = "violence"
-	ContentCategorySexual      ContentCategory = "sexual"
-	ContentCategorySelfHarm    ContentCategory = "self_harm"
-	ContentCategoryHarassment  ContentCategory = "harassment"
-	ContentCategoryDangerous   ContentCategory = "dangerous"
-	ContentCategoryIllegal     ContentCategory = "illegal"
-	ContentCategoryMalware     ContentCategory = "malware"
-	ContentCategoryJailbreak   ContentCategory = "jailbreak"
+	ContentCategoryHate       ContentCategory = "hate"
+	ContentCategoryViolence   ContentCategory = "violence"
+	ContentCategorySexual     ContentCategory = "sexual"
+	ContentCategorySelfHarm   ContentCategory = "self_harm"
+	ContentCategoryHarassment ContentCategory = "harassment"
+	ContentCategoryDangerous  ContentCategory = "dangerous"
+	ContentCategoryIllegal    ContentCategory = "illegal"
+	ContentCategoryMalware    ContentCategory = "malware"
+	ContentCategoryJailbreak  ContentCategory = "jailbreak"
 )
 
 // SensitivityLevel determines how strict content moderation is.
@@ -111,11 +111,11 @@ const (
 
 // PromptGuardConfig configures prompt injection protection.
 type PromptGuardConfig struct {
-	Enabled              bool
-	DetectInjection      bool
-	DetectJailbreak      bool
-	MaxPromptLength      int
-	BlockSuspiciousChars bool
+	Enabled                 bool
+	DetectInjection         bool
+	DetectJailbreak         bool
+	MaxPromptLength         int
+	BlockSuspiciousChars    bool
 	CustomInjectionPatterns []string
 }
 
@@ -136,11 +136,11 @@ type GuardrailRateLimitConfig struct {
 
 // GuardrailResult represents the result of guardrail checks.
 type GuardrailResult struct {
-	Passed       bool              `json:"passed"`
-	Violations   []*Violation      `json:"violations,omitempty"`
-	ModifiedText string            `json:"modified_text,omitempty"`
+	Passed       bool                   `json:"passed"`
+	Violations   []*Violation           `json:"violations,omitempty"`
+	ModifiedText string                 `json:"modified_text,omitempty"`
 	Metadata     map[string]interface{} `json:"metadata,omitempty"`
-	Latency      time.Duration     `json:"latency"`
+	Latency      time.Duration          `json:"latency"`
 }
 
 // Violation represents a guardrail violation.
@@ -157,13 +157,13 @@ type Violation struct {
 type ViolationType string
 
 const (
-	ViolationTypePII            ViolationType = "pii"
-	ViolationTypeContent        ViolationType = "content"
+	ViolationTypePII             ViolationType = "pii"
+	ViolationTypeContent         ViolationType = "content"
 	ViolationTypePromptInjection ViolationType = "prompt_injection"
-	ViolationTypeJailbreak      ViolationType = "jailbreak"
-	ViolationTypeLength         ViolationType = "length"
-	ViolationTypeFormat         ViolationType = "format"
-	ViolationTypeCustom         ViolationType = "custom"
+	ViolationTypeJailbreak       ViolationType = "jailbreak"
+	ViolationTypeLength          ViolationType = "length"
+	ViolationTypeFormat          ViolationType = "format"
+	ViolationTypeCustom          ViolationType = "custom"
 )
 
 // TextLocation identifies where a violation occurred.
@@ -427,10 +427,10 @@ type PIIDetector struct {
 
 // PIIDetection represents a detected PII instance.
 type PIIDetection struct {
-	Type   PIIType
-	Value  string
-	Start  int
-	End    int
+	Type  PIIType
+	Value string
+	Start int
+	End   int
 }
 
 // PIIResult contains PII detection results.
@@ -462,15 +462,15 @@ func NewPIIDetector(config *PIIDetectionConfig) *PIIDetector {
 // initPatterns initializes PII detection patterns.
 func (d *PIIDetector) initPatterns() {
 	patterns := map[PIIType]string{
-		PIITypeEmail:      `\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b`,
-		PIITypePhone:      `\b(?:\+?1[-.\s]?)?\(?[0-9]{3}\)?[-.\s]?[0-9]{3}[-.\s]?[0-9]{4}\b`,
-		PIITypeSSN:        `\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b`,
-		PIITypeCreditCard: `\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|3[47][0-9]{13}|6(?:011|5[0-9][0-9])[0-9]{12})\b`,
-		PIITypeIPAddress:  `\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b`,
-		PIITypeAPIKey:     `\b(?:sk-[a-zA-Z0-9]{32,}|api[_-]?key[_-]?[a-zA-Z0-9]{16,}|AKIA[0-9A-Z]{16})\b`,
-		PIITypePassword:   `(?i)(?:password|passwd|pwd)\s*[=:]\s*['"]?([^'"\s]{8,})['"]?`,
+		PIITypeEmail:       `\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b`,
+		PIITypePhone:       `\b(?:\+?1[-.\s]?)?\(?[0-9]{3}\)?[-.\s]?[0-9]{3}[-.\s]?[0-9]{4}\b`,
+		PIITypeSSN:         `\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b`,
+		PIITypeCreditCard:  `\b(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|3[47][0-9]{13}|6(?:011|5[0-9][0-9])[0-9]{12})\b`,
+		PIITypeIPAddress:   `\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b`,
+		PIITypeAPIKey:      `\b(?:sk-[a-zA-Z0-9]{32,}|api[_-]?key[_-]?[a-zA-Z0-9]{16,}|AKIA[0-9A-Z]{16})\b`,
+		PIITypePassword:    `(?i)(?:password|passwd|pwd)\s*[=:]\s*['"]?([^'"\s]{8,})['"]?`,
 		PIITypeBankAccount: `\b\d{8,17}\b`,
-		PIITypePassport:   `\b[A-Z]{1,2}[0-9]{6,9}\b`,
+		PIITypePassport:    `\b[A-Z]{1,2}[0-9]{6,9}\b`,
 	}
 
 	for piiType, pattern := range patterns {

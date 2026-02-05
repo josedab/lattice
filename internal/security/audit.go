@@ -24,10 +24,10 @@ type AuditEventType string
 
 const (
 	// Authentication events
-	AuditEventAuthSuccess AuditEventType = "auth.success"
-	AuditEventAuthFailure AuditEventType = "auth.failure"
-	AuditEventAuthLogout  AuditEventType = "auth.logout"
-	AuditEventTokenIssued AuditEventType = "auth.token_issued"
+	AuditEventAuthSuccess  AuditEventType = "auth.success"
+	AuditEventAuthFailure  AuditEventType = "auth.failure"
+	AuditEventAuthLogout   AuditEventType = "auth.logout"
+	AuditEventTokenIssued  AuditEventType = "auth.token_issued"
 	AuditEventTokenRevoked AuditEventType = "auth.token_revoked"
 
 	// Authorization events
@@ -36,16 +36,16 @@ const (
 	AuditEventPolicyChange AuditEventType = "authz.policy_change"
 
 	// Security events
-	AuditEventWAFBlock     AuditEventType = "security.waf_block"
-	AuditEventRateLimit    AuditEventType = "security.rate_limit"
-	AuditEventAnomalous    AuditEventType = "security.anomalous"
+	AuditEventWAFBlock       AuditEventType = "security.waf_block"
+	AuditEventRateLimit      AuditEventType = "security.rate_limit"
+	AuditEventAnomalous      AuditEventType = "security.anomalous"
 	AuditEventThreatDetected AuditEventType = "security.threat_detected"
 
 	// Data events
-	AuditEventDataAccess   AuditEventType = "data.access"
-	AuditEventDataModify   AuditEventType = "data.modify"
-	AuditEventDataDelete   AuditEventType = "data.delete"
-	AuditEventDataExport   AuditEventType = "data.export"
+	AuditEventDataAccess AuditEventType = "data.access"
+	AuditEventDataModify AuditEventType = "data.modify"
+	AuditEventDataDelete AuditEventType = "data.delete"
+	AuditEventDataExport AuditEventType = "data.export"
 
 	// System events
 	AuditEventConfigChange AuditEventType = "system.config_change"
@@ -54,11 +54,11 @@ const (
 	AuditEventHealthCheck  AuditEventType = "system.health_check"
 
 	// Admin events
-	AuditEventAdminAction  AuditEventType = "admin.action"
-	AuditEventUserCreate   AuditEventType = "admin.user_create"
-	AuditEventUserModify   AuditEventType = "admin.user_modify"
-	AuditEventUserDelete   AuditEventType = "admin.user_delete"
-	AuditEventRoleAssign   AuditEventType = "admin.role_assign"
+	AuditEventAdminAction AuditEventType = "admin.action"
+	AuditEventUserCreate  AuditEventType = "admin.user_create"
+	AuditEventUserModify  AuditEventType = "admin.user_modify"
+	AuditEventUserDelete  AuditEventType = "admin.user_delete"
+	AuditEventRoleAssign  AuditEventType = "admin.role_assign"
 )
 
 // AuditSeverity represents the severity level of an audit event.
@@ -75,11 +75,11 @@ const (
 // StructuredAuditEntry represents a comprehensive audit log entry.
 type StructuredAuditEntry struct {
 	// Core fields
-	ID          string         `json:"id"`
-	Timestamp   time.Time      `json:"timestamp"`
-	EventType   AuditEventType `json:"event_type"`
-	Severity    AuditSeverity  `json:"severity"`
-	Version     string         `json:"version"` // Schema version
+	ID        string         `json:"id"`
+	Timestamp time.Time      `json:"timestamp"`
+	EventType AuditEventType `json:"event_type"`
+	Severity  AuditSeverity  `json:"severity"`
+	Version   string         `json:"version"` // Schema version
 
 	// Actor information
 	Actor *AuditActor `json:"actor,omitempty"`
@@ -225,12 +225,12 @@ type StructuredAuditConfig struct {
 
 // AuditLoggerStats tracks audit logger statistics.
 type AuditLoggerStats struct {
-	EventsLogged    atomic.Int64
-	EventsDropped   atomic.Int64
-	FlushCount      atomic.Int64
-	FlushErrors     atomic.Int64
-	SinkErrors      atomic.Int64
-	BytesWritten    atomic.Int64
+	EventsLogged  atomic.Int64
+	EventsDropped atomic.Int64
+	FlushCount    atomic.Int64
+	FlushErrors   atomic.Int64
+	SinkErrors    atomic.Int64
+	BytesWritten  atomic.Int64
 }
 
 // AuditSink represents a destination for audit logs.
@@ -254,12 +254,12 @@ func NewStructuredAuditLogger(config *StructuredAuditConfig) *StructuredAuditLog
 	}
 
 	logger := &StructuredAuditLogger{
-		config:  config,
-		buffer:  make([]*StructuredAuditEntry, 0, config.BufferSize),
-		sinks:   make([]AuditSink, 0),
-		stats:   &AuditLoggerStats{},
-		stopCh:  make(chan struct{}),
-		doneCh:  make(chan struct{}),
+		config: config,
+		buffer: make([]*StructuredAuditEntry, 0, config.BufferSize),
+		sinks:  make([]AuditSink, 0),
+		stats:  &AuditLoggerStats{},
+		stopCh: make(chan struct{}),
+		doneCh: make(chan struct{}),
 	}
 
 	if config.EnableSigning && config.SigningKey != "" {
@@ -617,20 +617,20 @@ func (l *StructuredAuditLogger) GetStats() map[string]int64 {
 
 // FileSink writes audit logs to files with rotation.
 type FileSink struct {
-	config      *FileSinkConfig
-	currentFile *os.File
-	mu          sync.Mutex
+	config       *FileSinkConfig
+	currentFile  *os.File
+	mu           sync.Mutex
 	bytesWritten int64
 }
 
 // FileSinkConfig configures the file sink.
 type FileSinkConfig struct {
-	Path           string
-	MaxSize        int64 // Max file size before rotation
-	MaxAge         time.Duration
-	MaxBackups     int
-	Compress       bool
-	JSON           bool
+	Path       string
+	MaxSize    int64 // Max file size before rotation
+	MaxAge     time.Duration
+	MaxBackups int
+	Compress   bool
+	JSON       bool
 }
 
 // NewFileSink creates a new file sink.
@@ -1012,30 +1012,30 @@ func (s *SyslogSink) Close() error {
 
 // AuditQuery represents an audit log query.
 type AuditQuery struct {
-	StartTime    time.Time
-	EndTime      time.Time
-	EventTypes   []AuditEventType
-	Severities   []AuditSeverity
-	ActorIDs     []string
-	ActorIPs     []string
-	TargetIDs    []string
-	TargetPaths  []string
-	Status       []string
-	SearchText   string
-	Limit        int
-	Offset       int
-	SortBy       string // timestamp, severity, event_type
-	SortOrder    string // asc, desc
+	StartTime   time.Time
+	EndTime     time.Time
+	EventTypes  []AuditEventType
+	Severities  []AuditSeverity
+	ActorIDs    []string
+	ActorIPs    []string
+	TargetIDs   []string
+	TargetPaths []string
+	Status      []string
+	SearchText  string
+	Limit       int
+	Offset      int
+	SortBy      string // timestamp, severity, event_type
+	SortOrder   string // asc, desc
 }
 
 // AuditQueryResult represents query results.
 type AuditQueryResult struct {
-	Entries    []*StructuredAuditEntry `json:"entries"`
-	Total      int                     `json:"total"`
-	Limit      int                     `json:"limit"`
-	Offset     int                     `json:"offset"`
-	HasMore    bool                    `json:"has_more"`
-	QueryTime  time.Duration           `json:"query_time"`
+	Entries   []*StructuredAuditEntry `json:"entries"`
+	Total     int                     `json:"total"`
+	Limit     int                     `json:"limit"`
+	Offset    int                     `json:"offset"`
+	HasMore   bool                    `json:"has_more"`
+	QueryTime time.Duration           `json:"query_time"`
 }
 
 // AuditAnalytics provides audit log analytics.
@@ -1046,35 +1046,35 @@ type AuditAnalytics struct {
 
 // AuditSummary represents an audit summary.
 type AuditSummary struct {
-	TotalEvents     int64                       `json:"total_events"`
-	EventsByType    map[AuditEventType]int64    `json:"events_by_type"`
-	EventsBySeverity map[AuditSeverity]int64    `json:"events_by_severity"`
-	EventsByStatus  map[string]int64            `json:"events_by_status"`
-	TopActors       []ActorActivity             `json:"top_actors"`
-	TopTargets      []TargetActivity            `json:"top_targets"`
-	Timeline        []TimelineEntry             `json:"timeline"`
-	Period          TimePeriod                  `json:"period"`
+	TotalEvents      int64                    `json:"total_events"`
+	EventsByType     map[AuditEventType]int64 `json:"events_by_type"`
+	EventsBySeverity map[AuditSeverity]int64  `json:"events_by_severity"`
+	EventsByStatus   map[string]int64         `json:"events_by_status"`
+	TopActors        []ActorActivity          `json:"top_actors"`
+	TopTargets       []TargetActivity         `json:"top_targets"`
+	Timeline         []TimelineEntry          `json:"timeline"`
+	Period           TimePeriod               `json:"period"`
 }
 
 // ActorActivity represents actor activity summary.
 type ActorActivity struct {
-	ActorID     string `json:"actor_id"`
-	ActorType   string `json:"actor_type"`
-	EventCount  int64  `json:"event_count"`
-	DenyCount   int64  `json:"deny_count"`
+	ActorID    string `json:"actor_id"`
+	ActorType  string `json:"actor_type"`
+	EventCount int64  `json:"event_count"`
+	DenyCount  int64  `json:"deny_count"`
 }
 
 // TargetActivity represents target activity summary.
 type TargetActivity struct {
-	TargetPath  string `json:"target_path"`
-	EventCount  int64  `json:"event_count"`
+	TargetPath string `json:"target_path"`
+	EventCount int64  `json:"event_count"`
 }
 
 // TimelineEntry represents a point in the timeline.
 type TimelineEntry struct {
-	Timestamp   time.Time `json:"timestamp"`
-	EventCount  int64     `json:"event_count"`
-	DenyCount   int64     `json:"deny_count"`
+	Timestamp  time.Time `json:"timestamp"`
+	EventCount int64     `json:"event_count"`
+	DenyCount  int64     `json:"deny_count"`
 }
 
 // TimePeriod represents a time period.
@@ -1148,12 +1148,12 @@ func BuildAuditEntry(
 
 	if req != nil {
 		entry.Request = &AuditRequest{
-			Method:      req.Method,
-			Path:        req.URL.Path,
-			Query:       req.URL.Query(),
-			Headers:     make(map[string]string),
-			Protocol:    req.Proto,
-			TLS:         req.TLS != nil,
+			Method:   req.Method,
+			Path:     req.URL.Path,
+			Query:    req.URL.Query(),
+			Headers:  make(map[string]string),
+			Protocol: req.Proto,
+			TLS:      req.TLS != nil,
 		}
 
 		// Copy headers (will be filtered by logger)

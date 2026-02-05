@@ -364,7 +364,7 @@ func TestGRPCWebHandler_BinaryMode(t *testing.T) {
 
 	// Create valid gRPC-Web frame
 	frame := make([]byte, 10)
-	frame[0] = 0                 // flags
+	frame[0] = 0                                        // flags
 	frame[1], frame[2], frame[3], frame[4] = 0, 0, 0, 5 // length = 5
 	copy(frame[5:], []byte("hello"))
 
@@ -749,13 +749,13 @@ func TestGrpcToHTTPStatus(t *testing.T) {
 		grpc int
 		http int
 	}{
-		{0, 200},   // OK
-		{3, 400},   // INVALID_ARGUMENT
-		{5, 404},   // NOT_FOUND
-		{7, 403},   // PERMISSION_DENIED
-		{14, 503},  // UNAVAILABLE
-		{16, 401},  // UNAUTHENTICATED
-		{99, 500},  // Unknown -> Internal
+		{0, 200},  // OK
+		{3, 400},  // INVALID_ARGUMENT
+		{5, 404},  // NOT_FOUND
+		{7, 403},  // PERMISSION_DENIED
+		{14, 503}, // UNAVAILABLE
+		{16, 401}, // UNAUTHENTICATED
+		{99, 500}, // Unknown -> Internal
 	}
 
 	for _, tt := range tests {

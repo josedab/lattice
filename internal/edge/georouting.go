@@ -55,40 +55,40 @@ type GeoRouterConfig struct {
 
 // Region represents a geographic region with endpoints.
 type Region struct {
-	ID          string         `json:"id"`
-	Name        string         `json:"name"`
-	Code        string         `json:"code"` // ISO country/region code
-	Latitude    float64        `json:"latitude"`
-	Longitude   float64        `json:"longitude"`
-	Endpoints   []*RegionEndpoint `json:"endpoints"`
-	Priority    int            `json:"priority"`
-	Weight      int            `json:"weight"`
-	Enabled     bool           `json:"enabled"`
-	MaxCapacity int            `json:"max_capacity,omitempty"`
-	Tags        []string       `json:"tags,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
-
-	// Runtime state
-	healthy      atomic.Bool
-	activeConns  atomic.Int64
-	latencyMs    atomic.Int64
-	failures     atomic.Int32
-}
-
-// RegionEndpoint represents an endpoint within a region.
-type RegionEndpoint struct {
 	ID          string            `json:"id"`
-	Address     string            `json:"address"`
-	Weight      int               `json:"weight"`
+	Name        string            `json:"name"`
+	Code        string            `json:"code"` // ISO country/region code
+	Latitude    float64           `json:"latitude"`
+	Longitude   float64           `json:"longitude"`
+	Endpoints   []*RegionEndpoint `json:"endpoints"`
 	Priority    int               `json:"priority"`
-	Healthy     bool              `json:"healthy"`
+	Weight      int               `json:"weight"`
+	Enabled     bool              `json:"enabled"`
+	MaxCapacity int               `json:"max_capacity,omitempty"`
 	Tags        []string          `json:"tags,omitempty"`
 	Metadata    map[string]string `json:"metadata,omitempty"`
 
 	// Runtime state
-	failures    atomic.Int32
+	healthy     atomic.Bool
+	activeConns atomic.Int64
 	latencyMs   atomic.Int64
-	lastCheck   atomic.Int64
+	failures    atomic.Int32
+}
+
+// RegionEndpoint represents an endpoint within a region.
+type RegionEndpoint struct {
+	ID       string            `json:"id"`
+	Address  string            `json:"address"`
+	Weight   int               `json:"weight"`
+	Priority int               `json:"priority"`
+	Healthy  bool              `json:"healthy"`
+	Tags     []string          `json:"tags,omitempty"`
+	Metadata map[string]string `json:"metadata,omitempty"`
+
+	// Runtime state
+	failures  atomic.Int32
+	latencyMs atomic.Int64
+	lastCheck atomic.Int64
 }
 
 // GeoIPResolver resolves IP addresses to geographic locations.
@@ -113,13 +113,13 @@ type GeoLocation struct {
 
 // GeoRouterStats tracks geo router statistics.
 type GeoRouterStats struct {
-	Requests         atomic.Int64
-	GeoLookups       atomic.Int64
-	GeoLookupErrors  atomic.Int64
-	RegionSelections atomic.Int64
-	Failovers        atomic.Int64
+	Requests          atomic.Int64
+	GeoLookups        atomic.Int64
+	GeoLookupErrors   atomic.Int64
+	RegionSelections  atomic.Int64
+	Failovers         atomic.Int64
 	NoRegionAvailable atomic.Int64
-	ByRegion         sync.Map // map[string]*atomic.Int64
+	ByRegion          sync.Map // map[string]*atomic.Int64
 }
 
 // NewGeoRouter creates a new geo router.
@@ -295,9 +295,9 @@ func (gr *GeoRouter) selectRegion(ctx context.Context, location *GeoLocation) (*
 
 		// Calculate composite score (lower is better)
 		// Weight: distance (50%), latency (30%), priority (20%)
-		distanceScore := distance / 1000 // Normalize to 0-10 range (for <10000km)
+		distanceScore := distance / 1000             // Normalize to 0-10 range (for <10000km)
 		latencyScore := float64(score.latency) / 100 // Normalize to 0-10 range (for <1000ms)
-		priorityScore := float64(10 - r.Priority) // Invert priority (higher priority = lower score)
+		priorityScore := float64(10 - r.Priority)    // Invert priority (higher priority = lower score)
 
 		score.score = distanceScore*0.5 + latencyScore*0.3 + priorityScore*0.2
 		scores = append(scores, score)
@@ -456,9 +456,9 @@ type GeoFence struct {
 type GeoFenceType string
 
 const (
-	GeoFenceTypePolygon  GeoFenceType = "polygon"
-	GeoFenceTypeCircle   GeoFenceType = "circle"
-	GeoFenceTypeCountry  GeoFenceType = "country"
+	GeoFenceTypePolygon   GeoFenceType = "polygon"
+	GeoFenceTypeCircle    GeoFenceType = "circle"
+	GeoFenceTypeCountry   GeoFenceType = "country"
 	GeoFenceTypeContinent GeoFenceType = "continent"
 )
 
@@ -466,10 +466,10 @@ const (
 type GeoFenceAction string
 
 const (
-	GeoFenceActionAllow   GeoFenceAction = "allow"
-	GeoFenceActionDeny    GeoFenceAction = "deny"
+	GeoFenceActionAllow    GeoFenceAction = "allow"
+	GeoFenceActionDeny     GeoFenceAction = "deny"
 	GeoFenceActionRedirect GeoFenceAction = "redirect"
-	GeoFenceActionRoute   GeoFenceAction = "route"
+	GeoFenceActionRoute    GeoFenceAction = "route"
 )
 
 // GeoCoordinate represents a geographic coordinate.
@@ -675,11 +675,11 @@ func (r *SimpleGeoIPResolver) Resolve(ip string) (*GeoLocation, error) {
 
 // HTTPGeoIPResolver resolves IPs using an HTTP API.
 type HTTPGeoIPResolver struct {
-	client    *http.Client
-	apiURL    string
-	apiKey    string
-	cache     sync.Map // map[string]*cachedLocation
-	cacheTTL  time.Duration
+	client   *http.Client
+	apiURL   string
+	apiKey   string
+	cache    sync.Map // map[string]*cachedLocation
+	cacheTTL time.Duration
 }
 
 type cachedLocation struct {

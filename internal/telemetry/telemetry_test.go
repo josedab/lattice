@@ -331,11 +331,11 @@ func TestMeterHistogram(t *testing.T) {
 		t.Fatal("expected histogram to be created")
 	}
 
-	histogram.Record(0.005)  // Falls in 0.01 bucket
-	histogram.Record(0.05)   // Falls in 0.1 bucket
-	histogram.Record(0.5)    // Falls in 1 bucket
-	histogram.Record(5)      // Falls in 10 bucket
-	histogram.Record(15)     // Falls in +Inf bucket
+	histogram.Record(0.005) // Falls in 0.01 bucket
+	histogram.Record(0.05)  // Falls in 0.1 bucket
+	histogram.Record(0.5)   // Falls in 1 bucket
+	histogram.Record(5)     // Falls in 10 bucket
+	histogram.Record(15)    // Falls in +Inf bucket
 
 	if histogram.Count() != 5 {
 		t.Errorf("expected count 5, got %d", histogram.Count())

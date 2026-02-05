@@ -46,4 +46,3 @@ func TestManager_CreateChain_UnknownType(t *testing.T) {
 		t.Fatal("expected chain to be created")
 	}
 }
-

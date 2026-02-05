@@ -405,35 +405,35 @@ type ABACConfig struct {
 
 // ABACPolicy represents an ABAC policy.
 type ABACPolicy struct {
-	ID          string           `json:"id"`
-	Name        string           `json:"name"`
-	Description string           `json:"description,omitempty"`
-	Effect      PolicyEffect     `json:"effect"` // permit or deny
-	Priority    int              `json:"priority"`
-	Target      *PolicyTarget    `json:"target,omitempty"`
-	Conditions  []ABACCondition  `json:"conditions"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Description string             `json:"description,omitempty"`
+	Effect      PolicyEffect       `json:"effect"` // permit or deny
+	Priority    int                `json:"priority"`
+	Target      *PolicyTarget      `json:"target,omitempty"`
+	Conditions  []ABACCondition    `json:"conditions"`
 	Obligations []PolicyObligation `json:"obligations,omitempty"`
-	Advice      []PolicyAdvice   `json:"advice,omitempty"`
-	Enabled     bool             `json:"enabled"`
-	CreatedAt   time.Time        `json:"created_at"`
-	UpdatedAt   time.Time        `json:"updated_at"`
+	Advice      []PolicyAdvice     `json:"advice,omitempty"`
+	Enabled     bool               `json:"enabled"`
+	CreatedAt   time.Time          `json:"created_at"`
+	UpdatedAt   time.Time          `json:"updated_at"`
 }
 
 // PolicyEffect represents the effect of a policy decision.
 type PolicyEffect string
 
 const (
-	EffectPermit      PolicyEffect = "permit"
-	EffectDeny        PolicyEffect = "deny"
+	EffectPermit        PolicyEffect = "permit"
+	EffectDeny          PolicyEffect = "deny"
 	EffectIndeterminate PolicyEffect = "indeterminate"
 	EffectNotApplicable PolicyEffect = "not_applicable"
 )
 
 // PolicyTarget defines when a policy applies.
 type PolicyTarget struct {
-	Subjects   []AttributeMatch `json:"subjects,omitempty"`
-	Resources  []AttributeMatch `json:"resources,omitempty"`
-	Actions    []string         `json:"actions,omitempty"`
+	Subjects     []AttributeMatch `json:"subjects,omitempty"`
+	Resources    []AttributeMatch `json:"resources,omitempty"`
+	Actions      []string         `json:"actions,omitempty"`
 	Environments []AttributeMatch `json:"environments,omitempty"`
 }
 
@@ -464,9 +464,9 @@ type PolicyObligation struct {
 
 // PolicyAdvice represents advisory information returned with a decision.
 type PolicyAdvice struct {
-	ID      string `json:"id"`
+	ID      string       `json:"id"`
 	Effect  PolicyEffect `json:"effect"`
-	Message string `json:"message"`
+	Message string       `json:"message"`
 }
 
 // ABACRequest represents an ABAC authorization request.
@@ -515,21 +515,21 @@ type ResourceAttributes struct {
 // ActionAttributes contains action attributes for ABAC.
 type ActionAttributes struct {
 	ID         string                 `json:"id"`
-	Name       string                 `json:"name"` // read, write, delete, execute
+	Name       string                 `json:"name"`             // read, write, delete, execute
 	Method     string                 `json:"method,omitempty"` // HTTP method
 	Attributes map[string]interface{} `json:"attributes,omitempty"`
 }
 
 // EnvironmentAttributes contains environment context for ABAC.
 type EnvironmentAttributes struct {
-	CurrentTime time.Time              `json:"current_time"`
-	Timezone    string                 `json:"timezone,omitempty"`
-	DayOfWeek   string                 `json:"day_of_week,omitempty"`
-	Region      string                 `json:"region,omitempty"`
-	Cluster     string                 `json:"cluster,omitempty"`
-	IsBusinessHours bool               `json:"is_business_hours"`
-	RiskScore   float64                `json:"risk_score,omitempty"`
-	Attributes  map[string]interface{} `json:"attributes,omitempty"`
+	CurrentTime     time.Time              `json:"current_time"`
+	Timezone        string                 `json:"timezone,omitempty"`
+	DayOfWeek       string                 `json:"day_of_week,omitempty"`
+	Region          string                 `json:"region,omitempty"`
+	Cluster         string                 `json:"cluster,omitempty"`
+	IsBusinessHours bool                   `json:"is_business_hours"`
+	RiskScore       float64                `json:"risk_score,omitempty"`
+	Attributes      map[string]interface{} `json:"attributes,omitempty"`
 }
 
 // ABACResult represents an ABAC decision result.
@@ -571,9 +571,9 @@ type AttributeFetcher interface {
 func NewABACEngine(config *ABACConfig) *ABACEngine {
 	if config == nil {
 		config = &ABACConfig{
-			DefaultDecision:   false,
-			CombineAlgorithm:  "deny-override",
-			AttributeCacheTTL: 5 * time.Minute,
+			DefaultDecision:    false,
+			CombineAlgorithm:   "deny-override",
+			AttributeCacheTTL:  5 * time.Minute,
 			ValidateAttributes: true,
 		}
 	}
@@ -834,12 +834,12 @@ func (e *ABACEngine) evaluateDenyOverride(ctx context.Context, policies []*ABACP
 
 		if decision == EffectDeny {
 			return &ABACResult{
-				Decision:   EffectDeny,
-				PolicyID:   policy.ID,
-				PolicyName: policy.Name,
-				Reason:     "denied by policy (deny-override)",
+				Decision:    EffectDeny,
+				PolicyID:    policy.ID,
+				PolicyName:  policy.Name,
+				Reason:      "denied by policy (deny-override)",
 				Obligations: e.collectObligations(policy, EffectDeny),
-				Advice:     e.collectAdvice(policy, EffectDeny),
+				Advice:      e.collectAdvice(policy, EffectDeny),
 			}
 		}
 
@@ -1287,14 +1287,14 @@ type ZeroTrustConfig struct {
 
 // ZeroTrustStats tracks zero-trust engine statistics.
 type ZeroTrustStats struct {
-	Requests      atomic.Int64
-	Allowed       atomic.Int64
-	Denied        atomic.Int64
-	WAFBlocked    atomic.Int64
-	JWTFailed     atomic.Int64
-	OPADenied     atomic.Int64
-	ABACDenied    atomic.Int64
-	PolicyDenied  atomic.Int64
+	Requests     atomic.Int64
+	Allowed      atomic.Int64
+	Denied       atomic.Int64
+	WAFBlocked   atomic.Int64
+	JWTFailed    atomic.Int64
+	OPADenied    atomic.Int64
+	ABACDenied   atomic.Int64
+	PolicyDenied atomic.Int64
 }
 
 // ZeroTrustRequest represents a zero-trust evaluation request.
@@ -1615,14 +1615,14 @@ func (e *ZeroTrustEngine) auditDecision(req *ZeroTrustRequest, result *ZeroTrust
 // GetStats returns zero-trust engine statistics.
 func (e *ZeroTrustEngine) GetStats() map[string]int64 {
 	return map[string]int64{
-		"requests":       e.stats.Requests.Load(),
-		"allowed":        e.stats.Allowed.Load(),
-		"denied":         e.stats.Denied.Load(),
-		"waf_blocked":    e.stats.WAFBlocked.Load(),
-		"jwt_failed":     e.stats.JWTFailed.Load(),
-		"opa_denied":     e.stats.OPADenied.Load(),
-		"abac_denied":    e.stats.ABACDenied.Load(),
-		"policy_denied":  e.stats.PolicyDenied.Load(),
+		"requests":      e.stats.Requests.Load(),
+		"allowed":       e.stats.Allowed.Load(),
+		"denied":        e.stats.Denied.Load(),
+		"waf_blocked":   e.stats.WAFBlocked.Load(),
+		"jwt_failed":    e.stats.JWTFailed.Load(),
+		"opa_denied":    e.stats.OPADenied.Load(),
+		"abac_denied":   e.stats.ABACDenied.Load(),
+		"policy_denied": e.stats.PolicyDenied.Load(),
 	}
 }
 

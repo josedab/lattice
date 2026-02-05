@@ -36,13 +36,13 @@ type Server struct {
 	forwarder  *Forwarder
 	dispatcher *Dispatcher
 
-	mu               sync.RWMutex
-	ctx              context.Context
-	cancel           context.CancelFunc
-	wg               sync.WaitGroup
-	activeConns      int64 // atomic: number of active connections
-	shutdownTimeout  time.Duration
-	draining         int32 // atomic: 1 if draining connections
+	mu              sync.RWMutex
+	ctx             context.Context
+	cancel          context.CancelFunc
+	wg              sync.WaitGroup
+	activeConns     int64 // atomic: number of active connections
+	shutdownTimeout time.Duration
+	draining        int32 // atomic: 1 if draining connections
 }
 
 // NewServer creates a new proxy server.

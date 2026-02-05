@@ -16,11 +16,11 @@ import (
 
 // Common errors
 var (
-	ErrInvalidTransform    = errors.New("invalid transformation")
-	ErrTransformFailed     = errors.New("transformation failed")
-	ErrTemplateError       = errors.New("template execution error")
-	ErrJSONPathError       = errors.New("JSON path error")
-	ErrConditionNotMet     = errors.New("transformation condition not met")
+	ErrInvalidTransform = errors.New("invalid transformation")
+	ErrTransformFailed  = errors.New("transformation failed")
+	ErrTemplateError    = errors.New("template execution error")
+	ErrJSONPathError    = errors.New("JSON path error")
+	ErrConditionNotMet  = errors.New("transformation condition not met")
 )
 
 // TransformType defines the type of transformation

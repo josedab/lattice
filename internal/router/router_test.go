@@ -50,38 +50,38 @@ func TestRouter_Route(t *testing.T) {
 	}
 
 	tests := []struct {
-		name           string
-		path           string
-		host           string
-		expectedRoute  string
+		name            string
+		path            string
+		host            string
+		expectedRoute   string
 		expectedCluster string
 	}{
 		{
-			name:           "match prefix /api/v1",
-			path:           "/api/v1/users",
-			host:           "example.com",
-			expectedRoute:  "api-v1",
+			name:            "match prefix /api/v1",
+			path:            "/api/v1/users",
+			host:            "example.com",
+			expectedRoute:   "api-v1",
 			expectedCluster: "api-v1-cluster",
 		},
 		{
-			name:           "match exact /api/v2/users",
-			path:           "/api/v2/users",
-			host:           "example.com",
-			expectedRoute:  "api-v2",
+			name:            "match exact /api/v2/users",
+			path:            "/api/v2/users",
+			host:            "example.com",
+			expectedRoute:   "api-v2",
 			expectedCluster: "api-v2-cluster",
 		},
 		{
-			name:           "match default",
-			path:           "/other",
-			host:           "example.com",
-			expectedRoute:  "default",
+			name:            "match default",
+			path:            "/other",
+			host:            "example.com",
+			expectedRoute:   "default",
 			expectedCluster: "default-cluster",
 		},
 		{
-			name:           "wildcard host",
-			path:           "/api/v1/test",
-			host:           "other.com",
-			expectedRoute:  "api-v1",
+			name:            "wildcard host",
+			path:            "/api/v1/test",
+			host:            "other.com",
+			expectedRoute:   "api-v1",
 			expectedCluster: "api-v1-cluster",
 		},
 	}
@@ -211,8 +211,8 @@ func TestRouteTable_AtomicUpdate(t *testing.T) {
 			Domains: []string{"*"},
 			Routes: []*types.RouteConfig{
 				{
-					Name: "route-v1",
-					Match: &types.RouteMatch{PathPrefix: "/"},
+					Name:   "route-v1",
+					Match:  &types.RouteMatch{PathPrefix: "/"},
 					Action: &types.RouteAction{Cluster: "cluster-v1"},
 				},
 			},
@@ -236,8 +236,8 @@ func TestRouteTable_AtomicUpdate(t *testing.T) {
 			Domains: []string{"*"},
 			Routes: []*types.RouteConfig{
 				{
-					Name: "route-v2",
-					Match: &types.RouteMatch{PathPrefix: "/"},
+					Name:   "route-v2",
+					Match:  &types.RouteMatch{PathPrefix: "/"},
 					Action: &types.RouteAction{Cluster: "cluster-v2"},
 				},
 			},

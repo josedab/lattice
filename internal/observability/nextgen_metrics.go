@@ -10,31 +10,31 @@ import (
 // NextGenMetrics contains metrics for next-generation features.
 type NextGenMetrics struct {
 	// Edge computing metrics
-	EdgeCacheHits        *prometheus.CounterVec
-	EdgeCacheMisses      *prometheus.CounterVec
-	EdgeCacheSize        *prometheus.GaugeVec
-	EdgeCacheEvictions   *prometheus.CounterVec
-	EdgeFunctionExecutions *prometheus.CounterVec
-	EdgeFunctionDuration *prometheus.HistogramVec
-	EdgeFunctionErrors   *prometheus.CounterVec
-	EdgeFunctionMemory   *prometheus.GaugeVec
+	EdgeCacheHits           *prometheus.CounterVec
+	EdgeCacheMisses         *prometheus.CounterVec
+	EdgeCacheSize           *prometheus.GaugeVec
+	EdgeCacheEvictions      *prometheus.CounterVec
+	EdgeFunctionExecutions  *prometheus.CounterVec
+	EdgeFunctionDuration    *prometheus.HistogramVec
+	EdgeFunctionErrors      *prometheus.CounterVec
+	EdgeFunctionMemory      *prometheus.GaugeVec
 	EdgeGeoRoutingDecisions *prometheus.CounterVec
-	EdgeGeoRoutingLatency *prometheus.HistogramVec
+	EdgeGeoRoutingLatency   *prometheus.HistogramVec
 
 	// gRPC-Web gateway metrics
-	GRPCWebRequestsTotal    *prometheus.CounterVec
-	GRPCWebRequestDuration  *prometheus.HistogramVec
-	GRPCWebStreamDuration   *prometheus.HistogramVec
-	GRPCWebStreamsActive    *prometheus.GaugeVec
-	GRPCWebBytesReceived    *prometheus.CounterVec
-	GRPCWebBytesSent        *prometheus.CounterVec
-	GRPCWebWebsocketConns   *prometheus.GaugeVec
-	GRPCWebErrors           *prometheus.CounterVec
+	GRPCWebRequestsTotal   *prometheus.CounterVec
+	GRPCWebRequestDuration *prometheus.HistogramVec
+	GRPCWebStreamDuration  *prometheus.HistogramVec
+	GRPCWebStreamsActive   *prometheus.GaugeVec
+	GRPCWebBytesReceived   *prometheus.CounterVec
+	GRPCWebBytesSent       *prometheus.CounterVec
+	GRPCWebWebsocketConns  *prometheus.GaugeVec
+	GRPCWebErrors          *prometheus.CounterVec
 
 	// Protocol detection metrics
-	ProtocolDetections      *prometheus.CounterVec
+	ProtocolDetections        *prometheus.CounterVec
 	ProtocolDetectionDuration *prometheus.HistogramVec
-	ProtocolDetectionErrors *prometheus.CounterVec
+	ProtocolDetectionErrors   *prometheus.CounterVec
 
 	// GitOps metrics
 	GitOpsSyncsTotal        *prometheus.CounterVec

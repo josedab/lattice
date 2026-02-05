@@ -215,7 +215,10 @@ func TestFilter_OnRequest_ValidRequest(t *testing.T) {
 func TestLimitedReader(t *testing.T) {
 	original := io.NopCloser(bytes.NewReader([]byte("hello world")))
 	reader := &limitedReader{
-		reader:    original.(interface{ Read([]byte) (int, error); Close() error }),
+		reader: original.(interface {
+			Read([]byte) (int, error)
+			Close() error
+		}),
 		remaining: 5,
 	}
 
@@ -242,7 +245,10 @@ func TestLimitedReader(t *testing.T) {
 func TestLimitedReader_Close(t *testing.T) {
 	original := io.NopCloser(bytes.NewReader([]byte("test")))
 	reader := &limitedReader{
-		reader:    original.(interface{ Read([]byte) (int, error); Close() error }),
+		reader: original.(interface {
+			Read([]byte) (int, error)
+			Close() error
+		}),
 		remaining: 100,
 	}
 

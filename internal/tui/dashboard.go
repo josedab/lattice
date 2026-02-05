@@ -28,35 +28,35 @@ const (
 
 // Dashboard is the main TUI model.
 type Dashboard struct {
-	currentView  View
-	width        int
-	height       int
-	spinner      spinner.Model
-	viewport     viewport.Model
-	help         help.Model
-	keys         keyMap
-	ready        bool
-	lastUpdate   time.Time
-	data         *DashboardData
-	adminClient  AdminClient
+	currentView View
+	width       int
+	height      int
+	spinner     spinner.Model
+	viewport    viewport.Model
+	help        help.Model
+	keys        keyMap
+	ready       bool
+	lastUpdate  time.Time
+	data        *DashboardData
+	adminClient AdminClient
 }
 
 // DashboardData holds the data displayed in the dashboard.
 type DashboardData struct {
-	NodeID          string
-	Uptime          time.Duration
-	Version         string
-	Clusters        []ClusterInfo
-	Routes          []RouteInfo
-	Metrics         MetricsSnapshot
-	ActiveConns     int64
-	TotalRequests   int64
-	RequestsPerSec  float64
-	AvgLatencyMs    float64
-	ErrorRate       float64
-	LLMMetrics      *LLMMetricsData
-	WasmPlugins     []PluginInfo
-	Logs            []LogEntry
+	NodeID         string
+	Uptime         time.Duration
+	Version        string
+	Clusters       []ClusterInfo
+	Routes         []RouteInfo
+	Metrics        MetricsSnapshot
+	ActiveConns    int64
+	TotalRequests  int64
+	RequestsPerSec float64
+	AvgLatencyMs   float64
+	ErrorRate      float64
+	LLMMetrics     *LLMMetricsData
+	WasmPlugins    []PluginInfo
+	Logs           []LogEntry
 }
 
 // ClusterInfo holds cluster display information.
@@ -70,18 +70,18 @@ type ClusterInfo struct {
 
 // RouteInfo holds route display information.
 type RouteInfo struct {
-	Name      string
-	Match     string
-	Cluster   string
-	Requests  int64
+	Name     string
+	Match    string
+	Cluster  string
+	Requests int64
 }
 
 // MetricsSnapshot holds metrics for display.
 type MetricsSnapshot struct {
-	CPUUsage    float64
-	MemoryMB    float64
-	Goroutines  int
-	OpenConns   int
+	CPUUsage   float64
+	MemoryMB   float64
+	Goroutines int
+	OpenConns  int
 }
 
 // LLMMetricsData holds LLM gateway metrics.
@@ -94,10 +94,10 @@ type LLMMetricsData struct {
 
 // PluginInfo holds plugin display information.
 type PluginInfo struct {
-	Name      string
-	Type      string
-	Loaded    time.Time
-	Enabled   bool
+	Name    string
+	Type    string
+	Loaded  time.Time
+	Enabled bool
 }
 
 // LogEntry represents a log line.

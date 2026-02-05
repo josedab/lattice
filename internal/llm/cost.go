@@ -47,10 +47,10 @@ type CostTracker struct {
 
 // ModelCost defines pricing for a model.
 type ModelCost struct {
-	Provider         Provider
-	Model            string
-	InputCostPer1K   float64 // USD per 1K input tokens
-	OutputCostPer1K  float64 // USD per 1K output tokens
+	Provider        Provider
+	Model           string
+	InputCostPer1K  float64 // USD per 1K input tokens
+	OutputCostPer1K float64 // USD per 1K output tokens
 }
 
 // CostRecord tracks individual cost events.
@@ -65,14 +65,14 @@ type CostRecord struct {
 
 // CostSummary provides a summary of costs.
 type CostSummary struct {
-	TotalSpend     float64                 `json:"total_spend"`
-	Budget         float64                 `json:"budget"`
-	RemainingBudget float64                `json:"remaining_budget"`
-	ByProvider     map[string]float64      `json:"by_provider"`
-	ByModel        map[string]float64      `json:"by_model"`
-	TodaySpend     float64                 `json:"today_spend"`
-	WeekSpend      float64                 `json:"week_spend"`
-	MonthSpend     float64                 `json:"month_spend"`
+	TotalSpend      float64            `json:"total_spend"`
+	Budget          float64            `json:"budget"`
+	RemainingBudget float64            `json:"remaining_budget"`
+	ByProvider      map[string]float64 `json:"by_provider"`
+	ByModel         map[string]float64 `json:"by_model"`
+	TodaySpend      float64            `json:"today_spend"`
+	WeekSpend       float64            `json:"week_spend"`
+	MonthSpend      float64            `json:"month_spend"`
 }
 
 // NewCostTracker creates a new cost tracker.
@@ -370,9 +370,9 @@ func (ct *CostTracker) RegisterModel(provider Provider, model string, inputCostP
 
 // LLMRateLimiter implements rate limiting for LLM requests.
 type LLMRateLimiter struct {
-	configs  map[string]*RateLimitConfig
-	states   map[string]*rateLimitState
-	mu       sync.RWMutex
+	configs map[string]*RateLimitConfig
+	states  map[string]*rateLimitState
+	mu      sync.RWMutex
 }
 
 type rateLimitState struct {

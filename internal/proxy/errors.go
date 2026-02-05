@@ -8,17 +8,17 @@ import (
 
 // Sentinel errors for common cases.
 var (
-	ErrNotFound           = errors.New("not found")
-	ErrAlreadyExists      = errors.New("already exists")
-	ErrInvalidConfig      = errors.New("invalid configuration")
+	ErrNotFound            = errors.New("not found")
+	ErrAlreadyExists       = errors.New("already exists")
+	ErrInvalidConfig       = errors.New("invalid configuration")
 	ErrUpstreamUnavailable = errors.New("upstream unavailable")
-	ErrCircuitOpen        = errors.New("circuit breaker open")
-	ErrRateLimited        = errors.New("rate limited")
-	ErrTimeout            = errors.New("timeout")
-	ErrNoHealthyUpstreams = errors.New("no healthy upstreams available")
-	ErrInvalidProtocol    = errors.New("invalid protocol")
-	ErrTLSHandshake       = errors.New("TLS handshake failed")
-	ErrConnectionRefused  = errors.New("connection refused")
+	ErrCircuitOpen         = errors.New("circuit breaker open")
+	ErrRateLimited         = errors.New("rate limited")
+	ErrTimeout             = errors.New("timeout")
+	ErrNoHealthyUpstreams  = errors.New("no healthy upstreams available")
+	ErrInvalidProtocol     = errors.New("invalid protocol")
+	ErrTLSHandshake        = errors.New("TLS handshake failed")
+	ErrConnectionRefused   = errors.New("connection refused")
 )
 
 // ProxyError wraps errors with additional context.

@@ -34,7 +34,7 @@ type AnalyzerConfig struct {
 func DefaultAnalyzerConfig() *AnalyzerConfig {
 	return &AnalyzerConfig{
 		EnableNPlusOneDetection: true,
-		NPlusOneThreshold:      3,
+		NPlusOneThreshold:       3,
 		EnableQueryOptimization: true,
 		MaxQueryDepth:           15,
 		TrackFieldUsage:         true,
@@ -43,30 +43,30 @@ func DefaultAnalyzerConfig() *AnalyzerConfig {
 
 // AnalyzerStats tracks analyzer statistics.
 type AnalyzerStats struct {
-	QueriesAnalyzed   atomic.Int64
-	NPlusOneDetected  atomic.Int64
-	QueriesOptimized  atomic.Int64
-	FieldsTracked     atomic.Int64
+	QueriesAnalyzed  atomic.Int64
+	NPlusOneDetected atomic.Int64
+	QueriesOptimized atomic.Int64
+	FieldsTracked    atomic.Int64
 }
 
 // NPlusOneDetector detects N+1 query patterns.
 type NPlusOneDetector struct {
-	config        *AnalyzerConfig
-	patterns      map[string]*NPlusOnePattern
-	fieldAccess   map[string]*FieldAccessLog
-	mu            sync.Mutex
+	config      *AnalyzerConfig
+	patterns    map[string]*NPlusOnePattern
+	fieldAccess map[string]*FieldAccessLog
+	mu          sync.Mutex
 }
 
 // NPlusOnePattern represents a detected N+1 pattern.
 type NPlusOnePattern struct {
-	ParentType    string    `json:"parent_type"`
-	ParentField   string    `json:"parent_field"`
-	ChildType     string    `json:"child_type"`
-	ChildField    string    `json:"child_field"`
-	Count         int       `json:"count"`
-	DetectedAt    time.Time `json:"detected_at"`
-	Severity      string    `json:"severity"`
-	Suggestion    string    `json:"suggestion"`
+	ParentType  string    `json:"parent_type"`
+	ParentField string    `json:"parent_field"`
+	ChildType   string    `json:"child_type"`
+	ChildField  string    `json:"child_field"`
+	Count       int       `json:"count"`
+	DetectedAt  time.Time `json:"detected_at"`
+	Severity    string    `json:"severity"`
+	Suggestion  string    `json:"suggestion"`
 }
 
 // FieldAccessLog tracks field-level access patterns.
@@ -81,14 +81,14 @@ type FieldAccessLog struct {
 
 // QueryAnalysis is the result of analyzing a query.
 type QueryAnalysis struct {
-	Query              string              `json:"query"`
-	Depth              int                 `json:"depth"`
-	Complexity         int                 `json:"complexity"`
-	FieldCount         int                 `json:"field_count"`
-	NPlusOneRisks      []NPlusOneRisk      `json:"n_plus_one_risks,omitempty"`
-	Optimizations      []QueryOptimization `json:"optimizations,omitempty"`
-	EstimatedCost      float64             `json:"estimated_cost"`
-	SubgraphsRequired  []string            `json:"subgraphs_required,omitempty"`
+	Query             string              `json:"query"`
+	Depth             int                 `json:"depth"`
+	Complexity        int                 `json:"complexity"`
+	FieldCount        int                 `json:"field_count"`
+	NPlusOneRisks     []NPlusOneRisk      `json:"n_plus_one_risks,omitempty"`
+	Optimizations     []QueryOptimization `json:"optimizations,omitempty"`
+	EstimatedCost     float64             `json:"estimated_cost"`
+	SubgraphsRequired []string            `json:"subgraphs_required,omitempty"`
 }
 
 // NPlusOneRisk represents a potential N+1 query risk.
@@ -96,7 +96,7 @@ type NPlusOneRisk struct {
 	Path       string `json:"path"`
 	ParentType string `json:"parent_type"`
 	FieldName  string `json:"field_name"`
-	Risk       string `json:"risk"`       // "high", "medium", "low"
+	Risk       string `json:"risk"` // "high", "medium", "low"
 	Suggestion string `json:"suggestion"`
 }
 

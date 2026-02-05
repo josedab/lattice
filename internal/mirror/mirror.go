@@ -28,27 +28,27 @@ const (
 type CompareMode string
 
 const (
-	CompareNone       CompareMode = "none"        // No comparison
-	CompareStatus     CompareMode = "status"      // Compare status codes only
-	CompareHeaders    CompareMode = "headers"     // Compare status + headers
-	CompareBody       CompareMode = "body"        // Compare full response
-	CompareCustom     CompareMode = "custom"      // Custom comparison function
+	CompareNone    CompareMode = "none"    // No comparison
+	CompareStatus  CompareMode = "status"  // Compare status codes only
+	CompareHeaders CompareMode = "headers" // Compare status + headers
+	CompareBody    CompareMode = "body"    // Compare full response
+	CompareCustom  CompareMode = "custom"  // Custom comparison function
 )
 
 // MirrorConfig configures the mirror.
 type MirrorConfig struct {
-	Mode              MirrorMode
-	CompareMode       CompareMode
-	ShadowCluster     string
-	Percentage        float64 // For ModePercentage (0-100)
-	Timeout           time.Duration
-	MaxBodySize       int64
-	IgnoreHeaders     []string
-	SamplingRate      float64 // For diff collection (0-1)
-	QueueSize         int
-	Workers           int
-	RetryCount        int
-	RetryDelay        time.Duration
+	Mode          MirrorMode
+	CompareMode   CompareMode
+	ShadowCluster string
+	Percentage    float64 // For ModePercentage (0-100)
+	Timeout       time.Duration
+	MaxBodySize   int64
+	IgnoreHeaders []string
+	SamplingRate  float64 // For diff collection (0-1)
+	QueueSize     int
+	Workers       int
+	RetryCount    int
+	RetryDelay    time.Duration
 }
 
 // DefaultMirrorConfig returns sensible defaults.
@@ -83,49 +83,49 @@ type Mirror struct {
 
 // MirrorStats tracks mirror statistics.
 type MirrorStats struct {
-	TotalRequests     atomic.Int64
-	MirroredRequests  atomic.Int64
-	SuccessfulMirrors atomic.Int64
-	FailedMirrors     atomic.Int64
-	Timeouts          atomic.Int64
-	QueueDropped      atomic.Int64
-	StatusMismatches  atomic.Int64
-	HeaderMismatches  atomic.Int64
-	BodyMismatches    atomic.Int64
-	AvgLatencyMicros  atomic.Int64
+	TotalRequests      atomic.Int64
+	MirroredRequests   atomic.Int64
+	SuccessfulMirrors  atomic.Int64
+	FailedMirrors      atomic.Int64
+	Timeouts           atomic.Int64
+	QueueDropped       atomic.Int64
+	StatusMismatches   atomic.Int64
+	HeaderMismatches   atomic.Int64
+	BodyMismatches     atomic.Int64
+	AvgLatencyMicros   atomic.Int64
 	TotalLatencyMicros atomic.Int64
 }
 
 // mirrorRequest represents a request to be mirrored.
 type mirrorRequest struct {
-	original     *http.Request
-	body         []byte
-	primaryResp  *CapturedResponse
-	timestamp    time.Time
-	retryCount   int
+	original    *http.Request
+	body        []byte
+	primaryResp *CapturedResponse
+	timestamp   time.Time
+	retryCount  int
 }
 
 // CapturedResponse holds a captured HTTP response.
 type CapturedResponse struct {
-	StatusCode int               `json:"status_code"`
-	Headers    http.Header       `json:"headers"`
-	Body       []byte            `json:"body"`
-	Latency    time.Duration     `json:"latency"`
-	Error      string            `json:"error,omitempty"`
+	StatusCode int           `json:"status_code"`
+	Headers    http.Header   `json:"headers"`
+	Body       []byte        `json:"body"`
+	Latency    time.Duration `json:"latency"`
+	Error      string        `json:"error,omitempty"`
 }
 
 // DiffResult contains the comparison between primary and shadow.
 type DiffResult struct {
-	ID             string            `json:"id"`
-	Timestamp      time.Time         `json:"timestamp"`
-	Request        RequestSummary    `json:"request"`
-	Primary        *CapturedResponse `json:"primary"`
-	Shadow         *CapturedResponse `json:"shadow"`
-	StatusMatch    bool              `json:"status_match"`
-	HeadersMatch   bool              `json:"headers_match"`
-	BodyMatch      bool              `json:"body_match"`
-	HeaderDiffs    []HeaderDiff      `json:"header_diffs,omitempty"`
-	BodyDiff       string            `json:"body_diff,omitempty"`
+	ID           string            `json:"id"`
+	Timestamp    time.Time         `json:"timestamp"`
+	Request      RequestSummary    `json:"request"`
+	Primary      *CapturedResponse `json:"primary"`
+	Shadow       *CapturedResponse `json:"shadow"`
+	StatusMatch  bool              `json:"status_match"`
+	HeadersMatch bool              `json:"headers_match"`
+	BodyMatch    bool              `json:"body_match"`
+	HeaderDiffs  []HeaderDiff      `json:"header_diffs,omitempty"`
+	BodyDiff     string            `json:"body_diff,omitempty"`
 }
 
 // RequestSummary contains request information.
@@ -137,9 +137,9 @@ type RequestSummary struct {
 
 // HeaderDiff represents a header difference.
 type HeaderDiff struct {
-	Name          string `json:"name"`
-	PrimaryValue  string `json:"primary_value"`
-	ShadowValue   string `json:"shadow_value"`
+	Name         string `json:"name"`
+	PrimaryValue string `json:"primary_value"`
+	ShadowValue  string `json:"shadow_value"`
 }
 
 // ResponseComparator compares responses.
@@ -149,9 +149,9 @@ type ResponseComparator interface {
 
 // DiffStore stores comparison results.
 type DiffStore struct {
-	diffs    []*DiffResult
-	maxSize  int
-	mu       sync.RWMutex
+	diffs   []*DiffResult
+	maxSize int
+	mu      sync.RWMutex
 }
 
 // NewMirror creates a new mirror.
@@ -646,19 +646,19 @@ func truncate(s string, max int) string {
 
 // TrafficSplitter splits traffic between primary and shadow.
 type TrafficSplitter struct {
-	mirror      *Mirror
-	rules       []SplitRule
-	mu          sync.RWMutex
+	mirror *Mirror
+	rules  []SplitRule
+	mu     sync.RWMutex
 }
 
 // SplitRule defines when to mirror traffic.
 type SplitRule struct {
-	Name        string
-	PathPrefix  string
-	Methods     []string
-	Headers     map[string]string
-	Percentage  float64
-	Enabled     bool
+	Name       string
+	PathPrefix string
+	Methods    []string
+	Headers    map[string]string
+	Percentage float64
+	Enabled    bool
 }
 
 // NewTrafficSplitter creates a traffic splitter.
@@ -786,9 +786,9 @@ func (f *MirrorFilter) GetStats() *MirrorFilterStats {
 
 // ReplayBuffer stores captured traffic for replay.
 type ReplayBuffer struct {
-	captures  []*CapturedTraffic
-	maxSize   int
-	mu        sync.RWMutex
+	captures []*CapturedTraffic
+	maxSize  int
+	mu       sync.RWMutex
 }
 
 // CapturedTraffic represents captured request/response pair.
@@ -887,12 +887,12 @@ func (rb *ReplayBuffer) Replay(ctx context.Context, target string, client *http.
 
 // ReplayResult contains the result of replaying a request.
 type ReplayResult struct {
-	CaptureID      string            `json:"capture_id"`
-	OriginalResp   *CapturedResponse `json:"original_response"`
-	ReplayResp     *CapturedResponse `json:"replay_response"`
-	StatusMatch    bool              `json:"status_match"`
-	Latency        time.Duration     `json:"latency"`
-	Error          string            `json:"error,omitempty"`
+	CaptureID    string            `json:"capture_id"`
+	OriginalResp *CapturedResponse `json:"original_response"`
+	ReplayResp   *CapturedResponse `json:"replay_response"`
+	StatusMatch  bool              `json:"status_match"`
+	Latency      time.Duration     `json:"latency"`
+	Error        string            `json:"error,omitempty"`
 }
 
 func (rb *ReplayBuffer) replayOne(ctx context.Context, capture *CapturedTraffic, target string, client *http.Client) *ReplayResult {
@@ -956,15 +956,15 @@ func (m *Mirror) ExportDiffs() ([]byte, error) {
 // StatsSnapshot returns a copy of current stats.
 func (s *MirrorStats) Snapshot() map[string]int64 {
 	return map[string]int64{
-		"total_requests":      s.TotalRequests.Load(),
-		"mirrored_requests":   s.MirroredRequests.Load(),
-		"successful_mirrors":  s.SuccessfulMirrors.Load(),
-		"failed_mirrors":      s.FailedMirrors.Load(),
-		"timeouts":            s.Timeouts.Load(),
-		"queue_dropped":       s.QueueDropped.Load(),
-		"status_mismatches":   s.StatusMismatches.Load(),
-		"header_mismatches":   s.HeaderMismatches.Load(),
-		"body_mismatches":     s.BodyMismatches.Load(),
-		"avg_latency_micros":  s.AvgLatencyMicros.Load(),
+		"total_requests":     s.TotalRequests.Load(),
+		"mirrored_requests":  s.MirroredRequests.Load(),
+		"successful_mirrors": s.SuccessfulMirrors.Load(),
+		"failed_mirrors":     s.FailedMirrors.Load(),
+		"timeouts":           s.Timeouts.Load(),
+		"queue_dropped":      s.QueueDropped.Load(),
+		"status_mismatches":  s.StatusMismatches.Load(),
+		"header_mismatches":  s.HeaderMismatches.Load(),
+		"body_mismatches":    s.BodyMismatches.Load(),
+		"avg_latency_micros": s.AvgLatencyMicros.Load(),
 	}
 }

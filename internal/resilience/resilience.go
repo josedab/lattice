@@ -36,25 +36,25 @@ func (s State) String() string {
 
 // Common errors
 var (
-	ErrCircuitOpen     = errors.New("circuit breaker is open")
-	ErrBulkheadFull    = errors.New("bulkhead is full")
-	ErrTimeout         = errors.New("request timeout")
-	ErrRetryExhausted  = errors.New("retry attempts exhausted")
-	ErrHedgingTimeout  = errors.New("all hedged requests failed")
+	ErrCircuitOpen    = errors.New("circuit breaker is open")
+	ErrBulkheadFull   = errors.New("bulkhead is full")
+	ErrTimeout        = errors.New("request timeout")
+	ErrRetryExhausted = errors.New("retry attempts exhausted")
+	ErrHedgingTimeout = errors.New("all hedged requests failed")
 )
 
 // CircuitBreaker implements the circuit breaker pattern.
 type CircuitBreaker struct {
-	config        *CircuitBreakerConfig
-	state         atomic.Int32
-	failures      atomic.Int64
-	successes     atomic.Int64
-	lastFailure   atomic.Int64
+	config          *CircuitBreakerConfig
+	state           atomic.Int32
+	failures        atomic.Int64
+	successes       atomic.Int64
+	lastFailure     atomic.Int64
 	lastStateChange atomic.Int64
-	halfOpenCalls atomic.Int32
-	stats         *CircuitBreakerStats
-	mu            sync.RWMutex
-	stateListeners []func(from, to State)
+	halfOpenCalls   atomic.Int32
+	stats           *CircuitBreakerStats
+	mu              sync.RWMutex
+	stateListeners  []func(from, to State)
 }
 
 // CircuitBreakerConfig configures the circuit breaker.
@@ -109,13 +109,13 @@ func DefaultIsFailure(err error) bool {
 
 // CircuitBreakerStats tracks circuit breaker statistics.
 type CircuitBreakerStats struct {
-	TotalRequests     atomic.Int64
-	SuccessfulRequests atomic.Int64
-	FailedRequests    atomic.Int64
-	RejectedRequests  atomic.Int64
-	StateChanges      atomic.Int64
-	LastFailureTime   atomic.Int64
-	ConsecutiveFailures atomic.Int64
+	TotalRequests        atomic.Int64
+	SuccessfulRequests   atomic.Int64
+	FailedRequests       atomic.Int64
+	RejectedRequests     atomic.Int64
+	StateChanges         atomic.Int64
+	LastFailureTime      atomic.Int64
+	ConsecutiveFailures  atomic.Int64
 	ConsecutiveSuccesses atomic.Int64
 }
 
@@ -314,10 +314,10 @@ func (cb *CircuitBreaker) GetStats() map[string]interface{} {
 
 // Bulkhead implements the bulkhead isolation pattern.
 type Bulkhead struct {
-	config  *BulkheadConfig
-	sem     chan struct{}
-	queue   chan struct{}
-	stats   *BulkheadStats
+	config *BulkheadConfig
+	sem    chan struct{}
+	queue  chan struct{}
+	stats  *BulkheadStats
 }
 
 // BulkheadConfig configures the bulkhead.
@@ -490,8 +490,8 @@ type RetryBudget struct {
 	// Window for tracking
 	Window time.Duration
 
-	requests atomic.Int64
-	retries  atomic.Int64
+	requests  atomic.Int64
+	retries   atomic.Int64
 	lastReset atomic.Int64
 }
 
@@ -707,11 +707,11 @@ func DefaultHedgingConfig() *HedgingConfig {
 
 // HedgingStats tracks hedging statistics.
 type HedgingStats struct {
-	TotalRequests   atomic.Int64
-	HedgedRequests  atomic.Int64
-	PrimaryWins     atomic.Int64
-	HedgeWins       atomic.Int64
-	AllFailed       atomic.Int64
+	TotalRequests  atomic.Int64
+	HedgedRequests atomic.Int64
+	PrimaryWins    atomic.Int64
+	HedgeWins      atomic.Int64
+	AllFailed      atomic.Int64
 }
 
 // NewHedging creates a new hedging handler.
@@ -842,9 +842,9 @@ type latencyWindow struct {
 
 // TimeoutStats tracks timeout statistics.
 type TimeoutStats struct {
-	TotalCalls    atomic.Int64
-	Timeouts      atomic.Int64
-	AdaptiveHits  atomic.Int64
+	TotalCalls   atomic.Int64
+	Timeouts     atomic.Int64
+	AdaptiveHits atomic.Int64
 }
 
 // NewTimeout creates a new timeout handler.
@@ -977,9 +977,9 @@ func (t *Timeout) GetStats() map[string]int64 {
 
 // Fallback provides fallback responses when primary fails.
 type Fallback struct {
-	config   *FallbackConfig
-	cache    sync.Map // map[string]*cachedResponse
-	stats    *FallbackStats
+	config *FallbackConfig
+	cache  sync.Map // map[string]*cachedResponse
+	stats  *FallbackStats
 }
 
 // FallbackConfig configures fallback behavior.
@@ -1001,10 +1001,10 @@ type cachedResponse struct {
 
 // FallbackStats tracks fallback statistics.
 type FallbackStats struct {
-	TotalCalls    atomic.Int64
+	TotalCalls     atomic.Int64
 	PrimarySuccess atomic.Int64
-	FallbackUsed  atomic.Int64
-	CacheHits     atomic.Int64
+	FallbackUsed   atomic.Int64
+	CacheHits      atomic.Int64
 }
 
 // NewFallback creates a new fallback handler.

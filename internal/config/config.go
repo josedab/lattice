@@ -77,9 +77,9 @@ type ADSConfig struct {
 
 // GRPCConfig configures a gRPC service.
 type GRPCConfig struct {
-	Address  string        `yaml:"address"`
-	Timeout  time.Duration `yaml:"timeout"`
-	TLS      *TLSConfig    `yaml:"tls"`
+	Address string        `yaml:"address"`
+	Timeout time.Duration `yaml:"timeout"`
+	TLS     *TLSConfig    `yaml:"tls"`
 }
 
 // ListenerConfig configures a listener.
@@ -116,21 +116,21 @@ type FilterConfig struct {
 
 // ClusterConfig configures an upstream cluster.
 type ClusterConfig struct {
-	Name                 string                  `yaml:"name"`
-	Type                 string                  `yaml:"type"`
-	ConnectTimeout       time.Duration           `yaml:"connect_timeout"`
-	LBPolicy             string                  `yaml:"lb_policy"`
-	HealthChecks         []HealthCheckConfig     `yaml:"health_checks"`
-	CircuitBreakers      *CircuitBreakerConfig   `yaml:"circuit_breakers"`
-	LoadAssignment       *LoadAssignmentConfig   `yaml:"load_assignment"`
+	Name            string                `yaml:"name"`
+	Type            string                `yaml:"type"`
+	ConnectTimeout  time.Duration         `yaml:"connect_timeout"`
+	LBPolicy        string                `yaml:"lb_policy"`
+	HealthChecks    []HealthCheckConfig   `yaml:"health_checks"`
+	CircuitBreakers *CircuitBreakerConfig `yaml:"circuit_breakers"`
+	LoadAssignment  *LoadAssignmentConfig `yaml:"load_assignment"`
 }
 
 // HealthCheckConfig configures health checking.
 type HealthCheckConfig struct {
-	Timeout            time.Duration   `yaml:"timeout"`
-	Interval           time.Duration   `yaml:"interval"`
-	UnhealthyThreshold uint32          `yaml:"unhealthy_threshold"`
-	HealthyThreshold   uint32          `yaml:"healthy_threshold"`
+	Timeout            time.Duration    `yaml:"timeout"`
+	Interval           time.Duration    `yaml:"interval"`
+	UnhealthyThreshold uint32           `yaml:"unhealthy_threshold"`
+	HealthyThreshold   uint32           `yaml:"healthy_threshold"`
 	HTTP               *HTTPCheckConfig `yaml:"http_health_check"`
 	GRPC               *GRPCCheckConfig `yaml:"grpc_health_check"`
 	TCP                *TCPCheckConfig  `yaml:"tcp_health_check"`
@@ -138,8 +138,8 @@ type HealthCheckConfig struct {
 
 // HTTPCheckConfig configures HTTP health checks.
 type HTTPCheckConfig struct {
-	Path            string `yaml:"path"`
-	Host            string `yaml:"host"`
+	Path             string `yaml:"path"`
+	Host             string `yaml:"host"`
 	ExpectedStatuses []int  `yaml:"expected_statuses"`
 }
 
@@ -164,8 +164,8 @@ type CircuitBreakerConfig struct {
 
 // LoadAssignmentConfig configures endpoint assignment.
 type LoadAssignmentConfig struct {
-	ClusterName string             `yaml:"cluster_name"`
-	Endpoints   []EndpointConfig   `yaml:"endpoints"`
+	ClusterName string           `yaml:"cluster_name"`
+	Endpoints   []EndpointConfig `yaml:"endpoints"`
 }
 
 // EndpointConfig configures an endpoint.
@@ -185,9 +185,9 @@ type TracingConfig struct {
 
 // LoggingConfig configures logging.
 type LoggingConfig struct {
-	Level      string `yaml:"level"`
-	Format     string `yaml:"format"`
-	AccessLog  string `yaml:"access_log"`
+	Level     string `yaml:"level"`
+	Format    string `yaml:"format"`
+	AccessLog string `yaml:"access_log"`
 }
 
 // Load loads configuration from a file.

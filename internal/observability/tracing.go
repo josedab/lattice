@@ -240,9 +240,9 @@ var (
 
 // SpanContext holds span context for request processing.
 type SpanContext struct {
-	Tracer   *Tracer
-	Span     trace.Span
-	Context  context.Context
+	Tracer  *Tracer
+	Span    trace.Span
+	Context context.Context
 }
 
 // NewSpanContext creates a new span context.

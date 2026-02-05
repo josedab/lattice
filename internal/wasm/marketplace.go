@@ -27,12 +27,12 @@ const (
 type PluginCategory string
 
 const (
-	CategoryAuth       PluginCategory = "auth"
-	CategoryRateLimit  PluginCategory = "rate_limit"
-	CategoryTransform  PluginCategory = "transform"
+	CategoryAuth          PluginCategory = "auth"
+	CategoryRateLimit     PluginCategory = "rate_limit"
+	CategoryTransform     PluginCategory = "transform"
 	CategoryObservability PluginCategory = "observability"
-	CategorySecurity   PluginCategory = "security"
-	CategoryCustom     PluginCategory = "custom"
+	CategorySecurity      PluginCategory = "security"
+	CategoryCustom        PluginCategory = "custom"
 )
 
 // RegistryEntry represents a plugin in the marketplace registry.
@@ -45,9 +45,9 @@ type RegistryEntry struct {
 	Language    PluginLanguage    `json:"language"`
 	Category    PluginCategory    `json:"category"`
 	Tags        []string          `json:"tags"`
-	Digest      string            `json:"digest"`       // SHA256 of the Wasm binary
-	Size        int64             `json:"size"`          // bytes
-	Reference   string            `json:"reference"`     // OCI reference
+	Digest      string            `json:"digest"`    // SHA256 of the Wasm binary
+	Size        int64             `json:"size"`      // bytes
+	Reference   string            `json:"reference"` // OCI reference
 	Homepage    string            `json:"homepage,omitempty"`
 	Repository  string            `json:"repository,omitempty"`
 	Downloads   int64             `json:"downloads"`
@@ -85,11 +85,11 @@ func DefaultRegistryConfig() *RegistryConfig {
 
 // Registry is the Wasm plugin marketplace registry.
 type Registry struct {
-	config   *RegistryConfig
-	entries  sync.Map // "name:version" -> *RegistryEntry
-	cache    sync.Map // digest -> *CachedPlugin
-	stats    *RegistryStats
-	mu       sync.RWMutex
+	config  *RegistryConfig
+	entries sync.Map // "name:version" -> *RegistryEntry
+	cache   sync.Map // digest -> *CachedPlugin
+	stats   *RegistryStats
+	mu      sync.RWMutex
 }
 
 // RegistryStats tracks registry statistics.
@@ -341,10 +341,10 @@ func toLower(s string) string {
 
 // CatalogEntry represents a community catalog entry.
 type CatalogEntry struct {
-	Plugin      *RegistryEntry    `json:"plugin"`
-	Reviews     []PluginReview    `json:"reviews"`
-	UsageGuide  string            `json:"usage_guide"`
-	Examples    []PluginExample   `json:"examples"`
+	Plugin     *RegistryEntry  `json:"plugin"`
+	Reviews    []PluginReview  `json:"reviews"`
+	UsageGuide string          `json:"usage_guide"`
+	Examples   []PluginExample `json:"examples"`
 }
 
 // PluginReview is a community review of a plugin.

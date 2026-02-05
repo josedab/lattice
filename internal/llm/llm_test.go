@@ -27,10 +27,10 @@ func TestSemanticCache_ExactMatch(t *testing.T) {
 	}
 
 	resp := &LLMResponse{
-		Provider:     ProviderOpenAI,
-		Model:        "gpt-4",
-		Content:      "I'm doing well, thank you!",
-		TotalTokens:  25,
+		Provider:    ProviderOpenAI,
+		Model:       "gpt-4",
+		Content:     "I'm doing well, thank you!",
+		TotalTokens: 25,
 	}
 
 	// Store in cache

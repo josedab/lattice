@@ -2476,11 +2476,11 @@ func TestRegistry_Pull(t *testing.T) {
 	}
 
 	tests := []struct {
-		name      string
-		plugin    string
-		version   string
-		wantErr   bool
-		wantData  bool
+		name     string
+		plugin   string
+		version  string
+		wantErr  bool
+		wantData bool
 	}{
 		{
 			name:     "existing plugin",
@@ -2609,7 +2609,7 @@ func TestRegistry_Search(t *testing.T) {
 			entry: &RegistryEntry{
 				Name: "auth-plugin", Version: "1.0.0",
 				Description: "Authentication filter",
-				Language: LangRust, Category: CategoryAuth,
+				Language:    LangRust, Category: CategoryAuth,
 				Tags: []string{"auth", "jwt"}, Verified: true,
 			},
 			data: []byte("auth-data"),
@@ -2618,7 +2618,7 @@ func TestRegistry_Search(t *testing.T) {
 			entry: &RegistryEntry{
 				Name: "rate-limiter", Version: "1.0.0",
 				Description: "Rate limiting filter",
-				Language: LangGo, Category: CategoryRateLimit,
+				Language:    LangGo, Category: CategoryRateLimit,
 				Tags: []string{"rate", "limit"}, Verified: true,
 			},
 			data: []byte("rate-data"),
@@ -2627,7 +2627,7 @@ func TestRegistry_Search(t *testing.T) {
 			entry: &RegistryEntry{
 				Name: "custom-transform", Version: "1.0.0",
 				Description: "Custom transform plugin",
-				Language: LangRust, Category: CategoryTransform,
+				Language:    LangRust, Category: CategoryTransform,
 				Tags: []string{"transform"}, Verified: false,
 			},
 			data: []byte("transform-data"),

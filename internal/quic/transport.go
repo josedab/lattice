@@ -13,13 +13,13 @@ import (
 // Transport provides HTTP/3 transport capabilities for the proxy.
 // It handles both incoming HTTP/3 connections and outgoing upstream requests.
 type Transport struct {
-	config       *TransportConfig
-	server       *Server
-	pool         *ConnectionPool
-	fallback     http.RoundTripper
-	mu           sync.RWMutex
-	running      atomic.Bool
-	stats        *TransportStats
+	config   *TransportConfig
+	server   *Server
+	pool     *ConnectionPool
+	fallback http.RoundTripper
+	mu       sync.RWMutex
+	running  atomic.Bool
+	stats    *TransportStats
 }
 
 // TransportConfig configures the HTTP/3 transport.
@@ -57,11 +57,11 @@ func DefaultTransportConfig() *TransportConfig {
 
 // TransportStats tracks transport statistics.
 type TransportStats struct {
-	HTTP3Requests     atomic.Int64
-	FallbackRequests  atomic.Int64
-	UpgradeAttempts   atomic.Int64
+	HTTP3Requests      atomic.Int64
+	FallbackRequests   atomic.Int64
+	UpgradeAttempts    atomic.Int64
 	SuccessfulUpgrades atomic.Int64
-	FailedUpgrades    atomic.Int64
+	FailedUpgrades     atomic.Int64
 }
 
 // NewTransport creates a new HTTP/3 transport.
@@ -330,8 +330,8 @@ func NewListener(config *ListenerConfig) (*Listener, error) {
 	handler := config.Handler
 	if config.AltSvcEnabled {
 		handler = &altSvcHandler{
-			next:    config.Handler,
-			altSvc:  fmt.Sprintf(`h3="%s"; ma=86400`, config.Address),
+			next:   config.Handler,
+			altSvc: fmt.Sprintf(`h3="%s"; ma=86400`, config.Address),
 		}
 	}
 

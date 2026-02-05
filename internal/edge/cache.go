@@ -81,53 +81,53 @@ type CacheStore interface {
 
 // CacheEntry represents a cached response.
 type CacheEntry struct {
-	Key         string            `json:"key"`
-	StatusCode  int               `json:"status_code"`
-	Headers     http.Header       `json:"headers"`
-	Body        []byte            `json:"body"`
-	Compressed  bool              `json:"compressed"`
-	Tags        []string          `json:"tags,omitempty"`
-	VaryKey     string            `json:"vary_key,omitempty"`
-	CreatedAt   time.Time         `json:"created_at"`
-	ExpiresAt   time.Time         `json:"expires_at"`
-	StaleAt     time.Time         `json:"stale_at"`
-	LastAccess  time.Time         `json:"last_access"`
-	HitCount    int64             `json:"hit_count"`
-	Size        int64             `json:"size"`
-	ETag        string            `json:"etag,omitempty"`
-	LastModified string           `json:"last_modified,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Key          string            `json:"key"`
+	StatusCode   int               `json:"status_code"`
+	Headers      http.Header       `json:"headers"`
+	Body         []byte            `json:"body"`
+	Compressed   bool              `json:"compressed"`
+	Tags         []string          `json:"tags,omitempty"`
+	VaryKey      string            `json:"vary_key,omitempty"`
+	CreatedAt    time.Time         `json:"created_at"`
+	ExpiresAt    time.Time         `json:"expires_at"`
+	StaleAt      time.Time         `json:"stale_at"`
+	LastAccess   time.Time         `json:"last_access"`
+	HitCount     int64             `json:"hit_count"`
+	Size         int64             `json:"size"`
+	ETag         string            `json:"etag,omitempty"`
+	LastModified string            `json:"last_modified,omitempty"`
+	Metadata     map[string]string `json:"metadata,omitempty"`
 }
 
 // CacheRule defines caching behavior for specific patterns.
 type CacheRule struct {
-	Name          string        `json:"name"`
-	PathPattern   string        `json:"path_pattern"`
-	Methods       []string      `json:"methods,omitempty"`
-	ContentTypes  []string      `json:"content_types,omitempty"`
-	TTL           time.Duration `json:"ttl"`
-	SWR           time.Duration `json:"swr,omitempty"` // Stale-while-revalidate
-	SIE           time.Duration `json:"sie,omitempty"` // Stale-if-error
-	CachePrivate  bool          `json:"cache_private,omitempty"`
-	VaryHeaders   []string      `json:"vary_headers,omitempty"`
-	Tags          []string      `json:"tags,omitempty"`
-	Priority      int           `json:"priority"`
-	Enabled       bool          `json:"enabled"`
-	compiled      bool
+	Name         string        `json:"name"`
+	PathPattern  string        `json:"path_pattern"`
+	Methods      []string      `json:"methods,omitempty"`
+	ContentTypes []string      `json:"content_types,omitempty"`
+	TTL          time.Duration `json:"ttl"`
+	SWR          time.Duration `json:"swr,omitempty"` // Stale-while-revalidate
+	SIE          time.Duration `json:"sie,omitempty"` // Stale-if-error
+	CachePrivate bool          `json:"cache_private,omitempty"`
+	VaryHeaders  []string      `json:"vary_headers,omitempty"`
+	Tags         []string      `json:"tags,omitempty"`
+	Priority     int           `json:"priority"`
+	Enabled      bool          `json:"enabled"`
+	compiled     bool
 }
 
 // CacheStats tracks cache statistics.
 type CacheStats struct {
-	Hits           atomic.Int64
-	Misses         atomic.Int64
-	Stale          atomic.Int64
-	Revalidations  atomic.Int64
-	Evictions      atomic.Int64
-	Writes         atomic.Int64
-	Deletes        atomic.Int64
-	BytesServed    atomic.Int64
-	BytesSaved     atomic.Int64
-	Errors         atomic.Int64
+	Hits              atomic.Int64
+	Misses            atomic.Int64
+	Stale             atomic.Int64
+	Revalidations     atomic.Int64
+	Evictions         atomic.Int64
+	Writes            atomic.Int64
+	Deletes           atomic.Int64
+	BytesServed       atomic.Int64
+	BytesSaved        atomic.Int64
+	Errors            atomic.Int64
 	CoalescedRequests atomic.Int64
 }
 
@@ -564,13 +564,13 @@ const (
 
 // MemoryCacheStore implements in-memory cache storage.
 type MemoryCacheStore struct {
-	entries   sync.Map // map[string]*CacheEntry
-	tagIndex  sync.Map // map[string][]string - tag to keys
-	maxSize   int64
+	entries    sync.Map // map[string]*CacheEntry
+	tagIndex   sync.Map // map[string][]string - tag to keys
+	maxSize    int64
 	maxEntries int
-	size      atomic.Int64
-	count     atomic.Int32
-	mu        sync.RWMutex
+	size       atomic.Int64
+	count      atomic.Int32
+	mu         sync.RWMutex
 }
 
 // NewMemoryCacheStore creates a new memory cache store.

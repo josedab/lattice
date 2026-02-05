@@ -470,8 +470,8 @@ func TestCluster_UseTLS(t *testing.T) {
 
 	t.Run("with TLS", func(t *testing.T) {
 		cfg := types.ClusterConfig{
-			Name: "with-tls",
-			TLS:  &types.TLSConfig{MinVersion: 0x0303},
+			Name:      "with-tls",
+			TLS:       &types.TLSConfig{MinVersion: 0x0303},
 			Endpoints: []types.EndpointConfig{{Address: "127.0.0.1", Port: 8001}},
 		}
 

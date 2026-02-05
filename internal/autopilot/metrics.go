@@ -9,35 +9,35 @@ import (
 
 // RequestObservation represents a single request observation.
 type RequestObservation struct {
-	Cluster     string
-	Endpoint    string
-	Latency     time.Duration
-	StatusCode  int
-	Error       bool
-	Timestamp   time.Time
+	Cluster    string
+	Endpoint   string
+	Latency    time.Duration
+	StatusCode int
+	Error      bool
+	Timestamp  time.Time
 }
 
 // ClusterMetrics holds aggregated metrics for a cluster.
 type ClusterMetrics struct {
-	TotalRequests   int64                      `json:"total_requests"`
-	ErrorCount      int64                      `json:"error_count"`
+	TotalRequests   int64                       `json:"total_requests"`
+	ErrorCount      int64                       `json:"error_count"`
 	EndpointMetrics map[string]*EndpointMetrics `json:"endpoint_metrics"`
 	mu              sync.RWMutex
 }
 
 // EndpointMetrics holds per-endpoint performance data.
 type EndpointMetrics struct {
-	Requests       int64         `json:"requests"`
-	Errors         int64         `json:"errors"`
-	LatencySum     time.Duration `json:"-"`
-	LatencyCount   int64         `json:"-"`
-	LatencyMin     time.Duration `json:"latency_min"`
-	LatencyMax     time.Duration `json:"latency_max"`
-	LatencyP50     time.Duration `json:"latency_p50"`
-	LatencyP99     time.Duration `json:"latency_p99"`
-	StatusCodes    map[int]int64 `json:"status_codes"`
-	latencies      []time.Duration
-	mu             sync.Mutex
+	Requests     int64         `json:"requests"`
+	Errors       int64         `json:"errors"`
+	LatencySum   time.Duration `json:"-"`
+	LatencyCount int64         `json:"-"`
+	LatencyMin   time.Duration `json:"latency_min"`
+	LatencyMax   time.Duration `json:"latency_max"`
+	LatencyP50   time.Duration `json:"latency_p50"`
+	LatencyP99   time.Duration `json:"latency_p99"`
+	StatusCodes  map[int]int64 `json:"status_codes"`
+	latencies    []time.Duration
+	mu           sync.Mutex
 }
 
 // ClusterSnapshot is a point-in-time view of cluster metrics for optimization.
@@ -49,16 +49,16 @@ type ClusterSnapshot struct {
 
 // EndpointSnapshot is a point-in-time view of endpoint metrics.
 type EndpointSnapshot struct {
-	Requests    int64
-	ErrorRate   float64
-	AvgLatency  time.Duration
-	P50Latency  time.Duration
-	P99Latency  time.Duration
+	Requests   int64
+	ErrorRate  float64
+	AvgLatency time.Duration
+	P50Latency time.Duration
+	P99Latency time.Duration
 }
 
 // MetricsCollector collects and aggregates request observations.
 type MetricsCollector struct {
-	clusters         sync.Map // clusterName -> *ClusterMetrics
+	clusters          sync.Map // clusterName -> *ClusterMetrics
 	totalObservations int64
 }
 

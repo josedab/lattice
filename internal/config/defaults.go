@@ -8,12 +8,12 @@ import "time"
 // and configuration file generation.
 const (
 	// Server defaults
-	DefaultAdminAddress     = ":15000"
-	DefaultShutdownTimeout  = 30 * time.Second
-	DefaultReadTimeout      = 60 * time.Second
-	DefaultWriteTimeout     = 60 * time.Second
-	DefaultIdleTimeout      = 120 * time.Second
-	DefaultMaxHeaderBytes   = 1 << 20 // 1 MB
+	DefaultAdminAddress    = ":15000"
+	DefaultShutdownTimeout = 30 * time.Second
+	DefaultReadTimeout     = 60 * time.Second
+	DefaultWriteTimeout    = 60 * time.Second
+	DefaultIdleTimeout     = 120 * time.Second
+	DefaultMaxHeaderBytes  = 1 << 20 // 1 MB
 
 	// Connection pool defaults
 	DefaultMaxConnections     = 1000
@@ -22,18 +22,18 @@ const (
 	DefaultConnectionIdleTime = 90 * time.Second
 
 	// Health check defaults
-	DefaultHealthCheckInterval    = 5 * time.Second
-	DefaultHealthCheckTimeout     = 2 * time.Second
-	DefaultUnhealthyThreshold     = 3
-	DefaultHealthyThreshold       = 2
-	DefaultHealthCheckJitter      = 1 * time.Second
+	DefaultHealthCheckInterval = 5 * time.Second
+	DefaultHealthCheckTimeout  = 2 * time.Second
+	DefaultUnhealthyThreshold  = 3
+	DefaultHealthyThreshold    = 2
+	DefaultHealthCheckJitter   = 1 * time.Second
 
 	// Circuit breaker defaults
-	DefaultCircuitBreakerThreshold       = 5
-	DefaultCircuitBreakerTimeout         = 30 * time.Second
-	DefaultCircuitBreakerHalfOpenMax     = 3
-	DefaultCircuitBreakerFailureRatio    = 0.5
-	DefaultCircuitBreakerMinRequests     = 10
+	DefaultCircuitBreakerThreshold    = 5
+	DefaultCircuitBreakerTimeout      = 30 * time.Second
+	DefaultCircuitBreakerHalfOpenMax  = 3
+	DefaultCircuitBreakerFailureRatio = 0.5
+	DefaultCircuitBreakerMinRequests  = 10
 
 	// Rate limiting defaults
 	DefaultRateLimitRequestsPerSecond = 1000
@@ -64,16 +64,16 @@ const (
 	DefaultLogFormat = "json"
 
 	// Buffer defaults
-	DefaultBufferSize    = 32 * 1024 // 32 KB
+	DefaultBufferSize    = 32 * 1024        // 32 KB
 	DefaultMaxBufferSize = 10 * 1024 * 1024 // 10 MB
 
 	// Worker defaults
 	DefaultWorkerPoolSize = 100
 
 	// xDS defaults
-	DefaultXDSTimeout         = 30 * time.Second
-	DefaultXDSRetryInterval   = 5 * time.Second
-	DefaultXDSMaxRetries      = 10
+	DefaultXDSTimeout       = 30 * time.Second
+	DefaultXDSRetryInterval = 5 * time.Second
+	DefaultXDSMaxRetries    = 10
 
 	// Load balancer defaults
 	DefaultVirtualNodes = 100 // For ring hash LB

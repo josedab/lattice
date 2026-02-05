@@ -79,12 +79,12 @@ type SamplingPolicy struct {
 type SamplingPolicyType string
 
 const (
-	SamplingAlwaysOn      SamplingPolicyType = "always_on"
-	SamplingAlwaysOff     SamplingPolicyType = "always_off"
-	SamplingProbabilistic SamplingPolicyType = "probabilistic"
-	SamplingRateLimited   SamplingPolicyType = "rate_limited"
-	SamplingStatusCode    SamplingPolicyType = "status_code"
-	SamplingLatency       SamplingPolicyType = "latency"
+	SamplingAlwaysOn        SamplingPolicyType = "always_on"
+	SamplingAlwaysOff       SamplingPolicyType = "always_off"
+	SamplingProbabilistic   SamplingPolicyType = "probabilistic"
+	SamplingRateLimited     SamplingPolicyType = "rate_limited"
+	SamplingStatusCode      SamplingPolicyType = "status_code"
+	SamplingLatency         SamplingPolicyType = "latency"
 	SamplingStringAttribute SamplingPolicyType = "string_attribute"
 )
 
@@ -144,14 +144,14 @@ type Collector struct {
 
 // CollectorStats tracks collector performance.
 type CollectorStats struct {
-	SpansReceived   atomic.Int64
-	SpansSampled    atomic.Int64
-	SpansDropped    atomic.Int64
-	SpansExported   atomic.Int64
-	ExportErrors    atomic.Int64
-	BatchesFlushed  atomic.Int64
-	BytesExported   atomic.Int64
-	CostBudgetUsed  atomic.Int64
+	SpansReceived  atomic.Int64
+	SpansSampled   atomic.Int64
+	SpansDropped   atomic.Int64
+	SpansExported  atomic.Int64
+	ExportErrors   atomic.Int64
+	BatchesFlushed atomic.Int64
+	BytesExported  atomic.Int64
+	CostBudgetUsed atomic.Int64
 }
 
 // Exporter sends telemetry data to a backend.
@@ -249,14 +249,14 @@ func (c *Collector) IngestSpans(spans []*Span) {
 // GetStats returns collector statistics.
 func (c *Collector) GetStats() map[string]int64 {
 	return map[string]int64{
-		"spans_received":    c.stats.SpansReceived.Load(),
-		"spans_sampled":     c.stats.SpansSampled.Load(),
-		"spans_dropped":     c.stats.SpansDropped.Load(),
-		"spans_exported":    c.stats.SpansExported.Load(),
-		"export_errors":     c.stats.ExportErrors.Load(),
-		"batches_flushed":   c.stats.BatchesFlushed.Load(),
-		"bytes_exported":    c.stats.BytesExported.Load(),
-		"cost_budget_used":  c.stats.CostBudgetUsed.Load(),
+		"spans_received":   c.stats.SpansReceived.Load(),
+		"spans_sampled":    c.stats.SpansSampled.Load(),
+		"spans_dropped":    c.stats.SpansDropped.Load(),
+		"spans_exported":   c.stats.SpansExported.Load(),
+		"export_errors":    c.stats.ExportErrors.Load(),
+		"batches_flushed":  c.stats.BatchesFlushed.Load(),
+		"bytes_exported":   c.stats.BytesExported.Load(),
+		"cost_budget_used": c.stats.CostBudgetUsed.Load(),
 	}
 }
 

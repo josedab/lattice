@@ -65,15 +65,15 @@ type GatewayConfig struct {
 
 // GatewayStats tracks gateway statistics.
 type GatewayStats struct {
-	RequestsTotal      atomic.Int64
-	RequestsSucceeded  atomic.Int64
-	RequestsFailed     atomic.Int64
-	BytesReceived      atomic.Int64
-	BytesSent          atomic.Int64
-	StreamsOpened      atomic.Int64
-	StreamsClosed      atomic.Int64
+	RequestsTotal        atomic.Int64
+	RequestsSucceeded    atomic.Int64
+	RequestsFailed       atomic.Int64
+	BytesReceived        atomic.Int64
+	BytesSent            atomic.Int64
+	StreamsOpened        atomic.Int64
+	StreamsClosed        atomic.Int64
 	WebsocketConnections atomic.Int64
-	AvgLatencyMs       atomic.Int64
+	AvgLatencyMs         atomic.Int64
 }
 
 // BackendDialer dials backend gRPC connections.
@@ -109,9 +109,9 @@ type callOptions struct {
 
 // ContentType constants for gRPC-Web.
 const (
-	ContentTypeGRPCWeb       = "application/grpc-web"
-	ContentTypeGRPCWebProto  = "application/grpc-web+proto"
-	ContentTypeGRPCWebText   = "application/grpc-web-text"
+	ContentTypeGRPCWeb          = "application/grpc-web"
+	ContentTypeGRPCWebProto     = "application/grpc-web+proto"
+	ContentTypeGRPCWebText      = "application/grpc-web-text"
 	ContentTypeGRPCWebTextProto = "application/grpc-web-text+proto"
 )
 

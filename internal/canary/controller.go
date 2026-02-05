@@ -14,47 +14,47 @@ import (
 type DeploymentStrategy string
 
 const (
-	StrategyCanary    DeploymentStrategy = "canary"    // Gradual traffic shift
+	StrategyCanary    DeploymentStrategy = "canary"     // Gradual traffic shift
 	StrategyBlueGreen DeploymentStrategy = "blue_green" // Instant switch
-	StrategyRolling   DeploymentStrategy = "rolling"   // Rolling update
-	StrategyAB        DeploymentStrategy = "a_b"       // A/B testing
+	StrategyRolling   DeploymentStrategy = "rolling"    // Rolling update
+	StrategyAB        DeploymentStrategy = "a_b"        // A/B testing
 )
 
 // DeploymentPhase represents the current phase of a deployment.
 type DeploymentPhase string
 
 const (
-	PhasePending    DeploymentPhase = "pending"
+	PhasePending     DeploymentPhase = "pending"
 	PhaseProgressing DeploymentPhase = "progressing"
-	PhasePaused     DeploymentPhase = "paused"
-	PhasePromoting  DeploymentPhase = "promoting"
+	PhasePaused      DeploymentPhase = "paused"
+	PhasePromoting   DeploymentPhase = "promoting"
 	PhaseRollingBack DeploymentPhase = "rolling_back"
-	PhaseCompleted  DeploymentPhase = "completed"
-	PhaseFailed     DeploymentPhase = "failed"
+	PhaseCompleted   DeploymentPhase = "completed"
+	PhaseFailed      DeploymentPhase = "failed"
 )
 
 // MetricType defines the type of metric to analyze.
 type MetricType string
 
 const (
-	MetricErrorRate    MetricType = "error_rate"
-	MetricLatencyP50   MetricType = "latency_p50"
-	MetricLatencyP95   MetricType = "latency_p95"
-	MetricLatencyP99   MetricType = "latency_p99"
-	MetricSuccessRate  MetricType = "success_rate"
-	MetricRPS          MetricType = "rps"
-	MetricSaturation   MetricType = "saturation"
+	MetricErrorRate   MetricType = "error_rate"
+	MetricLatencyP50  MetricType = "latency_p50"
+	MetricLatencyP95  MetricType = "latency_p95"
+	MetricLatencyP99  MetricType = "latency_p99"
+	MetricSuccessRate MetricType = "success_rate"
+	MetricRPS         MetricType = "rps"
+	MetricSaturation  MetricType = "saturation"
 )
 
 // ComparisonOperator for metric analysis.
 type ComparisonOperator string
 
 const (
-	OpLessThan    ComparisonOperator = "<"
-	OpLessOrEqual ComparisonOperator = "<="
-	OpGreaterThan ComparisonOperator = ">"
+	OpLessThan       ComparisonOperator = "<"
+	OpLessOrEqual    ComparisonOperator = "<="
+	OpGreaterThan    ComparisonOperator = ">"
 	OpGreaterOrEqual ComparisonOperator = ">="
-	OpEqual       ComparisonOperator = "=="
+	OpEqual          ComparisonOperator = "=="
 )
 
 // ControllerConfig configures the canary controller.
@@ -124,8 +124,8 @@ type DeploymentHook interface {
 type Deployment struct {
 	ID            string             `json:"id"`
 	Service       string             `json:"service"`
-	Baseline      string             `json:"baseline"`       // Current version
-	Canary        string             `json:"canary"`         // New version
+	Baseline      string             `json:"baseline"` // Current version
+	Canary        string             `json:"canary"`   // New version
 	Strategy      DeploymentStrategy `json:"strategy"`
 	Phase         DeploymentPhase    `json:"phase"`
 	TrafficWeight int                `json:"traffic_weight"` // 0-100
@@ -140,8 +140,8 @@ type Deployment struct {
 	Error         string             `json:"error,omitempty"`
 	Metadata      map[string]string  `json:"metadata,omitempty"`
 
-	mu       sync.RWMutex
-	cancel   context.CancelFunc
+	mu              sync.RWMutex
+	cancel          context.CancelFunc
 	analysisResults []*AnalysisResult
 }
 
@@ -154,29 +154,29 @@ type DeploymentStep struct {
 
 // AnalysisConfig defines how to analyze the canary.
 type AnalysisConfig struct {
-	Metrics          []MetricAnalysis `json:"metrics"`
-	SuccessThreshold float64          `json:"success_threshold"` // 0-1
-	FailureThreshold float64          `json:"failure_threshold"` // 0-1
-	BaselineComparison bool           `json:"baseline_comparison"`
+	Metrics            []MetricAnalysis `json:"metrics"`
+	SuccessThreshold   float64          `json:"success_threshold"` // 0-1
+	FailureThreshold   float64          `json:"failure_threshold"` // 0-1
+	BaselineComparison bool             `json:"baseline_comparison"`
 }
 
 // MetricAnalysis defines a single metric analysis rule.
 type MetricAnalysis struct {
-	Name       string             `json:"name"`
-	Metric     MetricType         `json:"metric"`
-	Operator   ComparisonOperator `json:"operator"`
-	Threshold  float64            `json:"threshold"`
-	Weight     float64            `json:"weight"` // Importance weight for scoring
-	Deviation  float64            `json:"deviation,omitempty"` // Max allowed deviation from baseline
+	Name      string             `json:"name"`
+	Metric    MetricType         `json:"metric"`
+	Operator  ComparisonOperator `json:"operator"`
+	Threshold float64            `json:"threshold"`
+	Weight    float64            `json:"weight"`              // Importance weight for scoring
+	Deviation float64            `json:"deviation,omitempty"` // Max allowed deviation from baseline
 }
 
 // AnalysisResult contains the result of a deployment analysis.
 type AnalysisResult struct {
-	Timestamp     time.Time              `json:"timestamp"`
-	Score         float64                `json:"score"` // 0-1
-	Pass          bool                   `json:"pass"`
-	MetricResults []MetricResult         `json:"metric_results"`
-	Recommendation string                `json:"recommendation"`
+	Timestamp      time.Time      `json:"timestamp"`
+	Score          float64        `json:"score"` // 0-1
+	Pass           bool           `json:"pass"`
+	MetricResults  []MetricResult `json:"metric_results"`
+	Recommendation string         `json:"recommendation"`
 }
 
 // MetricResult contains the result of a single metric analysis.
@@ -263,19 +263,19 @@ func (c *Controller) CreateDeployment(spec *DeploymentSpec) (*Deployment, error)
 	id := fmt.Sprintf("%s-%s-%d", spec.Service, spec.Canary, time.Now().UnixNano())
 
 	deployment := &Deployment{
-		ID:            id,
-		Service:       spec.Service,
-		Baseline:      spec.Baseline,
-		Canary:        spec.Canary,
-		Strategy:      spec.Strategy,
-		Phase:         PhasePending,
-		TrafficWeight: 0,
-		Steps:         spec.Steps,
-		CurrentStep:   0,
-		Analysis:      spec.Analysis,
-		Metrics:       &DeploymentMetrics{},
-		StartTime:     time.Now(),
-		Metadata:      spec.Metadata,
+		ID:              id,
+		Service:         spec.Service,
+		Baseline:        spec.Baseline,
+		Canary:          spec.Canary,
+		Strategy:        spec.Strategy,
+		Phase:           PhasePending,
+		TrafficWeight:   0,
+		Steps:           spec.Steps,
+		CurrentStep:     0,
+		Analysis:        spec.Analysis,
+		Metrics:         &DeploymentMetrics{},
+		StartTime:       time.Now(),
+		Metadata:        spec.Metadata,
 		analysisResults: make([]*AnalysisResult, 0),
 	}
 
@@ -298,13 +298,13 @@ func (c *Controller) CreateDeployment(spec *DeploymentSpec) (*Deployment, error)
 
 // DeploymentSpec defines a new deployment.
 type DeploymentSpec struct {
-	Service    string
-	Baseline   string
-	Canary     string
-	Strategy   DeploymentStrategy
-	Steps      []DeploymentStep
-	Analysis   *AnalysisConfig
-	Metadata   map[string]string
+	Service  string
+	Baseline string
+	Canary   string
+	Strategy DeploymentStrategy
+	Steps    []DeploymentStep
+	Analysis *AnalysisConfig
+	Metadata map[string]string
 }
 
 // StartDeployment begins the deployment process.
@@ -968,20 +968,20 @@ func NewABTestController(config *ControllerConfig) *ABTestController {
 
 // ABExperiment represents an A/B test.
 type ABExperiment struct {
-	ID         string
-	Service    string
-	Variants   []ABVariant
-	StartTime  time.Time
-	EndTime    time.Time
-	Metrics    map[string]*ABMetrics
-	Winner     string
+	ID        string
+	Service   string
+	Variants  []ABVariant
+	StartTime time.Time
+	EndTime   time.Time
+	Metrics   map[string]*ABMetrics
+	Winner    string
 }
 
 // ABVariant represents a variant in an A/B test.
 type ABVariant struct {
-	Name       string
-	Version    string
-	Weight     int // Traffic percentage
+	Name        string
+	Version     string
+	Weight      int // Traffic percentage
 	Conversions atomic.Int64
 	Impressions atomic.Int64
 }

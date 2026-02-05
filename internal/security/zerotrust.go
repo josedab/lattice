@@ -44,10 +44,10 @@ type AttestationConfig struct {
 
 // Attestor validates workload identity through platform-specific attestation.
 type Attestor struct {
-	config    *AttestationConfig
-	cache     sync.Map // attestation cache
-	stats     *AttestationStats
-	mu        sync.RWMutex
+	config *AttestationConfig
+	cache  sync.Map // attestation cache
+	stats  *AttestationStats
+	mu     sync.RWMutex
 }
 
 // AttestationStats tracks attestation statistics.
@@ -60,12 +60,12 @@ type AttestationStats struct {
 
 // AttestationResult is the result of an attestation attempt.
 type AttestationResult struct {
-	Identity    *Identity
-	Attested    bool
-	Method      AttestationType
-	Timestamp   time.Time
-	ExpiresAt   time.Time
-	Selectors   map[string]string
+	Identity  *Identity
+	Attested  bool
+	Method    AttestationType
+	Timestamp time.Time
+	ExpiresAt time.Time
+	Selectors map[string]string
 }
 
 // NewAttestor creates a new workload attestor.
@@ -304,34 +304,34 @@ const (
 
 // CedarPolicy represents a Cedar authorization policy.
 type CedarPolicy struct {
-	ID          string            `json:"id"`
-	Description string            `json:"description"`
-	Effect      CedarEffect       `json:"effect"`
-	Principal   CedarPrincipal    `json:"principal"`
-	Action      CedarAction       `json:"action"`
-	Resource    CedarResource     `json:"resource"`
-	Conditions  []CedarCondition  `json:"conditions,omitempty"`
-	CreatedAt   time.Time         `json:"created_at"`
-	UpdatedAt   time.Time         `json:"updated_at"`
+	ID          string           `json:"id"`
+	Description string           `json:"description"`
+	Effect      CedarEffect      `json:"effect"`
+	Principal   CedarPrincipal   `json:"principal"`
+	Action      CedarAction      `json:"action"`
+	Resource    CedarResource    `json:"resource"`
+	Conditions  []CedarCondition `json:"conditions,omitempty"`
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
 }
 
 // CedarPrincipal identifies who is making the request.
 type CedarPrincipal struct {
-	Type    string `json:"type"`    // "User", "Service", "Role"
-	ID      string `json:"id"`      // specific identity or "*"
+	Type    string `json:"type"` // "User", "Service", "Role"
+	ID      string `json:"id"`   // specific identity or "*"
 	InGroup string `json:"in_group,omitempty"`
 }
 
 // CedarAction identifies the action being performed.
 type CedarAction struct {
-	Type string   `json:"type"`     // "Action"
-	IDs  []string `json:"ids"`      // e.g., ["GET", "POST", "DELETE"]
+	Type string   `json:"type"` // "Action"
+	IDs  []string `json:"ids"`  // e.g., ["GET", "POST", "DELETE"]
 }
 
 // CedarResource identifies the resource being accessed.
 type CedarResource struct {
-	Type    string `json:"type"`     // e.g., "Route", "Cluster", "Endpoint"
-	ID      string `json:"id"`       // specific resource or "*"
+	Type    string `json:"type"` // e.g., "Route", "Cluster", "Endpoint"
+	ID      string `json:"id"`   // specific resource or "*"
 	InGroup string `json:"in_group,omitempty"`
 }
 
@@ -345,19 +345,19 @@ type CedarCondition struct {
 
 // CedarRequest is a Cedar authorization request.
 type CedarRequest struct {
-	Principal CedarPrincipal        `json:"principal"`
-	Action    string                `json:"action"`
-	Resource  CedarResource         `json:"resource"`
-	Context   map[string]string     `json:"context,omitempty"`
+	Principal CedarPrincipal    `json:"principal"`
+	Action    string            `json:"action"`
+	Resource  CedarResource     `json:"resource"`
+	Context   map[string]string `json:"context,omitempty"`
 }
 
 // CedarDecision is the result of a Cedar policy evaluation.
 type CedarDecision struct {
-	Effect     CedarEffect    `json:"effect"`
-	PolicyID   string         `json:"policy_id"`
-	Reasons    []string       `json:"reasons,omitempty"`
-	Timestamp  time.Time      `json:"timestamp"`
-	Duration   time.Duration  `json:"duration"`
+	Effect    CedarEffect   `json:"effect"`
+	PolicyID  string        `json:"policy_id"`
+	Reasons   []string      `json:"reasons,omitempty"`
+	Timestamp time.Time     `json:"timestamp"`
+	Duration  time.Duration `json:"duration"`
 }
 
 // CedarEngine evaluates Cedar-style authorization policies.
@@ -590,10 +590,10 @@ func (ce *CedarEngine) buildCacheKey(req *CedarRequest) string {
 
 // ComplianceAuditTrail tracks compliance-relevant events for FedRAMP/SOC2.
 type ComplianceAuditTrail struct {
-	events     []ComplianceEvent
-	config     *ComplianceConfig
-	stats      *ComplianceStats
-	mu         sync.Mutex
+	events []ComplianceEvent
+	config *ComplianceConfig
+	stats  *ComplianceStats
+	mu     sync.Mutex
 }
 
 // ComplianceConfig configures the compliance audit trail.
@@ -610,25 +610,25 @@ type ComplianceConfig struct {
 
 // ComplianceEvent represents a compliance-relevant event.
 type ComplianceEvent struct {
-	ID          string            `json:"id"`
-	Timestamp   time.Time         `json:"timestamp"`
-	EventType   string            `json:"event_type"`
-	Actor       string            `json:"actor"`
-	Action      string            `json:"action"`
-	Resource    string            `json:"resource"`
-	Outcome     string            `json:"outcome"` // "success", "failure", "denied"
-	Details     map[string]string `json:"details,omitempty"`
-	Framework   string            `json:"framework"`
-	ControlID   string            `json:"control_id,omitempty"` // e.g., "AC-2", "AU-3"
-	PrevHash    string            `json:"prev_hash"`
-	Hash        string            `json:"hash"`
+	ID        string            `json:"id"`
+	Timestamp time.Time         `json:"timestamp"`
+	EventType string            `json:"event_type"`
+	Actor     string            `json:"actor"`
+	Action    string            `json:"action"`
+	Resource  string            `json:"resource"`
+	Outcome   string            `json:"outcome"` // "success", "failure", "denied"
+	Details   map[string]string `json:"details,omitempty"`
+	Framework string            `json:"framework"`
+	ControlID string            `json:"control_id,omitempty"` // e.g., "AC-2", "AU-3"
+	PrevHash  string            `json:"prev_hash"`
+	Hash      string            `json:"hash"`
 }
 
 // ComplianceStats tracks compliance statistics.
 type ComplianceStats struct {
-	TotalEvents  atomic.Int64
-	AccessGrants atomic.Int64
-	AccessDenies atomic.Int64
+	TotalEvents   atomic.Int64
+	AccessGrants  atomic.Int64
+	AccessDenies  atomic.Int64
 	PolicyChanges atomic.Int64
 }
 

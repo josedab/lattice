@@ -236,18 +236,18 @@ func (p *Provider) Shutdown(ctx context.Context) error {
 
 // Tracer manages distributed tracing
 type Tracer struct {
-	config       *Config
-	activeSpans  sync.Map // map[string]*Span
-	stats        *TracerStats
+	config      *Config
+	activeSpans sync.Map // map[string]*Span
+	stats       *TracerStats
 }
 
 // TracerStats tracks tracer statistics
 type TracerStats struct {
-	SpansCreated   atomic.Int64
-	SpansFinished  atomic.Int64
-	SpansDropped   atomic.Int64
-	SpansExported  atomic.Int64
-	ExportErrors   atomic.Int64
+	SpansCreated  atomic.Int64
+	SpansFinished atomic.Int64
+	SpansDropped  atomic.Int64
+	SpansExported atomic.Int64
+	ExportErrors  atomic.Int64
 }
 
 // NewTracer creates a new tracer
@@ -439,9 +439,9 @@ func SpanFromContext(ctx context.Context) *Span {
 
 // Meter manages metrics
 type Meter struct {
-	config   *Config
-	counters sync.Map // map[string]*Counter
-	gauges   sync.Map // map[string]*Gauge
+	config     *Config
+	counters   sync.Map // map[string]*Counter
+	gauges     sync.Map // map[string]*Gauge
 	histograms sync.Map // map[string]*Histogram
 }
 
@@ -803,18 +803,18 @@ func labelsToKey(labels map[string]string) string {
 
 // HTTPMiddleware provides tracing middleware for HTTP handlers
 type HTTPMiddleware struct {
-	tracer     *Tracer
-	meter      *Meter
-	propagator *Propagator
+	tracer      *Tracer
+	meter       *Meter
+	propagator  *Propagator
 	serviceName string
 }
 
 // NewHTTPMiddleware creates a new HTTP middleware
 func NewHTTPMiddleware(provider *Provider) *HTTPMiddleware {
 	return &HTTPMiddleware{
-		tracer:     provider.Tracer(),
-		meter:      provider.Meter(),
-		propagator: provider.Propagator(),
+		tracer:      provider.Tracer(),
+		meter:       provider.Meter(),
+		propagator:  provider.Propagator(),
 		serviceName: provider.config.ServiceName,
 	}
 }

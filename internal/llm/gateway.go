@@ -28,14 +28,14 @@ const (
 
 // Gateway handles LLM API proxying with smart features.
 type Gateway struct {
-	config        *GatewayConfig
-	cache         *SemanticCache
-	tokenCounter  *TokenCounter
-	costTracker   *CostTracker
-	rateLimiter   *LLMRateLimiter
-	loadBalancer  *ProviderLoadBalancer
-	metrics       *LLMMetrics
-	mu            sync.RWMutex
+	config       *GatewayConfig
+	cache        *SemanticCache
+	tokenCounter *TokenCounter
+	costTracker  *CostTracker
+	rateLimiter  *LLMRateLimiter
+	loadBalancer *ProviderLoadBalancer
+	metrics      *LLMMetrics
+	mu           sync.RWMutex
 }
 
 // GatewayConfig configures the LLM gateway.

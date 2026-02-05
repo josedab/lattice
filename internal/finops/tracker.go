@@ -12,12 +12,12 @@ import (
 type CostCategory string
 
 const (
-	CostCompute    CostCategory = "compute"
-	CostLLMTokens  CostCategory = "llm_tokens"
+	CostCompute     CostCategory = "compute"
+	CostLLMTokens   CostCategory = "llm_tokens"
 	CostExternalAPI CostCategory = "external_api"
-	CostStorage    CostCategory = "storage"
-	CostNetwork    CostCategory = "network"
-	CostDatabase   CostCategory = "database"
+	CostStorage     CostCategory = "storage"
+	CostNetwork     CostCategory = "network"
+	CostDatabase    CostCategory = "database"
 )
 
 // CostUnit represents the unit of cost measurement.
@@ -49,11 +49,11 @@ type TrackerConfig struct {
 
 // BudgetAlert defines a budget threshold alert.
 type BudgetAlert struct {
-	Name       string       `json:"name"`
-	Category   CostCategory `json:"category"`
-	Threshold  float64      `json:"threshold"` // in USD
-	Period     time.Duration `json:"period"`
-	NotifyURL  string       `json:"notify_url,omitempty"`
+	Name      string        `json:"name"`
+	Category  CostCategory  `json:"category"`
+	Threshold float64       `json:"threshold"` // in USD
+	Period    time.Duration `json:"period"`
+	NotifyURL string        `json:"notify_url,omitempty"`
 }
 
 // DefaultTrackerConfig returns default tracker configuration.
@@ -64,11 +64,11 @@ func DefaultTrackerConfig() *TrackerConfig {
 		AggregationInterval: 1 * time.Minute,
 		RetentionPeriod:     30 * 24 * time.Hour,
 		DefaultCostRates: map[CostCategory]float64{
-			CostCompute:     0.00001,  // per millisecond
-			CostLLMTokens:   0.00003,  // per token (GPT-4 input)
-			CostExternalAPI: 0.001,    // per request
+			CostCompute:     0.00001,    // per millisecond
+			CostLLMTokens:   0.00003,    // per token (GPT-4 input)
+			CostExternalAPI: 0.001,      // per request
 			CostNetwork:     0.00000001, // per byte
-			CostDatabase:    0.0001,   // per query
+			CostDatabase:    0.0001,     // per query
 		},
 	}
 }
@@ -83,34 +83,34 @@ type Tracker struct {
 
 // TrackerStats holds tracker statistics.
 type TrackerStats struct {
-	RequestsTracked    atomic.Int64
-	TotalCostMicro     atomic.Int64 // in microdollars for precision
-	AlertsTriggered    atomic.Int64
-	CategoriesTracked  atomic.Int64
+	RequestsTracked   atomic.Int64
+	TotalCostMicro    atomic.Int64 // in microdollars for precision
+	AlertsTriggered   atomic.Int64
+	CategoriesTracked atomic.Int64
 }
 
 // RequestCost tracks all costs for a single request.
 type RequestCost struct {
-	RequestID   string                   `json:"request_id"`
-	ServiceName string                   `json:"service_name"`
-	Route       string                   `json:"route"`
-	Method      string                   `json:"method"`
-	StartTime   time.Time                `json:"start_time"`
-	EndTime     time.Time                `json:"end_time,omitempty"`
+	RequestID   string                      `json:"request_id"`
+	ServiceName string                      `json:"service_name"`
+	Route       string                      `json:"route"`
+	Method      string                      `json:"method"`
+	StartTime   time.Time                   `json:"start_time"`
+	EndTime     time.Time                   `json:"end_time,omitempty"`
 	Costs       map[CostCategory]*CostEntry `json:"costs"`
-	TotalCost   float64                  `json:"total_cost"`
-	Labels      map[string]string        `json:"labels,omitempty"`
+	TotalCost   float64                     `json:"total_cost"`
+	Labels      map[string]string           `json:"labels,omitempty"`
 	mu          sync.Mutex
 }
 
 // CostEntry represents a single cost line item.
 type CostEntry struct {
-	Category  CostCategory `json:"category"`
-	Amount    float64      `json:"amount"`
-	Units     float64      `json:"units"`
-	UnitType  CostUnit     `json:"unit_type"`
-	Rate      float64      `json:"rate"`
-	Details   string       `json:"details,omitempty"`
+	Category CostCategory `json:"category"`
+	Amount   float64      `json:"amount"`
+	Units    float64      `json:"units"`
+	UnitType CostUnit     `json:"unit_type"`
+	Rate     float64      `json:"rate"`
+	Details  string       `json:"details,omitempty"`
 }
 
 // NewTracker creates a new cost tracker.
@@ -299,14 +299,14 @@ func (t *Tracker) GetCostReport(start, end time.Time) *CostReport {
 
 // CostReport is a summary of costs over a period.
 type CostReport struct {
-	PeriodStart     time.Time                     `json:"period_start"`
-	PeriodEnd       time.Time                     `json:"period_end"`
-	TotalCost       float64                       `json:"total_cost"`
-	TotalRequests   int64                         `json:"total_requests"`
-	CostByCategory  map[CostCategory]float64      `json:"cost_by_category"`
-	CostByRoute     map[string]float64            `json:"cost_by_route"`
-	CostByService   map[string]float64            `json:"cost_by_service"`
-	TopRoutes       []RouteCost                   `json:"top_routes"`
+	PeriodStart    time.Time                `json:"period_start"`
+	PeriodEnd      time.Time                `json:"period_end"`
+	TotalCost      float64                  `json:"total_cost"`
+	TotalRequests  int64                    `json:"total_requests"`
+	CostByCategory map[CostCategory]float64 `json:"cost_by_category"`
+	CostByRoute    map[string]float64       `json:"cost_by_route"`
+	CostByService  map[string]float64       `json:"cost_by_service"`
+	TopRoutes      []RouteCost              `json:"top_routes"`
 }
 
 // RouteCost shows cost for a specific route.

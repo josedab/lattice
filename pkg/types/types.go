@@ -66,24 +66,24 @@ func (c *TLSConfig) LoadCertificate() (*tls.Certificate, error) {
 
 // RouteConfig defines a routing rule.
 type RouteConfig struct {
-	Name             string
-	Match            *RouteMatch
-	Action           *RouteAction
-	Filters          []string
-	RequestTimeout   time.Duration
-	IdleTimeout      time.Duration
-	RetryPolicy      *RetryPolicy
+	Name           string
+	Match          *RouteMatch
+	Action         *RouteAction
+	Filters        []string
+	RequestTimeout time.Duration
+	IdleTimeout    time.Duration
+	RetryPolicy    *RetryPolicy
 }
 
 // RouteMatch specifies matching criteria.
 type RouteMatch struct {
-	PathPrefix   string
-	PathExact    string
-	PathRegex    string
-	Headers      map[string]string
-	HeaderRegex  map[string]string
-	Methods      []string
-	QueryParams  map[string]string
+	PathPrefix  string
+	PathExact   string
+	PathRegex   string
+	Headers     map[string]string
+	HeaderRegex map[string]string
+	Methods     []string
+	QueryParams map[string]string
 }
 
 // RouteAction defines what happens when a route matches.
@@ -103,10 +103,10 @@ type WeightedCluster struct {
 
 // RetryPolicy configures request retry behavior.
 type RetryPolicy struct {
-	NumRetries     uint32
-	RetryOn        []string // 5xx, gateway-error, connect-failure, etc.
-	PerTryTimeout  time.Duration
-	RetryBackoff   *BackoffConfig
+	NumRetries    uint32
+	RetryOn       []string // 5xx, gateway-error, connect-failure, etc.
+	PerTryTimeout time.Duration
+	RetryBackoff  *BackoffConfig
 }
 
 // BackoffConfig for retry backoff.
@@ -117,20 +117,20 @@ type BackoffConfig struct {
 
 // ClusterConfig defines an upstream cluster.
 type ClusterConfig struct {
-	Name                 string
-	Type                 ClusterType
-	LoadBalancer         LoadBalancerType
-	HashPolicy           *HashPolicyConfig // Hash policy for ring hash load balancing
-	ConnectTimeout       time.Duration
-	IdleTimeout          time.Duration
-	MaxConnections       uint32
-	MaxPendingRequests   uint32
-	MaxRequests          uint32
-	MaxRetries           uint32
-	CircuitBreaker       *CircuitBreakerConfig
-	HealthCheck          *HealthCheckConfig
-	Endpoints            []EndpointConfig
-	TLS                  *TLSConfig // TLS configuration for upstream connections
+	Name               string
+	Type               ClusterType
+	LoadBalancer       LoadBalancerType
+	HashPolicy         *HashPolicyConfig // Hash policy for ring hash load balancing
+	ConnectTimeout     time.Duration
+	IdleTimeout        time.Duration
+	MaxConnections     uint32
+	MaxPendingRequests uint32
+	MaxRequests        uint32
+	MaxRetries         uint32
+	CircuitBreaker     *CircuitBreakerConfig
+	HealthCheck        *HealthCheckConfig
+	Endpoints          []EndpointConfig
+	TLS                *TLSConfig // TLS configuration for upstream connections
 }
 
 // HashPolicyConfig defines how to extract a key for consistent hashing.
@@ -237,9 +237,9 @@ type HealthCheckConfig struct {
 
 // HTTPHealthCheck for HTTP health checks.
 type HTTPHealthCheck struct {
-	Path            string
-	Host            string
-	ExpectedStatus  []int
+	Path           string
+	Host           string
+	ExpectedStatus []int
 }
 
 // GRPCHealthCheck for gRPC health checks.
@@ -263,26 +263,26 @@ type EndpointConfig struct {
 
 // RequestContext carries request-scoped data through the filter chain.
 type RequestContext struct {
-	Context     context.Context // stdlib context for cancellation and deadlines
-	Request     *http.Request
-	Response    *http.Response
-	Upstream    *Upstream
-	Route       *RouteConfig
-	Cluster     *ClusterConfig
-	StartTime   time.Time
-	Metadata    map[string]any
-	Span        any // OpenTelemetry span
+	Context   context.Context // stdlib context for cancellation and deadlines
+	Request   *http.Request
+	Response  *http.Response
+	Upstream  *Upstream
+	Route     *RouteConfig
+	Cluster   *ClusterConfig
+	StartTime time.Time
+	Metadata  map[string]any
+	Span      any // OpenTelemetry span
 }
 
 // Upstream represents an upstream connection.
 type Upstream struct {
-	Address    string
-	Port       uint16
-	Protocol   Protocol
-	TLSConfig  *tls.Config
-	Weight     uint32
-	Healthy    bool
-	Metadata   map[string]string
+	Address   string
+	Port      uint16
+	Protocol  Protocol
+	TLSConfig *tls.Config
+	Weight    uint32
+	Healthy   bool
+	Metadata  map[string]string
 }
 
 // FilterStatus controls filter chain execution.

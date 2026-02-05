@@ -14,11 +14,11 @@ import (
 
 // Common errors
 var (
-	ErrClusterNotFound     = errors.New("cluster not found")
-	ErrClusterUnreachable  = errors.New("cluster unreachable")
-	ErrServiceNotExported  = errors.New("service not exported")
-	ErrConnectionFailed    = errors.New("federation connection failed")
-	ErrInvalidCredentials  = errors.New("invalid federation credentials")
+	ErrClusterNotFound    = errors.New("cluster not found")
+	ErrClusterUnreachable = errors.New("cluster unreachable")
+	ErrServiceNotExported = errors.New("service not exported")
+	ErrConnectionFailed   = errors.New("federation connection failed")
+	ErrInvalidCredentials = errors.New("invalid federation credentials")
 )
 
 // ClusterConfig defines a federated cluster
@@ -66,14 +66,14 @@ type ClusterCredentials struct {
 
 // Cluster represents a federated cluster
 type Cluster struct {
-	config      *ClusterConfig
-	status      atomic.Int32
-	lastSeen    atomic.Int64
-	latency     atomic.Int64
-	services    sync.Map // map[string]*ExportedService
-	endpoints   sync.Map // map[string][]*Endpoint
-	connection  *FederationConnection
-	mu          sync.RWMutex
+	config     *ClusterConfig
+	status     atomic.Int32
+	lastSeen   atomic.Int64
+	latency    atomic.Int64
+	services   sync.Map // map[string]*ExportedService
+	endpoints  sync.Map // map[string][]*Endpoint
+	connection *FederationConnection
+	mu         sync.RWMutex
 }
 
 // ClusterStatus represents cluster health
@@ -135,13 +135,13 @@ type ServicePort struct {
 
 // Endpoint represents a service endpoint
 type Endpoint struct {
-	Address     string
-	Port        int32
-	Zone        string
-	Region      string
-	Weight      int
-	Healthy     bool
-	Metadata    map[string]string
+	Address  string
+	Port     int32
+	Zone     string
+	Region   string
+	Weight   int
+	Healthy  bool
+	Metadata map[string]string
 }
 
 // ExportPolicy defines how a service is exported
@@ -182,15 +182,15 @@ type ImportPolicy struct {
 
 // FederationManager manages cluster federation
 type FederationManager struct {
-	localCluster   string
-	clusters       sync.Map // map[string]*Cluster
-	services       sync.Map // map[string]*ExportedService (local exports)
-	imports        sync.Map // map[string]*ImportedService
-	eventChan      chan FederationEvent
-	stopChan       chan struct{}
-	config         *FederationConfig
-	stats          *FederationStats
-	mu             sync.RWMutex
+	localCluster string
+	clusters     sync.Map // map[string]*Cluster
+	services     sync.Map // map[string]*ExportedService (local exports)
+	imports      sync.Map // map[string]*ImportedService
+	eventChan    chan FederationEvent
+	stopChan     chan struct{}
+	config       *FederationConfig
+	stats        *FederationStats
+	mu           sync.RWMutex
 }
 
 // FederationConfig configures the federation manager
@@ -240,12 +240,12 @@ func DefaultFederationConfig() *FederationConfig {
 
 // FederationStats tracks federation statistics
 type FederationStats struct {
-	ClustersConnected   atomic.Int64
-	ClustersDisconnected atomic.Int64
-	ServicesExported    atomic.Int64
-	ServicesImported    atomic.Int64
-	CrossClusterRequests atomic.Int64
-	CrossClusterErrors  atomic.Int64
+	ClustersConnected      atomic.Int64
+	ClustersDisconnected   atomic.Int64
+	ServicesExported       atomic.Int64
+	ServicesImported       atomic.Int64
+	CrossClusterRequests   atomic.Int64
+	CrossClusterErrors     atomic.Int64
 	AvgCrossClusterLatency atomic.Int64
 }
 
@@ -262,14 +262,14 @@ type FederationEvent struct {
 type FederationEventType string
 
 const (
-	EventClusterJoined      FederationEventType = "CLUSTER_JOINED"
-	EventClusterLeft        FederationEventType = "CLUSTER_LEFT"
+	EventClusterJoined        FederationEventType = "CLUSTER_JOINED"
+	EventClusterLeft          FederationEventType = "CLUSTER_LEFT"
 	EventClusterHealthChanged FederationEventType = "CLUSTER_HEALTH_CHANGED"
-	EventServiceExported    FederationEventType = "SERVICE_EXPORTED"
-	EventServiceUnexported  FederationEventType = "SERVICE_UNEXPORTED"
-	EventServiceUpdated     FederationEventType = "SERVICE_UPDATED"
-	EventEndpointAdded      FederationEventType = "ENDPOINT_ADDED"
-	EventEndpointRemoved    FederationEventType = "ENDPOINT_REMOVED"
+	EventServiceExported      FederationEventType = "SERVICE_EXPORTED"
+	EventServiceUnexported    FederationEventType = "SERVICE_UNEXPORTED"
+	EventServiceUpdated       FederationEventType = "SERVICE_UPDATED"
+	EventEndpointAdded        FederationEventType = "ENDPOINT_ADDED"
+	EventEndpointRemoved      FederationEventType = "ENDPOINT_REMOVED"
 )
 
 // NewFederationManager creates a new federation manager
@@ -728,22 +728,22 @@ func (m *FederationManager) Events() <-chan FederationEvent {
 // GetStats returns federation statistics
 func (m *FederationManager) GetStats() map[string]int64 {
 	return map[string]int64{
-		"clusters_connected":      m.stats.ClustersConnected.Load(),
-		"clusters_disconnected":   m.stats.ClustersDisconnected.Load(),
-		"services_exported":       m.stats.ServicesExported.Load(),
-		"services_imported":       m.stats.ServicesImported.Load(),
-		"cross_cluster_requests":  m.stats.CrossClusterRequests.Load(),
-		"cross_cluster_errors":    m.stats.CrossClusterErrors.Load(),
+		"clusters_connected":           m.stats.ClustersConnected.Load(),
+		"clusters_disconnected":        m.stats.ClustersDisconnected.Load(),
+		"services_exported":            m.stats.ServicesExported.Load(),
+		"services_imported":            m.stats.ServicesImported.Load(),
+		"cross_cluster_requests":       m.stats.CrossClusterRequests.Load(),
+		"cross_cluster_errors":         m.stats.CrossClusterErrors.Load(),
 		"avg_cross_cluster_latency_ns": m.stats.AvgCrossClusterLatency.Load(),
 	}
 }
 
 // FederationConnection represents a connection to a federated cluster
 type FederationConnection struct {
-	cluster   *Cluster
-	conn      net.Conn
-	mu        sync.RWMutex
-	closed    atomic.Bool
+	cluster *Cluster
+	conn    net.Conn
+	mu      sync.RWMutex
+	closed  atomic.Bool
 }
 
 // Close closes the federation connection
@@ -796,7 +796,7 @@ func (r *FederationRouter) Route(namespace, service string) (*Endpoint, error) {
 
 	// Track whether this is local or remote
 	if endpoint.Zone == r.manager.config.LocalZone &&
-	   endpoint.Region == r.manager.config.LocalRegion {
+		endpoint.Region == r.manager.config.LocalRegion {
 		r.stats.LocalRequests.Add(1)
 	} else {
 		r.stats.RemoteRequests.Add(1)
@@ -817,15 +817,15 @@ func (r *FederationRouter) GetStats() map[string]int64 {
 // ClusterInfo returns cluster information
 func (c *Cluster) Info() map[string]interface{} {
 	return map[string]interface{}{
-		"name":     c.config.Name,
-		"region":   c.config.Region,
-		"zone":     c.config.Zone,
-		"status":   ClusterStatus(c.status.Load()).String(),
-		"latency":  time.Duration(c.latency.Load()).String(),
+		"name":      c.config.Name,
+		"region":    c.config.Region,
+		"zone":      c.config.Zone,
+		"status":    ClusterStatus(c.status.Load()).String(),
+		"latency":   time.Duration(c.latency.Load()).String(),
 		"last_seen": time.Unix(0, c.lastSeen.Load()).Format(time.RFC3339),
-		"priority": c.config.Priority,
-		"weight":   c.config.Weight,
-		"labels":   c.config.Labels,
+		"priority":  c.config.Priority,
+		"weight":    c.config.Weight,
+		"labels":    c.config.Labels,
 	}
 }
 

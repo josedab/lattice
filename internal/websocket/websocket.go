@@ -89,15 +89,15 @@ type Handler struct {
 
 // Stats contains WebSocket statistics.
 type Stats struct {
-	ActiveConnections   int64     `json:"active_connections"`
-	TotalConnections    int64     `json:"total_connections"`
-	MessagesReceived    int64     `json:"messages_received"`
-	MessagesSent        int64     `json:"messages_sent"`
-	BytesReceived       int64     `json:"bytes_received"`
-	BytesSent           int64     `json:"bytes_sent"`
-	UpgradesFailed      int64     `json:"upgrades_failed"`
-	UpgradesSucceeded   int64     `json:"upgrades_succeeded"`
-	LastConnectionTime  time.Time `json:"last_connection_time"`
+	ActiveConnections  int64     `json:"active_connections"`
+	TotalConnections   int64     `json:"total_connections"`
+	MessagesReceived   int64     `json:"messages_received"`
+	MessagesSent       int64     `json:"messages_sent"`
+	BytesReceived      int64     `json:"bytes_received"`
+	BytesSent          int64     `json:"bytes_sent"`
+	UpgradesFailed     int64     `json:"upgrades_failed"`
+	UpgradesSucceeded  int64     `json:"upgrades_succeeded"`
+	LastConnectionTime time.Time `json:"last_connection_time"`
 }
 
 // NewHandler creates a new WebSocket handler.
@@ -276,8 +276,8 @@ type Conn struct {
 	readMu  sync.Mutex
 	writeMu sync.Mutex
 
-	closed     atomic.Bool
-	closeCode  int
+	closed      atomic.Bool
+	closeCode   int
 	closeReason string
 }
 

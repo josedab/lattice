@@ -67,16 +67,16 @@ type FederationConfig struct {
 
 // Subgraph represents a federated subgraph service.
 type Subgraph struct {
-	Name        string            `json:"name"`
-	URL         string            `json:"url"`
-	Schema      string            `json:"schema,omitempty"`
-	Entities    []EntityType      `json:"entities,omitempty"`
-	Directives  []string          `json:"directives,omitempty"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	Timeout     time.Duration     `json:"timeout,omitempty"`
-	RetryCount  int               `json:"retry_count,omitempty"`
+	Name           string                `json:"name"`
+	URL            string                `json:"url"`
+	Schema         string                `json:"schema,omitempty"`
+	Entities       []EntityType          `json:"entities,omitempty"`
+	Directives     []string              `json:"directives,omitempty"`
+	Headers        map[string]string     `json:"headers,omitempty"`
+	Timeout        time.Duration         `json:"timeout,omitempty"`
+	RetryCount     int                   `json:"retry_count,omitempty"`
 	CircuitBreaker *CircuitBreakerConfig `json:"circuit_breaker,omitempty"`
-	client      *http.Client
+	client         *http.Client
 }
 
 // EntityType represents a federated entity type.
@@ -89,35 +89,35 @@ type EntityType struct {
 
 // CircuitBreakerConfig configures circuit breaker for subgraph.
 type CircuitBreakerConfig struct {
-	Enabled           bool          `json:"enabled"`
-	MaxFailures       int           `json:"max_failures"`
-	ResetTimeout      time.Duration `json:"reset_timeout"`
-	HalfOpenRequests  int           `json:"half_open_requests"`
+	Enabled          bool          `json:"enabled"`
+	MaxFailures      int           `json:"max_failures"`
+	ResetTimeout     time.Duration `json:"reset_timeout"`
+	HalfOpenRequests int           `json:"half_open_requests"`
 }
 
 // FederatedSchema represents the composed supergraph schema.
 type FederatedSchema struct {
-	SDL            string                     `json:"sdl"`
-	Types          map[string]*TypeDefinition `json:"types"`
-	QueryType      *TypeDefinition            `json:"query_type"`
-	MutationType   *TypeDefinition            `json:"mutation_type,omitempty"`
-	SubscriptionType *TypeDefinition          `json:"subscription_type,omitempty"`
-	Directives     map[string]*DirectiveDefinition `json:"directives"`
-	EntityTypes    map[string]*EntityDefinition `json:"entity_types"`
-	ComposedAt     time.Time                  `json:"composed_at"`
+	SDL              string                          `json:"sdl"`
+	Types            map[string]*TypeDefinition      `json:"types"`
+	QueryType        *TypeDefinition                 `json:"query_type"`
+	MutationType     *TypeDefinition                 `json:"mutation_type,omitempty"`
+	SubscriptionType *TypeDefinition                 `json:"subscription_type,omitempty"`
+	Directives       map[string]*DirectiveDefinition `json:"directives"`
+	EntityTypes      map[string]*EntityDefinition    `json:"entity_types"`
+	ComposedAt       time.Time                       `json:"composed_at"`
 }
 
 // TypeDefinition represents a GraphQL type.
 type TypeDefinition struct {
-	Name        string                  `json:"name"`
-	Kind        TypeKind                `json:"kind"`
-	Description string                  `json:"description,omitempty"`
-	Fields      map[string]*FieldDefinition `json:"fields,omitempty"`
-	Interfaces  []string                `json:"interfaces,omitempty"`
-	PossibleTypes []string              `json:"possible_types,omitempty"`
-	EnumValues  []string                `json:"enum_values,omitempty"`
-	InputFields map[string]*InputFieldDefinition `json:"input_fields,omitempty"`
-	Subgraphs   []string                `json:"subgraphs,omitempty"`
+	Name          string                           `json:"name"`
+	Kind          TypeKind                         `json:"kind"`
+	Description   string                           `json:"description,omitempty"`
+	Fields        map[string]*FieldDefinition      `json:"fields,omitempty"`
+	Interfaces    []string                         `json:"interfaces,omitempty"`
+	PossibleTypes []string                         `json:"possible_types,omitempty"`
+	EnumValues    []string                         `json:"enum_values,omitempty"`
+	InputFields   map[string]*InputFieldDefinition `json:"input_fields,omitempty"`
+	Subgraphs     []string                         `json:"subgraphs,omitempty"`
 }
 
 // TypeKind represents the kind of a GraphQL type.
@@ -136,16 +136,16 @@ const (
 
 // FieldDefinition represents a field in a type.
 type FieldDefinition struct {
-	Name        string                    `json:"name"`
-	Type        string                    `json:"type"`
-	Description string                    `json:"description,omitempty"`
+	Name        string                         `json:"name"`
+	Type        string                         `json:"type"`
+	Description string                         `json:"description,omitempty"`
 	Arguments   map[string]*ArgumentDefinition `json:"arguments,omitempty"`
-	Subgraph    string                    `json:"subgraph,omitempty"`
-	Requires    []string                  `json:"requires,omitempty"`
-	Provides    []string                  `json:"provides,omitempty"`
-	External    bool                      `json:"external,omitempty"`
-	Shareable   bool                      `json:"shareable,omitempty"`
-	Override    string                    `json:"override,omitempty"`
+	Subgraph    string                         `json:"subgraph,omitempty"`
+	Requires    []string                       `json:"requires,omitempty"`
+	Provides    []string                       `json:"provides,omitempty"`
+	External    bool                           `json:"external,omitempty"`
+	Shareable   bool                           `json:"shareable,omitempty"`
+	Override    string                         `json:"override,omitempty"`
 }
 
 // ArgumentDefinition represents an argument.
@@ -166,33 +166,33 @@ type InputFieldDefinition struct {
 
 // DirectiveDefinition represents a directive.
 type DirectiveDefinition struct {
-	Name        string   `json:"name"`
-	Description string   `json:"description,omitempty"`
-	Locations   []string `json:"locations"`
+	Name        string                         `json:"name"`
+	Description string                         `json:"description,omitempty"`
+	Locations   []string                       `json:"locations"`
 	Arguments   map[string]*ArgumentDefinition `json:"arguments,omitempty"`
-	Repeatable  bool     `json:"repeatable,omitempty"`
+	Repeatable  bool                           `json:"repeatable,omitempty"`
 }
 
 // EntityDefinition represents a federated entity.
 type EntityDefinition struct {
-	Name       string              `json:"name"`
-	KeyFields  [][]string          `json:"key_fields"` // Multiple key definitions
-	Subgraphs  []string            `json:"subgraphs"`
-	Resolvers  map[string]string   `json:"resolvers"` // subgraph -> resolver
+	Name      string            `json:"name"`
+	KeyFields [][]string        `json:"key_fields"` // Multiple key definitions
+	Subgraphs []string          `json:"subgraphs"`
+	Resolvers map[string]string `json:"resolvers"` // subgraph -> resolver
 }
 
 // FederationStats tracks federation statistics.
 type FederationStats struct {
-	RequestsTotal      atomic.Int64
-	RequestsSucceeded  atomic.Int64
-	RequestsFailed     atomic.Int64
-	SubgraphCalls      atomic.Int64
-	SubgraphErrors     atomic.Int64
-	CacheHits          atomic.Int64
-	CacheMisses        atomic.Int64
-	AvgLatencyMs       atomic.Int64
-	EntityResolutions  atomic.Int64
-	QueryPlansCached   atomic.Int64
+	RequestsTotal     atomic.Int64
+	RequestsSucceeded atomic.Int64
+	RequestsFailed    atomic.Int64
+	SubgraphCalls     atomic.Int64
+	SubgraphErrors    atomic.Int64
+	CacheHits         atomic.Int64
+	CacheMisses       atomic.Int64
+	AvgLatencyMs      atomic.Int64
+	EntityResolutions atomic.Int64
+	QueryPlansCached  atomic.Int64
 }
 
 // NewFederatedGateway creates a new federated gateway.
@@ -594,16 +594,16 @@ func (gw *FederatedGateway) writeError(w http.ResponseWriter, message string, st
 // GetStats returns federation statistics.
 func (gw *FederatedGateway) GetStats() map[string]int64 {
 	return map[string]int64{
-		"requests_total":       gw.stats.RequestsTotal.Load(),
-		"requests_succeeded":   gw.stats.RequestsSucceeded.Load(),
-		"requests_failed":      gw.stats.RequestsFailed.Load(),
-		"subgraph_calls":       gw.stats.SubgraphCalls.Load(),
-		"subgraph_errors":      gw.stats.SubgraphErrors.Load(),
-		"cache_hits":           gw.stats.CacheHits.Load(),
-		"cache_misses":         gw.stats.CacheMisses.Load(),
-		"avg_latency_ms":       gw.stats.AvgLatencyMs.Load(),
-		"entity_resolutions":   gw.stats.EntityResolutions.Load(),
-		"query_plans_cached":   gw.stats.QueryPlansCached.Load(),
+		"requests_total":     gw.stats.RequestsTotal.Load(),
+		"requests_succeeded": gw.stats.RequestsSucceeded.Load(),
+		"requests_failed":    gw.stats.RequestsFailed.Load(),
+		"subgraph_calls":     gw.stats.SubgraphCalls.Load(),
+		"subgraph_errors":    gw.stats.SubgraphErrors.Load(),
+		"cache_hits":         gw.stats.CacheHits.Load(),
+		"cache_misses":       gw.stats.CacheMisses.Load(),
+		"avg_latency_ms":     gw.stats.AvgLatencyMs.Load(),
+		"entity_resolutions": gw.stats.EntityResolutions.Load(),
+		"query_plans_cached": gw.stats.QueryPlansCached.Load(),
 	}
 }
 
@@ -672,24 +672,24 @@ type QueryPlanner struct {
 
 // QueryPlan represents a query execution plan.
 type QueryPlan struct {
-	ID         string       `json:"id"`
-	Query      string       `json:"query"`
-	Steps      []*PlanStep  `json:"steps"`
-	Parallel   bool         `json:"parallel"`
-	CachedAt   time.Time    `json:"cached_at"`
+	ID       string      `json:"id"`
+	Query    string      `json:"query"`
+	Steps    []*PlanStep `json:"steps"`
+	Parallel bool        `json:"parallel"`
+	CachedAt time.Time   `json:"cached_at"`
 }
 
 // PlanStep represents a step in the query plan.
 type PlanStep struct {
-	ID           string                 `json:"id"`
-	Subgraph     string                 `json:"subgraph"`
-	Query        string                 `json:"query"`
-	Variables    map[string]interface{} `json:"variables,omitempty"`
-	DependsOn    []string               `json:"depends_on,omitempty"`
-	Requires     []string               `json:"requires,omitempty"`
-	Provides     []string               `json:"provides,omitempty"`
-	Path         []string               `json:"path,omitempty"`
-	EntityRef    bool                   `json:"entity_ref,omitempty"`
+	ID        string                 `json:"id"`
+	Subgraph  string                 `json:"subgraph"`
+	Query     string                 `json:"query"`
+	Variables map[string]interface{} `json:"variables,omitempty"`
+	DependsOn []string               `json:"depends_on,omitempty"`
+	Requires  []string               `json:"requires,omitempty"`
+	Provides  []string               `json:"provides,omitempty"`
+	Path      []string               `json:"path,omitempty"`
+	EntityRef bool                   `json:"entity_ref,omitempty"`
 }
 
 // NewQueryPlanner creates a new query planner.

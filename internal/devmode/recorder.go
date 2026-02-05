@@ -26,21 +26,21 @@ type Mode int
 
 const (
 	ModePassthrough Mode = iota // Normal operation
-	ModeRecord                   // Record all traffic
-	ModeReplay                   // Replay from recordings
-	ModeMock                     // Use mock responses
+	ModeRecord                  // Record all traffic
+	ModeReplay                  // Replay from recordings
+	ModeMock                    // Use mock responses
 )
 
 // Recorder records HTTP request/response pairs for later replay.
 type Recorder struct {
-	mode        Mode
-	recordings  map[string]*Recording
-	mocks       map[string]*MockResponse
-	storage     Storage
-	config      *RecorderConfig
-	mu          sync.RWMutex
-	stats       RecorderStats
-	logger      *observability.Logger
+	mode       Mode
+	recordings map[string]*Recording
+	mocks      map[string]*MockResponse
+	storage    Storage
+	config     *RecorderConfig
+	mu         sync.RWMutex
+	stats      RecorderStats
+	logger     *observability.Logger
 }
 
 // RecorderConfig configures the recorder.
@@ -85,12 +85,12 @@ const (
 
 // Recording represents a recorded request/response pair.
 type Recording struct {
-	ID           string            `json:"id"`
-	Request      RecordedRequest   `json:"request"`
-	Response     RecordedResponse  `json:"response"`
-	Timestamp    time.Time         `json:"timestamp"`
-	Duration     time.Duration     `json:"duration"`
-	Metadata     map[string]string `json:"metadata,omitempty"`
+	ID        string            `json:"id"`
+	Request   RecordedRequest   `json:"request"`
+	Response  RecordedResponse  `json:"response"`
+	Timestamp time.Time         `json:"timestamp"`
+	Duration  time.Duration     `json:"duration"`
+	Metadata  map[string]string `json:"metadata,omitempty"`
 }
 
 // RecordedRequest represents a recorded HTTP request.
@@ -114,13 +114,13 @@ type RecordedResponse struct {
 
 // MockResponse defines a mock response for a pattern.
 type MockResponse struct {
-	Pattern    string              `json:"pattern"`
-	Method     string              `json:"method,omitempty"`
-	StatusCode int                 `json:"status_code"`
-	Headers    map[string]string   `json:"headers,omitempty"`
-	Body       []byte              `json:"body,omitempty"`
-	Delay      time.Duration       `json:"delay,omitempty"`
-	Enabled    bool                `json:"enabled"`
+	Pattern    string            `json:"pattern"`
+	Method     string            `json:"method,omitempty"`
+	StatusCode int               `json:"status_code"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Body       []byte            `json:"body,omitempty"`
+	Delay      time.Duration     `json:"delay,omitempty"`
+	Enabled    bool              `json:"enabled"`
 }
 
 // RecorderStats tracks recording statistics.

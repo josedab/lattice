@@ -2042,8 +2042,8 @@ func TestAttestor_GetStats(t *testing.T) {
 func TestCedarEngine_AddAndEvaluate_Permit(t *testing.T) {
 	engine := NewCedarEngine()
 	engine.AddPolicy(&CedarPolicy{
-		ID:     "allow-read",
-		Effect: CedarPermit,
+		ID:        "allow-read",
+		Effect:    CedarPermit,
 		Principal: CedarPrincipal{Type: "Service", ID: "*"},
 		Action:    CedarAction{IDs: []string{"GET"}},
 		Resource:  CedarResource{Type: "Route", ID: "*"},

@@ -12,11 +12,11 @@ import (
 
 // SemanticCache provides semantic similarity-based caching for LLM responses.
 type SemanticCache struct {
-	config   *SemanticCacheConfig
-	entries  map[string]*CacheEntry
-	index    *EmbeddingIndex
-	mu       sync.RWMutex
-	stats    CacheStats
+	config  *SemanticCacheConfig
+	entries map[string]*CacheEntry
+	index   *EmbeddingIndex
+	mu      sync.RWMutex
+	stats   CacheStats
 }
 
 // SemanticCacheConfig configures the semantic cache.
@@ -51,23 +51,23 @@ func DefaultSemanticCacheConfig() *SemanticCacheConfig {
 
 // CacheEntry represents a cached LLM response.
 type CacheEntry struct {
-	Key         string
-	Request     *LLMRequest
-	Response    *LLMResponse
-	Embedding   []float64
-	Hash        string
-	CreatedAt   time.Time
-	LastAccess  time.Time
-	HitCount    int
+	Key        string
+	Request    *LLMRequest
+	Response   *LLMResponse
+	Embedding  []float64
+	Hash       string
+	CreatedAt  time.Time
+	LastAccess time.Time
+	HitCount   int
 }
 
 // CacheStats tracks cache statistics.
 type CacheStats struct {
-	Hits          int64
-	Misses        int64
-	Evictions     int64
-	SemanticHits  int64
-	ExactHits     int64
+	Hits         int64
+	Misses       int64
+	Evictions    int64
+	SemanticHits int64
+	ExactHits    int64
 }
 
 // EmbeddingIndex provides fast approximate nearest neighbor search.

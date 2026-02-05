@@ -52,8 +52,8 @@ func DefaultServerConfig() *ServerConfig {
 		MaxIdleTimeout:                 30 * time.Second,
 		MaxIncomingStreams:             100,
 		MaxIncomingUniStreams:          100,
-		InitialStreamReceiveWindow:     512 * 1024,        // 512 KB
-		InitialConnectionReceiveWindow: 1024 * 1024,       // 1 MB
+		InitialStreamReceiveWindow:     512 * 1024,  // 512 KB
+		InitialConnectionReceiveWindow: 1024 * 1024, // 1 MB
 		Enable0RTT:                     true,
 		AltSvcHeader:                   `h3=":443"; ma=86400`,
 	}
@@ -61,28 +61,28 @@ func DefaultServerConfig() *ServerConfig {
 
 // Server is an HTTP/3 server using QUIC transport.
 type Server struct {
-	config     *ServerConfig
-	handler    http.Handler
-	h3Server   *http3.Server
-	listener   *quic.EarlyListener
-	mu         sync.RWMutex
-	running    atomic.Bool
-	stats      *ServerStats
-	connTrack  *connectionTracker
+	config    *ServerConfig
+	handler   http.Handler
+	h3Server  *http3.Server
+	listener  *quic.EarlyListener
+	mu        sync.RWMutex
+	running   atomic.Bool
+	stats     *ServerStats
+	connTrack *connectionTracker
 }
 
 // ServerStats tracks HTTP/3 server statistics.
 type ServerStats struct {
-	ActiveConnections    atomic.Int64
-	TotalConnections     atomic.Int64
-	TotalRequests        atomic.Int64
-	TotalBytes           atomic.Int64
-	ZeroRTTConnections   atomic.Int64
-	HandshakeErrors      atomic.Int64
-	StreamErrors         atomic.Int64
-	StartTime            time.Time
-	mu                   sync.RWMutex
-	latencyHistogram     []int64 // buckets: <1ms, <5ms, <10ms, <50ms, <100ms, <500ms, <1s, >1s
+	ActiveConnections  atomic.Int64
+	TotalConnections   atomic.Int64
+	TotalRequests      atomic.Int64
+	TotalBytes         atomic.Int64
+	ZeroRTTConnections atomic.Int64
+	HandshakeErrors    atomic.Int64
+	StreamErrors       atomic.Int64
+	StartTime          time.Time
+	mu                 sync.RWMutex
+	latencyHistogram   []int64 // buckets: <1ms, <5ms, <10ms, <50ms, <100ms, <500ms, <1s, >1s
 }
 
 // NewServerStats creates a new stats tracker.
@@ -100,12 +100,12 @@ type connectionTracker struct {
 }
 
 type connectionInfo struct {
-	RemoteAddr  string
-	StartTime   time.Time
-	Streams     int64
-	BytesIn     int64
-	BytesOut    int64
-	Is0RTT      bool
+	RemoteAddr string
+	StartTime  time.Time
+	Streams    int64
+	BytesIn    int64
+	BytesOut   int64
+	Is0RTT     bool
 }
 
 func newConnectionTracker() *connectionTracker {
@@ -148,8 +148,8 @@ func (s *Server) Start(ctx context.Context) error {
 		MaxIncomingUniStreams:          s.config.MaxIncomingUniStreams,
 		InitialStreamReceiveWindow:     s.config.InitialStreamReceiveWindow,
 		InitialConnectionReceiveWindow: s.config.InitialConnectionReceiveWindow,
-		Allow0RTT:                       s.config.Enable0RTT,
-		EnableDatagrams:                 true,
+		Allow0RTT:                      s.config.Enable0RTT,
+		EnableDatagrams:                true,
 	}
 
 	// Create wrapped handler with stats tracking
@@ -438,10 +438,10 @@ func (c *Client) Close() error {
 
 // ConnectionPool manages a pool of HTTP/3 connections for upstream requests.
 type ConnectionPool struct {
-	config    *PoolConfig
-	clients   map[string]*pooledClient
-	mu        sync.RWMutex
-	stats     *PoolStats
+	config  *PoolConfig
+	clients map[string]*pooledClient
+	mu      sync.RWMutex
+	stats   *PoolStats
 }
 
 // PoolConfig configures the connection pool.
@@ -478,10 +478,10 @@ type PoolStats struct {
 }
 
 type pooledClient struct {
-	client    *Client
-	host      string
-	lastUsed  time.Time
-	inUse     atomic.Bool
+	client   *Client
+	host     string
+	lastUsed time.Time
+	inUse    atomic.Bool
 }
 
 // NewConnectionPool creates a new HTTP/3 connection pool.

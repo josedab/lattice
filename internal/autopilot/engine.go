@@ -174,10 +174,10 @@ func (e *Engine) GetStats() EngineStats {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return EngineStats{
-		State:              e.state.String(),
-		TotalObservations:  e.collector.TotalObservations(),
+		State:                e.state.String(),
+		TotalObservations:    e.collector.TotalObservations(),
 		TotalRecommendations: len(e.history),
-		ClusterStats:      e.collector.GetClusterStats(),
+		ClusterStats:         e.collector.GetClusterStats(),
 	}
 }
 
@@ -272,8 +272,8 @@ func (e *Engine) apply(rec Recommendation) {
 
 // EngineStats contains engine statistics.
 type EngineStats struct {
-	State                string                    `json:"state"`
-	TotalObservations    int64                     `json:"total_observations"`
-	TotalRecommendations int                       `json:"total_recommendations"`
+	State                string                     `json:"state"`
+	TotalObservations    int64                      `json:"total_observations"`
+	TotalRecommendations int                        `json:"total_recommendations"`
 	ClusterStats         map[string]*ClusterMetrics `json:"cluster_stats"`
 }

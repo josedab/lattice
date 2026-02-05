@@ -217,9 +217,9 @@ func TestConfigApplier_SetHandler(t *testing.T) {
 
 func TestNewDriftDetector(t *testing.T) {
 	config := &DriftDetectorConfig{
-		CheckInterval:  30 * time.Second,
-		IgnorePaths:    []string{"metadata.timestamp"},
-		AutoRemediate:  false,
+		CheckInterval: 30 * time.Second,
+		IgnorePaths:   []string{"metadata.timestamp"},
+		AutoRemediate: false,
 	}
 
 	detector := NewDriftDetector(config)
@@ -1591,9 +1591,9 @@ func TestSyncWaveManager_ExecuteWaves_Error(t *testing.T) {
 
 func TestParseAnnotations(t *testing.T) {
 	annotations := map[string]string{
-		"argocd.argoproj.io/sync-wave":      "2",
-		"argocd.argoproj.io/hook":           "PreSync",
-		"fluxcd.io/reconcileAt":             "2024-01-01",
+		"argocd.argoproj.io/sync-wave": "2",
+		"argocd.argoproj.io/hook":      "PreSync",
+		"fluxcd.io/reconcileAt":        "2024-01-01",
 	}
 
 	parsed := ParseAnnotations(annotations)

@@ -62,8 +62,8 @@ type TunnelConfig struct {
 // DefaultTunnelConfig returns default tunnel configuration.
 func DefaultTunnelConfig() *TunnelConfig {
 	return &TunnelConfig{
-		KeepAliveInterval:   15 * time.Second,
-		ReconnectInterval:   5 * time.Second,
+		KeepAliveInterval:    15 * time.Second,
+		ReconnectInterval:    5 * time.Second,
 		MaxReconnectAttempts: 0,
 		MaxConcurrentStreams: 100,
 	}
@@ -203,10 +203,10 @@ func (t *Tunnel) keepAlive(ctx context.Context) {
 
 // TunnelManager manages mTLS tunnels to all federated clusters.
 type TunnelManager struct {
-	tunnels  sync.Map // clusterName -> *Tunnel
-	config   *TunnelManagerConfig
-	stats    *TunnelManagerStats
-	mu       sync.RWMutex
+	tunnels sync.Map // clusterName -> *Tunnel
+	config  *TunnelManagerConfig
+	stats   *TunnelManagerStats
+	mu      sync.RWMutex
 }
 
 // TunnelManagerConfig configures the tunnel manager.
@@ -221,9 +221,9 @@ type TunnelManagerConfig struct {
 
 // TunnelManagerStats tracks aggregate tunnel statistics.
 type TunnelManagerStats struct {
-	ActiveTunnels   atomic.Int64
-	TotalBytesSent  atomic.Int64
-	TotalBytesRecv  atomic.Int64
+	ActiveTunnels  atomic.Int64
+	TotalBytesSent atomic.Int64
+	TotalBytesRecv atomic.Int64
 }
 
 // NewTunnelManager creates a new tunnel manager.
@@ -305,10 +305,10 @@ func (tm *TunnelManager) CloseAll() {
 
 // UnifiedObserver collects observability data across all federated clusters.
 type UnifiedObserver struct {
-	clusters    sync.Map // clusterName -> *ClusterObservability
-	aggregator  *MetricsAggregator
-	config      *ObserverConfig
-	mu          sync.RWMutex
+	clusters   sync.Map // clusterName -> *ClusterObservability
+	aggregator *MetricsAggregator
+	config     *ObserverConfig
+	mu         sync.RWMutex
 }
 
 // ObserverConfig configures the unified observer.
@@ -323,47 +323,47 @@ type ObserverConfig struct {
 
 // ClusterObservability holds per-cluster observability data.
 type ClusterObservability struct {
-	ClusterName    string                 `json:"cluster_name"`
-	Region         string                 `json:"region"`
-	Zone           string                 `json:"zone"`
-	Metrics        *ClusterHealthMetrics  `json:"metrics"`
-	LastUpdated    time.Time              `json:"last_updated"`
+	ClusterName string                `json:"cluster_name"`
+	Region      string                `json:"region"`
+	Zone        string                `json:"zone"`
+	Metrics     *ClusterHealthMetrics `json:"metrics"`
+	LastUpdated time.Time             `json:"last_updated"`
 }
 
 // ClusterHealthMetrics holds aggregated health metrics for a cluster.
 type ClusterHealthMetrics struct {
-	RequestsPerSecond    float64 `json:"requests_per_second"`
-	ErrorRate            float64 `json:"error_rate"`
-	AvgLatencyMs         float64 `json:"avg_latency_ms"`
-	P50LatencyMs         float64 `json:"p50_latency_ms"`
-	P99LatencyMs         float64 `json:"p99_latency_ms"`
-	ActiveConnections    int64   `json:"active_connections"`
-	HealthyEndpoints     int     `json:"healthy_endpoints"`
-	TotalEndpoints       int     `json:"total_endpoints"`
-	CPUUsagePercent      float64 `json:"cpu_usage_percent"`
-	MemoryUsagePercent   float64 `json:"memory_usage_percent"`
+	RequestsPerSecond  float64 `json:"requests_per_second"`
+	ErrorRate          float64 `json:"error_rate"`
+	AvgLatencyMs       float64 `json:"avg_latency_ms"`
+	P50LatencyMs       float64 `json:"p50_latency_ms"`
+	P99LatencyMs       float64 `json:"p99_latency_ms"`
+	ActiveConnections  int64   `json:"active_connections"`
+	HealthyEndpoints   int     `json:"healthy_endpoints"`
+	TotalEndpoints     int     `json:"total_endpoints"`
+	CPUUsagePercent    float64 `json:"cpu_usage_percent"`
+	MemoryUsagePercent float64 `json:"memory_usage_percent"`
 }
 
 // CrossClusterTrace represents a trace that spans multiple clusters.
 type CrossClusterTrace struct {
-	TraceID     string              `json:"trace_id"`
-	Clusters    []string            `json:"clusters"`
-	Spans       []CrossClusterSpan  `json:"spans"`
-	StartTime   time.Time           `json:"start_time"`
-	Duration    time.Duration       `json:"duration"`
+	TraceID   string             `json:"trace_id"`
+	Clusters  []string           `json:"clusters"`
+	Spans     []CrossClusterSpan `json:"spans"`
+	StartTime time.Time          `json:"start_time"`
+	Duration  time.Duration      `json:"duration"`
 }
 
 // CrossClusterSpan represents a span within a cross-cluster trace.
 type CrossClusterSpan struct {
-	SpanID       string        `json:"span_id"`
-	ParentSpanID string        `json:"parent_span_id"`
-	ClusterName  string        `json:"cluster_name"`
-	ServiceName  string        `json:"service_name"`
-	OperationName string       `json:"operation_name"`
-	StartTime    time.Time     `json:"start_time"`
-	Duration     time.Duration `json:"duration"`
-	StatusCode   int           `json:"status_code"`
-	Error        bool          `json:"error"`
+	SpanID        string        `json:"span_id"`
+	ParentSpanID  string        `json:"parent_span_id"`
+	ClusterName   string        `json:"cluster_name"`
+	ServiceName   string        `json:"service_name"`
+	OperationName string        `json:"operation_name"`
+	StartTime     time.Time     `json:"start_time"`
+	Duration      time.Duration `json:"duration"`
+	StatusCode    int           `json:"status_code"`
+	Error         bool          `json:"error"`
 }
 
 // MetricsAggregator aggregates metrics across clusters.
@@ -373,8 +373,8 @@ type MetricsAggregator struct {
 
 // AggregationWindow holds a time-windowed aggregation of a metric.
 type AggregationWindow struct {
-	mu       sync.Mutex
-	values   []TimestampedValue
+	mu         sync.Mutex
+	values     []TimestampedValue
 	windowSize time.Duration
 }
 
@@ -478,9 +478,9 @@ func (o *FederationOverview) ToJSON() ([]byte, error) {
 
 // ServiceDiscovery provides cross-cluster service discovery.
 type ServiceDiscovery struct {
-	manager   *FederationManager
-	cache     sync.Map // serviceKey -> *DiscoveryResult
-	cacheTTL  time.Duration
+	manager  *FederationManager
+	cache    sync.Map // serviceKey -> *DiscoveryResult
+	cacheTTL time.Duration
 }
 
 // DiscoveryResult represents a service discovery result.
@@ -568,7 +568,7 @@ func (t *Tunnel) Close() error {
 
 // Ensure errors are typed
 var (
-	ErrTunnelNotFound    = errors.New("tunnel not found")
-	ErrTunnelConnecting  = errors.New("tunnel is connecting")
+	ErrTunnelNotFound     = errors.New("tunnel not found")
+	ErrTunnelConnecting   = errors.New("tunnel is connecting")
 	ErrTunnelDisconnected = errors.New("tunnel disconnected")
 )

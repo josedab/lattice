@@ -466,11 +466,11 @@ func TestGeoFenceManager_AddFence(t *testing.T) {
 	manager := NewGeoFenceManager()
 
 	fence := &GeoFence{
-		ID:   "us-only",
-		Name: "US Only",
-		Type: GeoFenceTypeCountry,
+		ID:        "us-only",
+		Name:      "US Only",
+		Type:      GeoFenceTypeCountry,
 		Countries: []string{"US"},
-		Action: GeoFenceActionAllow,
+		Action:    GeoFenceActionAllow,
 	}
 
 	err := manager.AddFence(fence)
@@ -1287,10 +1287,10 @@ func TestCachePurger_ServeHTTP(t *testing.T) {
 	purger := NewCachePurger(cache)
 
 	tests := []struct {
-		name       string
-		method     string
-		body       string
-		wantCode   int
+		name     string
+		method   string
+		body     string
+		wantCode int
 	}{
 		{"POST purge", http.MethodPost, `{"keys":["http-purge"]}`, http.StatusOK},
 		{"GET not allowed", http.MethodGet, `{}`, http.StatusMethodNotAllowed},
@@ -1391,10 +1391,10 @@ func TestGeoRouter_Route_Failover(t *testing.T) {
 	})
 
 	primary := &Region{
-		ID:       "primary",
-		Name:     "Primary",
-		Priority: 10,
-		Enabled:  true,
+		ID:        "primary",
+		Name:      "Primary",
+		Priority:  10,
+		Enabled:   true,
 		Endpoints: []*RegionEndpoint{}, // No endpoints — forces failover
 	}
 	secondary := &Region{
@@ -2276,10 +2276,10 @@ func TestMemoryCacheStore_DeleteNonexistent(t *testing.T) {
 
 func TestExtractClientIP(t *testing.T) {
 	tests := []struct {
-		name     string
-		headers  map[string]string
-		remote   string
-		wantIP   string
+		name    string
+		headers map[string]string
+		remote  string
+		wantIP  string
 	}{
 		{
 			name:    "X-Forwarded-For",

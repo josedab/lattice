@@ -157,12 +157,12 @@ func TestHeaderTransform(t *testing.T) {
 
 func TestURLTransform(t *testing.T) {
 	tests := []struct {
-		name        string
-		config      *URLTransformConfig
-		inputPath   string
-		inputHost   string
-		wantPath    string
-		wantHost    string
+		name      string
+		config    *URLTransformConfig
+		inputPath string
+		inputHost string
+		wantPath  string
+		wantHost  string
 	}{
 		{
 			name: "host rewrite",
@@ -379,10 +379,10 @@ func TestResponseHeaderTransform(t *testing.T) {
 
 func TestStatusTransform(t *testing.T) {
 	tests := []struct {
-		name       string
-		config     *StatusTransformConfig
-		inputCode  int
-		wantCode   int
+		name      string
+		config    *StatusTransformConfig
+		inputCode int
+		wantCode  int
 	}{
 		{
 			name: "override status",

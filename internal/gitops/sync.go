@@ -18,17 +18,17 @@ import (
 
 // ConfigSyncer synchronizes configuration from Git repositories.
 type ConfigSyncer struct {
-	config         *SyncerConfig
-	watcher        *FileWatcher
-	validator      *ConfigValidator
-	applier        *ConfigApplier
-	state          *SyncState
-	metrics        *SyncMetrics
-	promMetrics    *observability.NextGenMetrics
-	callbacks      []SyncCallback
-	mu             sync.RWMutex
-	running        atomic.Bool
-	stopChan       chan struct{}
+	config      *SyncerConfig
+	watcher     *FileWatcher
+	validator   *ConfigValidator
+	applier     *ConfigApplier
+	state       *SyncState
+	metrics     *SyncMetrics
+	promMetrics *observability.NextGenMetrics
+	callbacks   []SyncCallback
+	mu          sync.RWMutex
+	running     atomic.Bool
+	stopChan    chan struct{}
 }
 
 // SyncerConfig configures the config syncer.
@@ -81,28 +81,28 @@ const (
 
 // SyncState tracks the current sync state.
 type SyncState struct {
-	LastSyncTime     time.Time              `json:"last_sync_time"`
-	LastSyncStatus   SyncStatus             `json:"last_sync_status"`
-	LastSyncHash     string                 `json:"last_sync_hash"`
-	LastError        string                 `json:"last_error,omitempty"`
-	CurrentConfig    map[string]interface{} `json:"-"`
-	PreviousConfig   map[string]interface{} `json:"-"`
-	SyncCount        int64                  `json:"sync_count"`
-	ErrorCount       int64                  `json:"error_count"`
-	RollbackCount    int64                  `json:"rollback_count"`
-	mu               sync.RWMutex
+	LastSyncTime   time.Time              `json:"last_sync_time"`
+	LastSyncStatus SyncStatus             `json:"last_sync_status"`
+	LastSyncHash   string                 `json:"last_sync_hash"`
+	LastError      string                 `json:"last_error,omitempty"`
+	CurrentConfig  map[string]interface{} `json:"-"`
+	PreviousConfig map[string]interface{} `json:"-"`
+	SyncCount      int64                  `json:"sync_count"`
+	ErrorCount     int64                  `json:"error_count"`
+	RollbackCount  int64                  `json:"rollback_count"`
+	mu             sync.RWMutex
 }
 
 // SyncStatus represents the sync status.
 type SyncStatus string
 
 const (
-	SyncStatusPending     SyncStatus = "pending"
-	SyncStatusSyncing     SyncStatus = "syncing"
-	SyncStatusSynced      SyncStatus = "synced"
-	SyncStatusFailed      SyncStatus = "failed"
-	SyncStatusRolledBack  SyncStatus = "rolled_back"
-	SyncStatusDrifted     SyncStatus = "drifted"
+	SyncStatusPending    SyncStatus = "pending"
+	SyncStatusSyncing    SyncStatus = "syncing"
+	SyncStatusSynced     SyncStatus = "synced"
+	SyncStatusFailed     SyncStatus = "failed"
+	SyncStatusRolledBack SyncStatus = "rolled_back"
+	SyncStatusDrifted    SyncStatus = "drifted"
 )
 
 // SyncCallback is called on sync events.
@@ -122,11 +122,11 @@ type SyncEvent struct {
 type SyncEventType string
 
 const (
-	SyncEventTypeStarted     SyncEventType = "started"
-	SyncEventTypeCompleted   SyncEventType = "completed"
-	SyncEventTypeFailed      SyncEventType = "failed"
-	SyncEventTypeRollback    SyncEventType = "rollback"
-	SyncEventTypeDriftDetected SyncEventType = "drift_detected"
+	SyncEventTypeStarted          SyncEventType = "started"
+	SyncEventTypeCompleted        SyncEventType = "completed"
+	SyncEventTypeFailed           SyncEventType = "failed"
+	SyncEventTypeRollback         SyncEventType = "rollback"
+	SyncEventTypeDriftDetected    SyncEventType = "drift_detected"
 	SyncEventTypeValidationFailed SyncEventType = "validation_failed"
 )
 
@@ -850,10 +850,10 @@ func (a *ConfigApplier) Apply(ctx context.Context, config map[string]interface{}
 
 // SyncMetrics tracks sync metrics.
 type SyncMetrics struct {
-	syncs      atomic.Int64
-	errors     atomic.Int64
-	skipped    atomic.Int64
-	totalTime  atomic.Int64
+	syncs     atomic.Int64
+	errors    atomic.Int64
+	skipped   atomic.Int64
+	totalTime atomic.Int64
 }
 
 // NewSyncMetrics creates new sync metrics.
@@ -890,10 +890,10 @@ func (m *SyncMetrics) GetStats() map[string]int64 {
 	}
 
 	return map[string]int64{
-		"total_syncs":   syncs,
-		"errors":        m.errors.Load(),
-		"skipped":       m.skipped.Load(),
-		"avg_time_ms":   avgTime,
+		"total_syncs": syncs,
+		"errors":      m.errors.Load(),
+		"skipped":     m.skipped.Load(),
+		"avg_time_ms": avgTime,
 	}
 }
 

@@ -28,10 +28,10 @@ type VirtualHost struct {
 
 // Route defines matching criteria and actions.
 type Route struct {
-	Config        *types.RouteConfig
-	pathMatcher   pathMatcher
+	Config         *types.RouteConfig
+	pathMatcher    pathMatcher
 	headerMatchers []headerMatcher
-	methodSet     map[string]struct{}
+	methodSet      map[string]struct{}
 }
 
 // pathMatcher interface for different path matching strategies.
@@ -68,9 +68,9 @@ func (m *regexMatcher) Match(path string) bool {
 
 // headerMatcher matches request headers.
 type headerMatcher struct {
-	name   string
-	exact  string
-	regex  *regexp.Regexp
+	name  string
+	exact string
+	regex *regexp.Regexp
 }
 
 func (m *headerMatcher) Match(headers http.Header) bool {

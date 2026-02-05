@@ -12,10 +12,10 @@ import (
 
 // Traffic CRD resource types
 const (
-	ResourceTrafficPolicy    = "latticetrafficpolicies"
-	ResourceTrafficSplit     = "latticetrafficsplits"
-	ResourceTrafficMirror    = "latticetrafficmirrors"
-	ResourceRateLimitPolicy  = "latticeratelimitpolicies"
+	ResourceTrafficPolicy   = "latticetrafficpolicies"
+	ResourceTrafficSplit    = "latticetrafficsplits"
+	ResourceTrafficMirror   = "latticetrafficmirrors"
+	ResourceRateLimitPolicy = "latticeratelimitpolicies"
 )
 
 // LatticeTrafficPolicy defines a declarative traffic policy CRD.
@@ -74,10 +74,10 @@ type TrafficCircuitBreaker struct {
 
 // OutlierDetection configures endpoint outlier detection.
 type OutlierDetection struct {
-	Consecutive5xx      int    `json:"consecutive5xx,omitempty"`
-	IntervalSeconds     int    `json:"intervalSeconds,omitempty"`
-	BaseEjectionTime    string `json:"baseEjectionTime,omitempty"`
-	MaxEjectionPercent  int    `json:"maxEjectionPercent,omitempty"`
+	Consecutive5xx     int    `json:"consecutive5xx,omitempty"`
+	IntervalSeconds    int    `json:"intervalSeconds,omitempty"`
+	BaseEjectionTime   string `json:"baseEjectionTime,omitempty"`
+	MaxEjectionPercent int    `json:"maxEjectionPercent,omitempty"`
 }
 
 // TrafficConnectionPool configures connection pooling.
@@ -94,22 +94,22 @@ type TCPConnectionPool struct {
 
 // HTTPConnectionPool configures HTTP connection pooling.
 type HTTPConnectionPool struct {
-	MaxRequestsPerConnection int `json:"maxRequestsPerConnection,omitempty"`
-	MaxPendingRequests       int `json:"maxPendingRequests,omitempty"`
+	MaxRequestsPerConnection int    `json:"maxRequestsPerConnection,omitempty"`
+	MaxPendingRequests       int    `json:"maxPendingRequests,omitempty"`
 	IdleTimeout              string `json:"idleTimeout,omitempty"`
 }
 
 // TrafficLoadBalancer configures load balancing.
 type TrafficLoadBalancer struct {
-	Algorithm string           `json:"algorithm,omitempty"`
+	Algorithm  string             `json:"algorithm,omitempty"`
 	HashPolicy *TrafficHashPolicy `json:"hashPolicy,omitempty"`
 }
 
 // TrafficHashPolicy configures consistent hash load balancing.
 type TrafficHashPolicy struct {
-	Header    string `json:"header,omitempty"`
-	Cookie    string `json:"cookie,omitempty"`
-	SourceIP  bool   `json:"sourceIP,omitempty"`
+	Header     string `json:"header,omitempty"`
+	Cookie     string `json:"cookie,omitempty"`
+	SourceIP   bool   `json:"sourceIP,omitempty"`
 	QueryParam string `json:"queryParam,omitempty"`
 }
 
@@ -154,9 +154,9 @@ type TrafficSplitMatch struct {
 
 // TrafficSplitStatus is the observed state of the traffic split.
 type TrafficSplitStatus struct {
-	Phase        string      `json:"phase,omitempty"`
+	Phase        string         `json:"phase,omitempty"`
 	ActiveWeight map[string]int `json:"activeWeight,omitempty"`
-	Conditions   []Condition `json:"conditions,omitempty"`
+	Conditions   []Condition    `json:"conditions,omitempty"`
 }
 
 // LatticeTrafficMirror defines a traffic mirroring CRD.
@@ -205,11 +205,11 @@ type RateLimitPolicySpec struct {
 
 // RateLimitRule defines a single rate limit rule.
 type RateLimitRule struct {
-	Name       string `json:"name"`
-	Requests   int    `json:"requests"`
-	Window     string `json:"window"` // "1s", "1m", "1h"
-	Burst      int    `json:"burst,omitempty"`
-	Key        string `json:"key,omitempty"` // "source_ip", "header:X-Api-Key"
+	Name     string `json:"name"`
+	Requests int    `json:"requests"`
+	Window   string `json:"window"` // "1s", "1m", "1h"
+	Burst    int    `json:"burst,omitempty"`
+	Key      string `json:"key,omitempty"` // "source_ip", "header:X-Api-Key"
 }
 
 // RateLimitPolicyStatus is the observed state.
@@ -305,16 +305,16 @@ type MigrationStats struct {
 
 // IstioVirtualService represents a simplified Istio VirtualService for migration.
 type IstioVirtualService struct {
-	APIVersion string                    `json:"apiVersion"`
-	Kind       string                    `json:"kind"`
-	Metadata   map[string]interface{}    `json:"metadata"`
-	Spec       IstioVirtualServiceSpec   `json:"spec"`
+	APIVersion string                  `json:"apiVersion"`
+	Kind       string                  `json:"kind"`
+	Metadata   map[string]interface{}  `json:"metadata"`
+	Spec       IstioVirtualServiceSpec `json:"spec"`
 }
 
 // IstioVirtualServiceSpec is the Istio VirtualService spec.
 type IstioVirtualServiceSpec struct {
-	Hosts []string          `json:"hosts"`
-	HTTP  []IstioHTTPRoute  `json:"http"`
+	Hosts []string         `json:"hosts"`
+	HTTP  []IstioHTTPRoute `json:"http"`
 }
 
 // IstioHTTPRoute is an Istio HTTP route.
@@ -326,7 +326,7 @@ type IstioHTTPRoute struct {
 
 // IstioHTTPMatch is an Istio HTTP match condition.
 type IstioHTTPMatch struct {
-	URI     *IstioStringMatch          `json:"uri,omitempty"`
+	URI     *IstioStringMatch            `json:"uri,omitempty"`
 	Headers map[string]*IstioStringMatch `json:"headers,omitempty"`
 }
 
@@ -345,8 +345,8 @@ type IstioRouteTarget struct {
 
 // IstioDestination is an Istio destination.
 type IstioDestination struct {
-	Host   string `json:"host"`
-	Subset string `json:"subset,omitempty"`
+	Host   string     `json:"host"`
+	Subset string     `json:"subset,omitempty"`
 	Port   *IstioPort `json:"port,omitempty"`
 }
 
