@@ -469,8 +469,8 @@ type LatticeClusterStatus struct {
 type ClusterPhase string
 
 const (
-	ClusterPhaseReady    ClusterPhase = "Ready"
-	ClusterPhaseDegraded ClusterPhase = "Degraded"
+	ClusterPhaseReady     ClusterPhase = "Ready"
+	ClusterPhaseDegraded  ClusterPhase = "Degraded"
 	ClusterPhaseUnhealthy ClusterPhase = "Unhealthy"
 )
 
@@ -520,27 +520,27 @@ type RateLimitConfig struct {
 
 // AuthConfig defines authentication
 type AuthConfig struct {
-	Type      AuthType `json:"type"`
-	JWTConfig *JWTAuthConfig `json:"jwt,omitempty"`
+	Type         AuthType          `json:"type"`
+	JWTConfig    *JWTAuthConfig    `json:"jwt,omitempty"`
 	APIKeyConfig *APIKeyAuthConfig `json:"apiKey,omitempty"`
-	OAuthConfig *OAuthConfig `json:"oauth,omitempty"`
+	OAuthConfig  *OAuthConfig      `json:"oauth,omitempty"`
 }
 
 // AuthType defines the authentication type
 type AuthType string
 
 const (
-	AuthTypeJWT     AuthType = "JWT"
-	AuthTypeAPIKey  AuthType = "API_KEY"
-	AuthTypeOAuth   AuthType = "OAUTH"
-	AuthTypeMutual  AuthType = "MTLS"
+	AuthTypeJWT    AuthType = "JWT"
+	AuthTypeAPIKey AuthType = "API_KEY"
+	AuthTypeOAuth  AuthType = "OAUTH"
+	AuthTypeMutual AuthType = "MTLS"
 )
 
 // JWTAuthConfig defines JWT authentication
 type JWTAuthConfig struct {
-	Issuer       string   `json:"issuer"`
-	Audience     []string `json:"audience,omitempty"`
-	JWKSUri      string   `json:"jwksUri,omitempty"`
+	Issuer          string            `json:"issuer"`
+	Audience        []string          `json:"audience,omitempty"`
+	JWKSUri         string            `json:"jwksUri,omitempty"`
 	ClaimsToHeaders map[string]string `json:"claimsToHeaders,omitempty"`
 }
 
@@ -590,9 +590,9 @@ type AbortFault struct {
 
 // TimeoutConfig defines timeout policy
 type TimeoutConfig struct {
-	Request   time.Duration `json:"request,omitempty"`
-	Idle      time.Duration `json:"idle,omitempty"`
-	Stream    time.Duration `json:"stream,omitempty"`
+	Request time.Duration `json:"request,omitempty"`
+	Idle    time.Duration `json:"idle,omitempty"`
+	Stream  time.Duration `json:"stream,omitempty"`
 }
 
 // LatticePolicyStatus defines the observed state
@@ -1566,32 +1566,52 @@ func (w *Watcher) Stop() {
 // Implement runtime.Object for our CRD types
 func (p *LatticeProxy) GetObjectKind() schema.ObjectKind { return &p.TypeMeta }
 func (p *LatticeProxy) DeepCopyObject() runtime.Object {
-	data, _ := json.Marshal(p)
+	data, err := json.Marshal(p)
+	if err != nil {
+		panic(fmt.Sprintf("LatticeProxy marshal failed: %v", err))
+	}
 	var cp LatticeProxy
-	json.Unmarshal(data, &cp)
+	if err := json.Unmarshal(data, &cp); err != nil {
+		panic(fmt.Sprintf("LatticeProxy unmarshal failed: %v", err))
+	}
 	return &cp
 }
 
 func (r *LatticeRoute) GetObjectKind() schema.ObjectKind { return &r.TypeMeta }
 func (r *LatticeRoute) DeepCopyObject() runtime.Object {
-	data, _ := json.Marshal(r)
+	data, err := json.Marshal(r)
+	if err != nil {
+		panic(fmt.Sprintf("LatticeRoute marshal failed: %v", err))
+	}
 	var cp LatticeRoute
-	json.Unmarshal(data, &cp)
+	if err := json.Unmarshal(data, &cp); err != nil {
+		panic(fmt.Sprintf("LatticeRoute unmarshal failed: %v", err))
+	}
 	return &cp
 }
 
 func (c *LatticeCluster) GetObjectKind() schema.ObjectKind { return &c.TypeMeta }
 func (c *LatticeCluster) DeepCopyObject() runtime.Object {
-	data, _ := json.Marshal(c)
+	data, err := json.Marshal(c)
+	if err != nil {
+		panic(fmt.Sprintf("LatticeCluster marshal failed: %v", err))
+	}
 	var cp LatticeCluster
-	json.Unmarshal(data, &cp)
+	if err := json.Unmarshal(data, &cp); err != nil {
+		panic(fmt.Sprintf("LatticeCluster unmarshal failed: %v", err))
+	}
 	return &cp
 }
 
 func (p *LatticePolicy) GetObjectKind() schema.ObjectKind { return &p.TypeMeta }
 func (p *LatticePolicy) DeepCopyObject() runtime.Object {
-	data, _ := json.Marshal(p)
+	data, err := json.Marshal(p)
+	if err != nil {
+		panic(fmt.Sprintf("LatticePolicy marshal failed: %v", err))
+	}
 	var cp LatticePolicy
-	json.Unmarshal(data, &cp)
+	if err := json.Unmarshal(data, &cp); err != nil {
+		panic(fmt.Sprintf("LatticePolicy unmarshal failed: %v", err))
+	}
 	return &cp
 }
