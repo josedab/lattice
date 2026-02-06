@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/rsa"
+	"crypto/subtle"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -166,7 +167,9 @@ func (f *Filter) OnRequest(_ context.Context, reqCtx *types.RequestContext) type
 	// Add claims to headers if configured
 	for claim, header := range f.config.ClaimsHeaders {
 		if value, ok := claims[claim]; ok {
-			reqCtx.Request.Header.Set(header, fmt.Sprintf("%v", value))
+			// Sanitize header value to prevent header injection
+			sanitized := strings.NewReplacer("\r", "", "\n", "").Replace(fmt.Sprintf("%v", value))
+			reqCtx.Request.Header.Set(header, sanitized)
 		}
 	}
 
@@ -279,9 +282,10 @@ func (f *Filter) validateToken(tokenString string) (map[string]any, error) {
 		}
 	}
 
-	// Validate required claims
+	// Validate required claims (constant-time comparison)
 	for claim, expected := range f.config.RequiredClaims {
-		if value, ok := claims[claim]; !ok || fmt.Sprintf("%v", value) != expected {
+		value, ok := claims[claim]
+		if !ok || subtle.ConstantTimeCompare([]byte(fmt.Sprintf("%v", value)), []byte(expected)) != 1 {
 			return nil, fmt.Errorf("missing or invalid claim: %s", claim)
 		}
 	}
