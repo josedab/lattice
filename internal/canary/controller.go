@@ -314,21 +314,30 @@ func (c *Controller) StartDeployment(ctx context.Context, id string) error {
 		return err
 	}
 
-	deployment.mu.Lock()
-	if deployment.Phase != PhasePending && deployment.Phase != PhasePaused {
-		deployment.mu.Unlock()
-		return fmt.Errorf("deployment not in pending or paused state")
-	}
+	var oldPhase DeploymentPhase
+	var deployCtx context.Context
+	err = func() error {
+		deployment.mu.Lock()
+		defer deployment.mu.Unlock()
 
-	ctx, cancel := context.WithCancel(ctx)
-	deployment.cancel = cancel
-	oldPhase := deployment.Phase
-	deployment.Phase = PhaseProgressing
-	deployment.mu.Unlock()
+		if deployment.Phase != PhasePending && deployment.Phase != PhasePaused {
+			return fmt.Errorf("deployment not in pending or paused state")
+		}
+
+		dCtx, cancel := context.WithCancel(ctx)
+		deployCtx = dCtx
+		deployment.cancel = cancel
+		oldPhase = deployment.Phase
+		deployment.Phase = PhaseProgressing
+		return nil
+	}()
+	if err != nil {
+		return err
+	}
 
 	c.notifyPhaseChange(deployment, oldPhase, PhaseProgressing)
 
-	go c.runDeployment(ctx, deployment)
+	go c.runDeployment(deployCtx, deployment)
 
 	return nil
 }
@@ -367,11 +376,14 @@ func (c *Controller) PromoteDeployment(id string) error {
 		return err
 	}
 
-	deployment.mu.Lock()
-	oldPhase := deployment.Phase
-	deployment.Phase = PhasePromoting
-	deployment.TrafficWeight = 100
-	deployment.mu.Unlock()
+	var oldPhase DeploymentPhase
+	func() {
+		deployment.mu.Lock()
+		defer deployment.mu.Unlock()
+		oldPhase = deployment.Phase
+		deployment.Phase = PhasePromoting
+		deployment.TrafficWeight = 100
+	}()
 
 	c.notifyPhaseChange(deployment, oldPhase, PhasePromoting)
 
@@ -385,14 +397,17 @@ func (c *Controller) RollbackDeployment(id string, reason string) error {
 		return err
 	}
 
-	deployment.mu.Lock()
-	if deployment.cancel != nil {
-		deployment.cancel()
-	}
-	oldPhase := deployment.Phase
-	deployment.Phase = PhaseRollingBack
-	deployment.Error = reason
-	deployment.mu.Unlock()
+	var oldPhase DeploymentPhase
+	func() {
+		deployment.mu.Lock()
+		defer deployment.mu.Unlock()
+		if deployment.cancel != nil {
+			deployment.cancel()
+		}
+		oldPhase = deployment.Phase
+		deployment.Phase = PhaseRollingBack
+		deployment.Error = reason
+	}()
 
 	c.notifyPhaseChange(deployment, oldPhase, PhaseRollingBack)
 	c.stats.ManualRollbacks.Add(1)
@@ -450,8 +465,8 @@ func (c *Controller) SetTrafficWeight(id string, weight int) error {
 	}
 
 	deployment.mu.Lock()
+	defer deployment.mu.Unlock()
 	deployment.TrafficWeight = weight
-	deployment.mu.Unlock()
 
 	return nil
 }
@@ -724,16 +739,18 @@ func (c *Controller) analyzeInternalMetrics(deployment *Deployment) *AnalysisRes
 
 // completeDeployment finishes a deployment.
 func (c *Controller) completeDeployment(deployment *Deployment, success bool) error {
-	deployment.mu.Lock()
-	if success {
-		deployment.Phase = PhaseCompleted
-		deployment.TrafficWeight = 100
-	} else {
-		deployment.Phase = PhaseFailed
-		deployment.TrafficWeight = 0
-	}
-	deployment.EndTime = time.Now()
-	deployment.mu.Unlock()
+	func() {
+		deployment.mu.Lock()
+		defer deployment.mu.Unlock()
+		if success {
+			deployment.Phase = PhaseCompleted
+			deployment.TrafficWeight = 100
+		} else {
+			deployment.Phase = PhaseFailed
+			deployment.TrafficWeight = 0
+		}
+		deployment.EndTime = time.Now()
+	}()
 
 	c.stats.ActiveDeployments.Add(-1)
 	if success {
@@ -775,9 +792,9 @@ func (c *Controller) defaultAnalysis() *AnalysisConfig {
 // notifyPhaseChange notifies hooks of phase change.
 func (c *Controller) notifyPhaseChange(deployment *Deployment, oldPhase, newPhase DeploymentPhase) {
 	c.mu.RLock()
+	defer c.mu.RUnlock()
 	hooks := make([]DeploymentHook, len(c.hooks))
 	copy(hooks, c.hooks)
-	c.mu.RUnlock()
 
 	for _, hook := range hooks {
 		hook.OnPhaseChange(deployment, oldPhase, newPhase)
@@ -787,9 +804,9 @@ func (c *Controller) notifyPhaseChange(deployment *Deployment, oldPhase, newPhas
 // notifyAnalysis notifies hooks of analysis result.
 func (c *Controller) notifyAnalysis(deployment *Deployment, result *AnalysisResult) {
 	c.mu.RLock()
+	defer c.mu.RUnlock()
 	hooks := make([]DeploymentHook, len(c.hooks))
 	copy(hooks, c.hooks)
-	c.mu.RUnlock()
 
 	for _, hook := range hooks {
 		hook.OnAnalysis(deployment, result)
@@ -799,9 +816,9 @@ func (c *Controller) notifyAnalysis(deployment *Deployment, result *AnalysisResu
 // notifyCompletion notifies hooks of completion.
 func (c *Controller) notifyCompletion(deployment *Deployment, success bool) {
 	c.mu.RLock()
+	defer c.mu.RUnlock()
 	hooks := make([]DeploymentHook, len(c.hooks))
 	copy(hooks, c.hooks)
-	c.mu.RUnlock()
 
 	for _, hook := range hooks {
 		hook.OnCompletion(deployment, success)
@@ -854,10 +871,10 @@ func (c *Controller) SelectVersion(service string, hash uint64) string {
 	}
 
 	activeDeployment.mu.RLock()
+	defer activeDeployment.mu.RUnlock()
 	weight := activeDeployment.TrafficWeight
 	canary := activeDeployment.Canary
 	baseline := activeDeployment.Baseline
-	activeDeployment.mu.RUnlock()
 
 	// Use hash for consistent routing
 	if hash%100 < uint64(weight) {
@@ -945,10 +962,12 @@ func (bg *BlueGreenController) Switch(id string) error {
 		return err
 	}
 
-	deployment.mu.Lock()
-	deployment.TrafficWeight = 100
-	deployment.Phase = PhaseCompleted
-	deployment.mu.Unlock()
+	func() {
+		deployment.mu.Lock()
+		defer deployment.mu.Unlock()
+		deployment.TrafficWeight = 100
+		deployment.Phase = PhaseCompleted
+	}()
 
 	return bg.completeDeployment(deployment, true)
 }
