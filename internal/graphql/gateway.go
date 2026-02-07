@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -277,7 +278,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.stats.ValidationErrors.Add(1)
 		g.recordRequestMetrics(operationType, req.OperationName, "error", time.Since(start))
 		g.recordErrorMetric(operationType, "validation")
-		g.writeError(w, err.Error(), http.StatusBadRequest)
+		log.Printf("graphql validation error: %v", err)
+		g.writeError(w, "Query validation failed", http.StatusBadRequest)
 		return
 	}
 
@@ -308,7 +310,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.stats.UpstreamErrors.Add(1)
 		g.recordRequestMetrics(operationType, req.OperationName, "error", time.Since(start))
 		g.recordErrorMetric(operationType, "upstream")
-		g.writeError(w, err.Error(), http.StatusBadGateway)
+		log.Printf("graphql upstream error: %v", err)
+		g.writeError(w, "Query execution failed", http.StatusBadGateway)
 		return
 	}
 

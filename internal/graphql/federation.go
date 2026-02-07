@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"sort"
@@ -550,16 +551,18 @@ func (gw *FederatedGateway) Execute(ctx context.Context, req *GraphQLRequest) *G
 	// Create query plan
 	plan, err := gw.planner.Plan(ctx, req, schema)
 	if err != nil {
+		log.Printf("graphql query planning error: %v", err)
 		return &GraphQLResponse{
-			Errors: []GraphQLError{{Message: fmt.Sprintf("Query planning failed: %v", err)}},
+			Errors: []GraphQLError{{Message: "Query planning failed"}},
 		}
 	}
 
 	// Execute query plan
 	result, err := gw.executor.Execute(ctx, plan, req.Variables)
 	if err != nil {
+		log.Printf("graphql query execution error: %v", err)
 		return &GraphQLResponse{
-			Errors: []GraphQLError{{Message: fmt.Sprintf("Query execution failed: %v", err)}},
+			Errors: []GraphQLError{{Message: "Query execution failed"}},
 		}
 	}
 
