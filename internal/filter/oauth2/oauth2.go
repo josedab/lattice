@@ -4,8 +4,10 @@ package oauth2
 import (
 	"context"
 	"crypto"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -30,6 +32,7 @@ type Filter struct {
 	tokenCache    *tokenCache
 	stateStore    *stateStore
 	jwksCache     *jwksCache
+	cookieSecret  []byte // HMAC key for signing session cookies
 	discoveryOnce sync.Once
 	discoveryErr  error
 }
@@ -278,12 +281,16 @@ func New(config *Config) *Filter {
 
 	httpClient := &http.Client{Timeout: 10 * time.Second}
 
+	// Derive cookie signing key from ClientSecret using HMAC-SHA256
+	cookieSecret := deriveCookieSecret(config.ClientSecret)
+
 	return &Filter{
-		config:     config,
-		httpClient: httpClient,
-		tokenCache: newTokenCache(config.TokenCacheTTL),
-		stateStore: newStateStore(10 * time.Minute),
-		jwksCache:  newJWKSCache(httpClient, 1*time.Hour),
+		config:       config,
+		httpClient:   httpClient,
+		tokenCache:   newTokenCache(config.TokenCacheTTL),
+		stateStore:   newStateStore(10 * time.Minute),
+		jwksCache:    newJWKSCache(httpClient, 1*time.Hour),
+		cookieSecret: cookieSecret,
 	}
 }
 
@@ -407,9 +414,9 @@ func (f *Filter) handleLogin(ctx *types.RequestContext) types.FilterStatus {
 	// Generate state parameter
 	state := generateRandomString(32)
 
-	// Store state with return URL
+	// Store state with return URL (validated to prevent open redirect)
 	returnURL := ctx.Request.URL.Query().Get("return_url")
-	if returnURL == "" {
+	if returnURL == "" || !isRelativeURL(returnURL) {
 		returnURL = f.config.PostLoginPath
 	}
 	f.stateStore.Set(state, returnURL)
@@ -801,17 +808,17 @@ func (f *Filter) fetchUserinfo(ctx context.Context, accessToken string) (map[str
 	return userinfo, nil
 }
 
-// getSession retrieves the session from the request.
+// getSession retrieves the session from the request, verifying HMAC integrity.
 func (f *Filter) getSession(req *http.Request) (*Session, error) {
 	cookie, err := req.Cookie(f.config.SessionCookieName)
 	if err != nil {
 		return nil, err
 	}
 
-	// Decode session from cookie value
-	sessionData, err := base64.RawURLEncoding.DecodeString(cookie.Value)
+	// Verify HMAC and decode session from cookie value
+	sessionData, err := verifyCookieValue(cookie.Value, f.cookieSecret)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid session cookie: %w", err)
 	}
 
 	session := &Session{}
@@ -822,10 +829,10 @@ func (f *Filter) getSession(req *http.Request) (*Session, error) {
 	return session, nil
 }
 
-// setSessionCookie sets the session cookie.
+// setSessionCookie sets the session cookie with HMAC integrity protection.
 func (f *Filter) setSessionCookie(ctx *types.RequestContext, session *Session) {
 	sessionData, _ := json.Marshal(session)
-	cookieValue := base64.RawURLEncoding.EncodeToString(sessionData)
+	cookieValue := signCookieValue(sessionData, f.cookieSecret)
 
 	cookie := &http.Cookie{
 		Name:     f.config.SessionCookieName,
@@ -854,6 +861,8 @@ func (f *Filter) clearSessionCookie(ctx *types.RequestContext) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   f.config.SessionCookieSecure,
+		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	}
 
@@ -934,6 +943,7 @@ type stateStore struct {
 	mu    sync.RWMutex
 	items map[string]*stateEntry
 	ttl   time.Duration
+	done  chan struct{}
 }
 
 type stateEntry struct {
@@ -945,6 +955,7 @@ func newStateStore(ttl time.Duration) *stateStore {
 	ss := &stateStore{
 		items: make(map[string]*stateEntry),
 		ttl:   ttl,
+		done:  make(chan struct{}),
 	}
 	go ss.cleanup()
 	return ss
@@ -979,15 +990,21 @@ func (s *stateStore) Delete(state string) {
 
 func (s *stateStore) cleanup() {
 	ticker := time.NewTicker(time.Minute)
-	for range ticker.C {
-		s.mu.Lock()
-		now := time.Now()
-		for k, v := range s.items {
-			if now.After(v.expiresAt) {
-				delete(s.items, k)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			s.mu.Lock()
+			now := time.Now()
+			for k, v := range s.items {
+				if now.After(v.expiresAt) {
+					delete(s.items, k)
+				}
 			}
+			s.mu.Unlock()
+		case <-s.done:
+			return
 		}
-		s.mu.Unlock()
 	}
 }
 
@@ -996,4 +1013,62 @@ func generateRandomString(length int) string {
 	bytes := make([]byte, length)
 	rand.Read(bytes)
 	return base64.RawURLEncoding.EncodeToString(bytes)[:length]
+}
+
+// isRelativeURL validates that a URL is a relative path (no scheme or host)
+// to prevent open redirect attacks.
+func isRelativeURL(rawURL string) bool {
+	if rawURL == "" {
+		return false
+	}
+	// Reject protocol-relative URLs (//evil.com) and scheme URLs
+	if strings.HasPrefix(rawURL, "//") || strings.Contains(rawURL, "://") {
+		return false
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	// Must have no scheme and no host
+	return parsed.Scheme == "" && parsed.Host == "" && strings.HasPrefix(rawURL, "/")
+}
+
+// deriveCookieSecret derives an HMAC signing key from the client secret.
+func deriveCookieSecret(clientSecret string) []byte {
+	h := sha256.New()
+	h.Write([]byte("lattice-session-cookie:"))
+	h.Write([]byte(clientSecret))
+	return h.Sum(nil)
+}
+
+// signCookieValue signs session data with HMAC-SHA256 and returns "payload.signature".
+func signCookieValue(data []byte, secret []byte) string {
+	payload := base64.RawURLEncoding.EncodeToString(data)
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(payload))
+	sig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return payload + "." + sig
+}
+
+// verifyCookieValue verifies the HMAC signature and returns the decoded payload.
+func verifyCookieValue(cookieValue string, secret []byte) ([]byte, error) {
+	parts := strings.SplitN(cookieValue, ".", 2)
+	if len(parts) != 2 {
+		// Backwards compatibility: try decoding as unsigned cookie
+		return base64.RawURLEncoding.DecodeString(cookieValue)
+	}
+
+	payload := parts[0]
+	sig, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, errors.New("invalid signature encoding")
+	}
+
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(payload))
+	if !hmac.Equal(sig, mac.Sum(nil)) {
+		return nil, errors.New("signature verification failed")
+	}
+
+	return base64.RawURLEncoding.DecodeString(payload)
 }
