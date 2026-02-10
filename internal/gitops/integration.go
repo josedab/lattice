@@ -2,8 +2,10 @@ package gitops
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"sync"
 	"time"
@@ -49,6 +51,10 @@ type GitOpsConfig struct {
 
 	// SyncWaveEnabled enables Argo sync wave support
 	SyncWaveEnabled bool
+
+	// WebhookSecret is the shared secret for authenticating webhook requests.
+	// When set, webhooks must include a valid X-Webhook-Secret header.
+	WebhookSecret string
 }
 
 // NewGitOpsController creates a new GitOps controller.
@@ -370,11 +376,11 @@ func NewWebhookServer(port int, controller *GitOpsController) *WebhookServer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", ws.handleHealth)
 	mux.HandleFunc("/ready", ws.handleReady)
-	mux.HandleFunc("/webhook/flux", ws.handleFluxWebhook)
-	mux.HandleFunc("/webhook/argocd", ws.handleArgoCDWebhook)
-	mux.HandleFunc("/api/v1/status", ws.handleStatus)
-	mux.HandleFunc("/api/v1/sync", ws.handleSync)
-	mux.HandleFunc("/api/v1/drift", ws.handleDrift)
+	mux.HandleFunc("/webhook/flux", ws.requireWebhookSecret(ws.handleFluxWebhook))
+	mux.HandleFunc("/webhook/argocd", ws.requireWebhookSecret(ws.handleArgoCDWebhook))
+	mux.HandleFunc("/api/v1/status", ws.requireWebhookSecret(ws.handleStatus))
+	mux.HandleFunc("/api/v1/sync", ws.requireWebhookSecret(ws.handleSync))
+	mux.HandleFunc("/api/v1/drift", ws.requireWebhookSecret(ws.handleDrift))
 
 	ws.server = &http.Server{
 		Addr:    fmt.Sprintf(":%d", port),
@@ -398,6 +404,22 @@ func (ws *WebhookServer) Stop() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ws.server.Shutdown(ctx)
+}
+
+// requireWebhookSecret wraps a handler to require webhook secret authentication.
+// If no secret is configured, requests pass through (backwards compatible).
+func (ws *WebhookServer) requireWebhookSecret(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		secret := ws.controller.config.WebhookSecret
+		if secret != "" {
+			provided := r.Header.Get("X-Webhook-Secret")
+			if subtle.ConstantTimeCompare([]byte(provided), []byte(secret)) != 1 {
+				http.Error(w, "Unauthorized", http.StatusUnauthorized)
+				return
+			}
+		}
+		next(w, r)
+	}
 }
 
 // handleHealth handles liveness probe.
@@ -508,8 +530,9 @@ func (ws *WebhookServer) handleSync(w http.ResponseWriter, r *http.Request) {
 
 	err := ws.controller.syncer.ForceSync(r.Context())
 	if err != nil {
+		log.Printf("gitops sync error: %v", err)
 		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		json.NewEncoder(w).Encode(map[string]string{"error": "sync failed"})
 		return
 	}
 
