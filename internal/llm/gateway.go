@@ -371,7 +371,7 @@ func (g *Gateway) callProvider(ctx context.Context, provider Provider, config *P
 	}
 
 	// Make the request
-	client := &http.Client{}
+	client := &http.Client{Timeout: 60 * time.Second}
 	httpResp, err := client.Do(httpReq)
 	if err != nil {
 		return nil, fmt.Errorf("calling provider: %w", err)
