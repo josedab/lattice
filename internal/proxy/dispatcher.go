@@ -68,6 +68,8 @@ type singleConnListener struct {
 	mu     sync.Mutex
 }
 
+// Accept returns the single wrapped connection on the first call
+// and returns an error on subsequent calls.
 func (l *singleConnListener) Accept() (net.Conn, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -81,6 +83,7 @@ func (l *singleConnListener) Accept() (net.Conn, error) {
 	return conn, nil
 }
 
+// Close marks the listener as closed.
 func (l *singleConnListener) Close() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -88,6 +91,7 @@ func (l *singleConnListener) Close() error {
 	return nil
 }
 
+// Addr returns the local address of the wrapped connection.
 func (l *singleConnListener) Addr() net.Addr {
 	return l.conn.LocalAddr()
 }

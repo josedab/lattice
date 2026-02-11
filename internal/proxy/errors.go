@@ -28,6 +28,7 @@ type ProxyError struct {
 	Err     error
 }
 
+// Error returns a human-readable representation of the proxy error.
 func (e *ProxyError) Error() string {
 	if e.Cluster != "" {
 		return fmt.Sprintf("%s [cluster=%s]: %v", e.Op, e.Cluster, e.Err)
@@ -35,6 +36,7 @@ func (e *ProxyError) Error() string {
 	return fmt.Sprintf("%s: %v", e.Op, e.Err)
 }
 
+// Unwrap returns the underlying error for use with errors.Is/As.
 func (e *ProxyError) Unwrap() error {
 	return e.Err
 }
@@ -46,6 +48,7 @@ type RouteError struct {
 	Reason string
 }
 
+// Error returns a human-readable representation of the route error.
 func (e *RouteError) Error() string {
 	return fmt.Sprintf("no route for %s%s: %s", e.Host, e.Path, e.Reason)
 }
@@ -56,6 +59,7 @@ type HealthCheckError struct {
 	Reason   string
 }
 
+// Error returns a human-readable representation of the health check error.
 func (e *HealthCheckError) Error() string {
 	return fmt.Sprintf("health check failed for %s: %s", e.Endpoint, e.Reason)
 }
