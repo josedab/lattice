@@ -1,4 +1,4 @@
-.PHONY: build test test-quick lint run clean fmt vet docker help install-hooks dev
+.PHONY: build test test-quick lint run clean fmt vet docker help install-hooks dev bench-compare
 
 .DEFAULT_GOAL := help
 
@@ -48,6 +48,18 @@ test-coverage:
 ## Run benchmarks
 bench:
 	go test -bench=. -benchmem ./...
+
+## Compare benchmarks against baseline (run 'make bench > old.txt' first, then change code and run 'make bench-compare')
+bench-compare:
+	@command -v benchstat >/dev/null 2>&1 || (echo "Installing benchstat..." && go install golang.org/x/perf/cmd/benchstat@latest)
+	go test -bench=. -benchmem -count=6 ./... > new.txt
+	@test -f old.txt || (echo "No old.txt baseline found. Run: make bench-baseline"; exit 1)
+	benchstat old.txt new.txt
+
+## Save benchmark baseline for comparison
+bench-baseline:
+	go test -bench=. -benchmem -count=6 ./... > old.txt
+	@echo "Baseline saved to old.txt. Make changes, then run: make bench-compare"
 
 ## Run linter
 lint:
