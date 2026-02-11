@@ -10,6 +10,9 @@ info:
     - Route configuration
     - Runtime statistics and metrics
     - Dynamic configuration updates
+
+    **Note:** Endpoints marked with *(planned)* in their description are defined
+    for future implementation and are not yet available in the current release.
   version: 1.0.0
   contact:
     name: Lattice Team
@@ -34,6 +37,8 @@ tags:
     description: Configuration management
   - name: Runtime
     description: Runtime information
+  - name: NextGen
+    description: Next-generation component management and health
 
 paths:
   /v1/health:
@@ -149,8 +154,10 @@ paths:
     post:
       tags:
         - Clusters
-      summary: Create cluster
-      description: Creates a new upstream cluster
+      summary: Create cluster (planned)
+      description: |
+        *(Planned — not yet implemented.)*
+        Creates a new upstream cluster.
       operationId: createCluster
       security:
         - ApiKeyAuth: []
@@ -178,8 +185,10 @@ paths:
     get:
       tags:
         - Clusters
-      summary: Get cluster
-      description: Returns details of a specific cluster
+      summary: Get cluster (planned)
+      description: |
+        *(Planned — not yet implemented.)*
+        Returns details of a specific cluster.
       operationId: getCluster
       security:
         - ApiKeyAuth: []
@@ -200,8 +209,10 @@ paths:
     put:
       tags:
         - Clusters
-      summary: Update cluster
-      description: Updates an existing cluster configuration
+      summary: Update cluster (planned)
+      description: |
+        *(Planned — not yet implemented.)*
+        Updates an existing cluster configuration.
       operationId: updateCluster
       security:
         - ApiKeyAuth: []
@@ -230,8 +241,10 @@ paths:
     delete:
       tags:
         - Clusters
-      summary: Delete cluster
-      description: Removes a cluster from the configuration
+      summary: Delete cluster (planned)
+      description: |
+        *(Planned — not yet implemented.)*
+        Removes a cluster from the configuration.
       operationId: deleteCluster
       security:
         - ApiKeyAuth: []
@@ -249,8 +262,10 @@ paths:
     get:
       tags:
         - Clusters
-      summary: List cluster endpoints
-      description: Returns the endpoints for a specific cluster
+      summary: List cluster endpoints (planned)
+      description: |
+        *(Planned — not yet implemented.)*
+        Returns the endpoints for a specific cluster.
       operationId: listClusterEndpoints
       security:
         - ApiKeyAuth: []
@@ -450,6 +465,253 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+
+  /v1/nextgen/health:
+    get:
+      tags:
+        - NextGen
+      summary: Next-gen components health
+      description: Returns aggregated health status of all enabled next-gen components
+      operationId: getNextGenHealth
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: All components healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NextGenHealth'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: One or more components unhealthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NextGenHealth'
+
+  /v1/nextgen/edge/cache/stats:
+    get:
+      tags: [NextGen]
+      summary: Edge cache statistics
+      operationId: getEdgeCacheStats
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Cache statistics
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/nextgen/edge/cache/health:
+    get:
+      tags: [NextGen]
+      summary: Edge cache health
+      operationId: getEdgeCacheHealth
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Healthy
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Unhealthy
+
+  /v1/nextgen/edge/geo/regions:
+    get:
+      tags: [NextGen]
+      summary: List geo-routing regions
+      operationId: getGeoRegions
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: List of configured regions
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/nextgen/edge/geo/stats:
+    get:
+      tags: [NextGen]
+      summary: Geo-routing statistics
+      operationId: getGeoStats
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Geo-routing statistics
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/nextgen/edge/geo/health:
+    get:
+      tags: [NextGen]
+      summary: Geo-router health
+      operationId: getGeoHealth
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Healthy
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Unhealthy
+
+  /v1/nextgen/edge/functions:
+    get:
+      tags: [NextGen]
+      summary: List edge functions
+      operationId: listEdgeFunctions
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: List of deployed functions
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/nextgen/edge/functions/stats:
+    get:
+      tags: [NextGen]
+      summary: Edge function statistics
+      operationId: getEdgeFunctionStats
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Per-function execution statistics
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/nextgen/edge/functions/health:
+    get:
+      tags: [NextGen]
+      summary: Edge function runtime health
+      operationId: getEdgeFunctionHealth
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Healthy
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Unhealthy
+
+  /v1/nextgen/grpcweb/stats:
+    get:
+      tags: [NextGen]
+      summary: gRPC-Web gateway statistics
+      operationId: getGRPCWebStats
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Gateway statistics
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/nextgen/grpcweb/health:
+    get:
+      tags: [NextGen]
+      summary: gRPC-Web gateway health
+      operationId: getGRPCWebHealth
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Healthy
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Unhealthy
+
+  /v1/nextgen/protocol/stats:
+    get:
+      tags: [NextGen]
+      summary: Protocol detection statistics
+      operationId: getProtocolStats
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Detection statistics
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/nextgen/protocol/health:
+    get:
+      tags: [NextGen]
+      summary: Protocol detector health
+      operationId: getProtocolHealth
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Healthy
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Unhealthy
+
+  /v1/nextgen/gitops/status:
+    get:
+      tags: [NextGen]
+      summary: GitOps sync status
+      operationId: getGitOpsStatus
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Current sync status
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/nextgen/gitops/health:
+    get:
+      tags: [NextGen]
+      summary: GitOps controller health
+      operationId: getGitOpsHealth
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Healthy
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Unhealthy
+
+  /v1/nextgen/graphql/stats:
+    get:
+      tags: [NextGen]
+      summary: GraphQL gateway statistics
+      operationId: getGraphQLStats
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Query and mutation statistics
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/nextgen/graphql/health:
+    get:
+      tags: [NextGen]
+      summary: GraphQL gateway health
+      operationId: getGraphQLHealth
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Healthy
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          description: Unhealthy
 
 components:
   securitySchemes:
@@ -956,3 +1218,21 @@ components:
           type: string
           description: Log level
           enum: [debug, info, warn, error]
+
+    NextGenHealth:
+      type: object
+      properties:
+        healthy:
+          type: boolean
+          description: Overall health status of all next-gen components
+        components:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              healthy:
+                type: boolean
+              status:
+                type: string
+              message:
+                type: string
