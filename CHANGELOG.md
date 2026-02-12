@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Added
 
 - **Admin API Authentication**: Protected endpoints now require API key authentication via `X-API-Key` header. IP allowlisting available for additional security.
