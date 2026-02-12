@@ -48,6 +48,35 @@ make fmt
 make vet
 ```
 
+### All Makefile Targets
+
+| Target | Description |
+|--------|-------------|
+| `make build` | Build the `lattice` binary to `./bin/` |
+| `make build-all` | Cross-compile for linux/darwin (amd64 + arm64) |
+| `make test` | Run all tests with race detector. Use `PKG=./internal/router` for a specific package |
+| `make test-quick` | Run tests without race detector (faster) |
+| `make test-coverage` | Generate HTML coverage report (`coverage.html`) |
+| `make bench` | Run benchmarks with memory stats |
+| `make bench-baseline` | Save benchmark output to `old.txt` for later comparison |
+| `make bench-compare` | Re-run benchmarks and compare against `old.txt` baseline using `benchstat` |
+| `make lint` | Run `golangci-lint` |
+| `make fmt` | Format code with `gofmt` and `goimports` |
+| `make vet` | Run `go vet` |
+| `make run` | Run Lattice with default configuration |
+| `make run-example` | Run Lattice with `configs/example.yaml` |
+| `make clean` | Remove build artifacts and coverage files |
+| `make tidy` | Run `go mod tidy` |
+| `make deps` | Download Go module dependencies |
+| `make generate` | Run `go generate ./...` |
+| `make docker` | Build Docker image tagged `lattice:<version>` |
+| `make docker-run` | Run the Docker image exposing ports 8080 and 15000 |
+| `make tools` | Install development tools (`golangci-lint`, `goimports`) |
+| `make dev` | Auto-rebuild on file changes (requires [`air`](https://github.com/air-verse/air) or `watchexec`) |
+| `make check` | Run `fmt`, `vet`, `lint`, and `test` in sequence |
+| `make install-hooks` | Install a git pre-commit hook that runs `fmt` and `vet` |
+| `make help` | List all available targets |
+
 ### Running Locally
 
 ```bash
