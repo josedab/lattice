@@ -65,15 +65,19 @@ func DefaultEngineConfig() *EngineConfig {
 
 // Engine is the auto-pilot optimization engine.
 type Engine struct {
-	config     *EngineConfig
-	state      EngineState
-	optimizer  *Optimizer
-	collector  *MetricsCollector
-	applier    ConfigApplier
-	callbacks  []func(Recommendation)
-	history    []Recommendation
-	mu         sync.RWMutex
-	cancelFunc context.CancelFunc
+	config       *EngineConfig
+	state        EngineState
+	optimizer    *Optimizer
+	rlOptimizer  *RLOptimizer
+	timeSeries   *TimeSeriesStore
+	collector    *MetricsCollector
+	applier      ConfigApplier
+	callbacks    []func(Recommendation)
+	history      []Recommendation
+	mu           sync.RWMutex
+	cancelFunc   context.CancelFunc
+	enableRL     bool
+	lastRLStates map[string]RLState
 }
 
 // ConfigApplier applies configuration changes to the mesh.
@@ -89,13 +93,52 @@ func NewEngine(config *EngineConfig, applier ConfigApplier) *Engine {
 		config = DefaultEngineConfig()
 	}
 	return &Engine{
-		config:    config,
-		state:     EngineStateStopped,
-		optimizer: NewOptimizer(config),
-		collector: NewMetricsCollector(),
-		applier:   applier,
-		history:   make([]Recommendation, 0, 100),
+		config:       config,
+		state:        EngineStateStopped,
+		optimizer:    NewOptimizer(config),
+		rlOptimizer:  NewRLOptimizer(nil),
+		timeSeries:   NewTimeSeriesStore(nil),
+		collector:    NewMetricsCollector(),
+		applier:      applier,
+		history:      make([]Recommendation, 0, 100),
+		lastRLStates: make(map[string]RLState),
 	}
+}
+
+// NewEngineWithRL creates a new auto-pilot engine with RL configuration.
+func NewEngineWithRL(config *EngineConfig, rlConfig *RLConfig, applier ConfigApplier) *Engine {
+	if config == nil {
+		config = DefaultEngineConfig()
+	}
+	return &Engine{
+		config:       config,
+		state:        EngineStateStopped,
+		optimizer:    NewOptimizer(config),
+		rlOptimizer:  NewRLOptimizer(rlConfig),
+		timeSeries:   NewTimeSeriesStore(nil),
+		collector:    NewMetricsCollector(),
+		applier:      applier,
+		history:      make([]Recommendation, 0, 100),
+		enableRL:     true,
+		lastRLStates: make(map[string]RLState),
+	}
+}
+
+// SetRLEnabled enables or disables reinforcement learning.
+func (e *Engine) SetRLEnabled(enabled bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.enableRL = enabled
+}
+
+// GetRLStats returns RL optimizer statistics.
+func (e *Engine) GetRLStats() RLStats {
+	return e.rlOptimizer.GetStats()
+}
+
+// GetTimeSeries returns the time-series store.
+func (e *Engine) GetTimeSeries() *TimeSeriesStore {
+	return e.timeSeries
 }
 
 // Start begins the auto-pilot optimization loop.
@@ -222,7 +265,21 @@ func (e *Engine) evaluate() {
 			continue
 		}
 
-		recs := e.optimizer.Optimize(clusterName, snapshot)
+		// Record time-series data
+		e.timeSeries.Record(clusterName, snapshot)
+
+		var recs []Recommendation
+
+		e.mu.RLock()
+		useRL := e.enableRL
+		e.mu.RUnlock()
+
+		if useRL {
+			recs = e.evaluateRL(clusterName, snapshot)
+		} else {
+			recs = e.optimizer.Optimize(clusterName, snapshot)
+		}
+
 		for _, rec := range recs {
 			e.mu.Lock()
 			e.history = append(e.history, rec)
@@ -239,6 +296,55 @@ func (e *Engine) evaluate() {
 			}
 		}
 	}
+}
+
+func (e *Engine) evaluateRL(clusterName string, snapshot ClusterSnapshot) []Recommendation {
+	// Observe current state
+	currentState := e.rlOptimizer.ObserveState(clusterName, snapshot)
+
+	// If we have a previous state, compute reward and update Q-table
+	e.mu.RLock()
+	prevState, hasPrev := e.lastRLStates[clusterName]
+	e.mu.RUnlock()
+
+	if hasPrev {
+		reward := e.rlOptimizer.CalculateReward(prevState, currentState)
+		action := e.rlOptimizer.SelectAction(prevState)
+		episode := RLEpisode{
+			State:     prevState,
+			Action:    action,
+			Reward:    reward,
+			NextState: currentState,
+			Timestamp: time.Now(),
+		}
+		e.rlOptimizer.UpdateQTable(episode)
+	} else {
+		// Set baseline on first observation
+		e.rlOptimizer.UpdateBaseline(clusterName, currentState)
+	}
+
+	// Select action for current state
+	action := e.rlOptimizer.SelectAction(currentState)
+
+	// Apply guardrails
+	action, safe := e.rlOptimizer.ApplyGuardrails(action, currentState)
+	if !safe {
+		e.mu.Lock()
+		e.lastRLStates[clusterName] = currentState
+		e.mu.Unlock()
+		return nil
+	}
+
+	// Store current state for next episode
+	e.mu.Lock()
+	e.lastRLStates[clusterName] = currentState
+	e.mu.Unlock()
+
+	if action.Type == ActionNoOp {
+		return nil
+	}
+
+	return e.rlOptimizer.ToRecommendations(action, currentState)
 }
 
 func (e *Engine) apply(rec Recommendation) {
