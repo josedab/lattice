@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/lattice-proxy/lattice/actions/workflows/ci.yml/badge.svg)](https://github.com/lattice-proxy/lattice/actions/workflows/ci.yml)
 [![Go Report Card](https://goreportcard.com/badge/github.com/lattice-proxy/lattice)](https://goreportcard.com/report/github.com/lattice-proxy/lattice)
+[![codecov](https://codecov.io/gh/lattice-proxy/lattice/branch/main/graph/badge.svg)](https://codecov.io/gh/lattice-proxy/lattice)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/lattice-proxy/lattice)](https://go.dev/)
 
@@ -25,6 +26,38 @@
 | [Make](https://www.gnu.org/software/make/) | 3.81+ | Yes |
 | [Docker](https://docs.docker.com/get-docker/) | 20.10+ | For containerized deployment |
 | [golangci-lint](https://golangci-lint.run/welcome/install/) | latest | For linting (`make lint`) |
+
+## CLI Usage
+
+```bash
+lattice [flags]
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `-c <path>` | *(none)* | Path to YAML configuration file. If omitted, Lattice starts with built-in defaults. |
+| `-version` | `false` | Print version, git commit, and build date, then exit. |
+| `-validate` | `false` | Validate the configuration file and exit. Requires `-c`. |
+| `-admin <addr>` | `:15000` | Override the admin server listen address. |
+
+### Examples
+
+```bash
+# Start with default configuration
+./bin/lattice
+
+# Start with a config file
+./bin/lattice -c configs/example.yaml
+
+# Print version information
+./bin/lattice -version
+
+# Validate a configuration file without starting the server
+./bin/lattice -validate -c configs/example.yaml
+
+# Start with a custom admin address
+./bin/lattice -c configs/example.yaml -admin :9901
+```
 
 ## Quick Start
 
@@ -145,19 +178,86 @@ Lattice reads the following environment variables (see `.env.example`):
 
 ## Admin API
 
-The admin API provides runtime introspection and management:
+The admin API provides runtime introspection and management. All endpoints are available under the `/v1/` prefix (e.g., `/v1/clusters`). Legacy un-prefixed paths (e.g., `/clusters`) are also supported for backward compatibility.
 
-| Endpoint | Description |
-|----------|-------------|
-| `/health` | Health check |
-| `/ready` | Readiness check |
-| `/server_info` | Server information |
-| `/config_dump` | Full configuration dump |
-| `/clusters` | Cluster information |
-| `/listeners` | Listener information |
-| `/stats` | Statistics |
-| `/metrics` | Prometheus metrics |
-| `/debug/pprof/*` | Go pprof endpoints |
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/health` | GET | Health check (unauthenticated) |
+| `/ready` | GET | Readiness check (unauthenticated) |
+| `/server_info` | GET | Server version, state, and uptime |
+| `/config_dump` | GET | Full runtime configuration dump |
+| `/clusters` | GET | Cluster and endpoint information (paginated) |
+| `/routes` | GET | Route configuration |
+| `/listeners` | GET | Listener information |
+| `/stats` | GET | Server and memory statistics |
+| `/stats/prometheus` | GET | Statistics in Prometheus exposition format |
+| `/metrics` | GET | Prometheus metrics endpoint |
+| `/runtime` | GET | Go runtime info (CPU, goroutines, memory) |
+| `/logging` | GET | Current log level |
+| `/logging` | POST | Dynamically change log level |
+| `/debug/pprof/*` | GET | Go pprof endpoints (requires `admin.pprof: true`) |
+
+### Next-Gen Admin Endpoints
+
+When next-gen components are enabled via configuration, additional admin endpoints are registered under `/v1/nextgen/`. All next-gen endpoints require authentication when admin auth is enabled.
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/v1/nextgen/health` | GET | Aggregated health status of all enabled next-gen components |
+| `/v1/nextgen/edge/cache/stats` | GET | Edge cache hit/miss statistics |
+| `/v1/nextgen/edge/cache/health` | GET | Edge cache health status |
+| `/v1/nextgen/edge/geo/regions` | GET | List configured geo-routing regions |
+| `/v1/nextgen/edge/geo/stats` | GET | Geo-routing statistics |
+| `/v1/nextgen/edge/geo/health` | GET | Geo-router health status |
+| `/v1/nextgen/edge/functions` | GET | List deployed edge functions |
+| `/v1/nextgen/edge/functions/stats` | GET | Edge function execution statistics |
+| `/v1/nextgen/edge/functions/health` | GET | Edge function runtime health |
+| `/v1/nextgen/grpcweb/stats` | GET | gRPC-Web gateway statistics |
+| `/v1/nextgen/grpcweb/health` | GET | gRPC-Web gateway health |
+| `/v1/nextgen/protocol/stats` | GET | Protocol detection statistics |
+| `/v1/nextgen/protocol/health` | GET | Protocol detector health |
+| `/v1/nextgen/gitops/status` | GET | GitOps sync status and last sync time |
+| `/v1/nextgen/gitops/health` | GET | GitOps controller health |
+| `/v1/nextgen/graphql/stats` | GET | GraphQL gateway query/mutation statistics |
+| `/v1/nextgen/graphql/health` | GET | GraphQL gateway health |
+
+## Next-Gen Features
+
+Beyond the core proxy, Lattice includes an extensible set of next-generation capabilities. These features are enabled individually through the `nextgen` section of the configuration file.
+
+| Feature | Package | Description |
+|---------|---------|-------------|
+| **WebAssembly Plugins** | `internal/wasm` | Extend Lattice with custom filters written in Rust, AssemblyScript, or TinyGo via a Wazero-based runtime with instance pooling and hot-reload |
+| **HTTP/3 QUIC** | `internal/quic` | HTTP/3 transport with 0-RTT connection resumption, connection pooling, and automatic HTTP/2 fallback |
+| **AI/LLM Gateway** | `internal/llm` | Intelligent proxy for LLM APIs with semantic caching, token counting, cost tracking, rate limiting per model, and multi-provider fallback |
+| **GraphQL Federation** | `internal/graphql` | GraphQL gateway with schema stitching, query batching, persisted queries, depth/complexity limiting, and caching |
+| **gRPC-Web Gateway** | `internal/grpcweb` | Browser-to-gRPC translation with streaming, compression, and CORS support |
+| **gRPC Proxy** | `internal/grpcproxy` | Native gRPC proxying with streaming support |
+| **Edge Computing** | `internal/edge` | Edge caching, geo-routing, and serverless edge functions |
+| **Canary Deployments** | `internal/canary` | Canary deployment orchestration with automated analysis and progressive rollout |
+| **Chaos Engineering** | `internal/chaos` | Fault injection (latency, errors, aborts) for resilience testing |
+| **eBPF Acceleration** | `internal/ebpf` | eBPF-based network acceleration for reduced overhead |
+| **Adaptive Routing** | `internal/adaptive` | Adaptive load balancing that adjusts based on real-time endpoint performance |
+| **Traffic Mirroring** | `internal/mirror` | Request shadowing and traffic mirroring to secondary clusters |
+| **Hot Restart** | `internal/hotrestart` | Zero-downtime binary upgrades with connection draining |
+| **Developer Mode** | `internal/devmode` | Record, replay, and mock HTTP traffic for testing and debugging |
+| **Interactive TUI** | `internal/tui` | Real-time terminal dashboard showing connections, clusters, routes, and metrics |
+| **GitOps** | `internal/gitops` | Git-based configuration sync with drift detection and auto-remediation |
+| **Protocol Detection** | `internal/protocol` | Automatic protocol detection and routing (HTTP/1.1, HTTP/2, gRPC, TLS) |
+| **WebSocket Proxy** | `internal/websocket` | WebSocket connection proxying and management |
+| **Request Hedging** | `internal/hedging` | Parallel speculative requests to reduce tail latency |
+| **Distributed Rate Limiting** | `internal/ratelimit` | Distributed rate limiting with token bucket and sliding window algorithms |
+| **Resilience Patterns** | `internal/resilience` | Circuit breakers, bulkheads, and adaptive concurrency control |
+| **Multi-Cluster Federation** | `internal/federation` | Service mesh federation across multiple clusters |
+| **Request Transformation** | `internal/transform` | Request/response header and body transformation |
+| **Service Topology** | `internal/topology` | Service dependency graph discovery and visualization |
+| **Embedded OTel Collector** | `internal/collector` | Embedded OpenTelemetry collector for metrics, traces, and logs |
+| **API Contract Testing** | `internal/contract` | Contract testing for upstream API compatibility |
+| **Security & Audit** | `internal/security` | Audit logging, policy enforcement, and compliance reporting |
+| **Autopilot** | `internal/autopilot` | ML-driven auto-tuning of proxy configuration parameters |
+| **FinOps** | `internal/finops` | Per-request cost attribution across compute, network, and upstream APIs |
+| **API Monetization** | `internal/monetization` | API key management, usage metering, and billing integration |
+| **Kubernetes Operator** | `operator/` | CRDs for traffic policies, traffic splitting, mirroring, and rate limiting |
 
 ## Performance Targets
 
