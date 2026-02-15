@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -182,6 +183,290 @@ func TestCostBudget(t *testing.T) {
 	}
 	if ok3 {
 		t.Error("third span should be rejected (budget exceeded)")
+	}
+}
+
+func TestAdaptiveSamplerErrorsAlwaysSampled(t *testing.T) {
+	sampler := NewAdaptiveSampler(DefaultAdaptiveSamplerConfig())
+	span := &Span{
+		TraceID:     "err-trace-1",
+		SpanID:      "err-span-1",
+		ServiceName: "error-svc",
+		IsError:     true,
+		Duration:    10 * time.Millisecond,
+	}
+
+	decision := sampler.ShouldSample(span)
+	if decision != SampleKeep {
+		t.Errorf("expected SampleKeep for error span, got %v", decision)
+	}
+
+	stats := sampler.GetStats()
+	if stats["error_boosted"] != 1 {
+		t.Errorf("expected error_boosted=1, got %d", stats["error_boosted"])
+	}
+}
+
+func TestAdaptiveSamplerSlowSpansBoosted(t *testing.T) {
+	sampler := NewAdaptiveSampler(DefaultAdaptiveSamplerConfig())
+	span := &Span{
+		TraceID:     "slow-trace-1",
+		SpanID:      "slow-span-1",
+		ServiceName: "slow-svc",
+		Duration:    600 * time.Millisecond, // > 500ms threshold
+	}
+
+	decision := sampler.ShouldSample(span)
+	if decision != SampleKeep {
+		t.Errorf("expected SampleKeep for slow span, got %v", decision)
+	}
+
+	stats := sampler.GetStats()
+	if stats["latency_boosted"] != 1 {
+		t.Errorf("expected latency_boosted=1, got %d", stats["latency_boosted"])
+	}
+}
+
+func TestAdaptiveSamplerBudgetEnforcement(t *testing.T) {
+	config := DefaultAdaptiveSamplerConfig()
+	config.ServiceBudgets = map[string]int64{"svc1": 2}
+	config.TargetSampleRate = 1.0 // ensure rate sampling passes
+	sampler := NewAdaptiveSampler(config)
+
+	// Sample 2 spans that pass rate check (use high rate to ensure keep)
+	for i := 0; i < 2; i++ {
+		sampler.ShouldSample(&Span{
+			TraceID:     fmt.Sprintf("budget-trace-%d", i),
+			SpanID:      fmt.Sprintf("budget-span-%d", i),
+			ServiceName: "svc1",
+			Duration:    1 * time.Millisecond,
+		})
+	}
+
+	// Third span should be dropped due to budget
+	decision := sampler.ShouldSample(&Span{
+		TraceID:     "budget-trace-2",
+		SpanID:      "budget-span-2",
+		ServiceName: "svc1",
+		Duration:    1 * time.Millisecond,
+	})
+	if decision != SampleDrop {
+		t.Errorf("expected SampleDrop for budget-exceeded span, got %v", decision)
+	}
+}
+
+func TestAdaptiveSamplerAdjustRates(t *testing.T) {
+	config := DefaultAdaptiveSamplerConfig()
+	config.TargetSampleRate = 0.5
+	sampler := NewAdaptiveSampler(config)
+
+	// Sample spans from svc-errors (all errors) and svc-normal
+	for i := 0; i < 20; i++ {
+		sampler.ShouldSample(&Span{
+			TraceID:     fmt.Sprintf("err-%d", i),
+			SpanID:      fmt.Sprintf("es-%d", i),
+			ServiceName: "svc-errors",
+			IsError:     true,
+			Duration:    1 * time.Millisecond,
+		})
+	}
+	for i := 0; i < 20; i++ {
+		sampler.ShouldSample(&Span{
+			TraceID:     fmt.Sprintf("norm-%d", i),
+			SpanID:      fmt.Sprintf("ns-%d", i),
+			ServiceName: "svc-normal",
+			Duration:    1 * time.Millisecond,
+		})
+	}
+
+	sampler.AdjustRates()
+
+	stats := sampler.GetStats()
+	if stats["rate_adjustments"] < 1 {
+		t.Error("expected at least 1 rate adjustment")
+	}
+
+	// Error service should have boosted rate (currentRate=1.0 moved toward target*errorBoost)
+	errorRate := sampler.GetServiceRate("svc-errors")
+	normalRate := sampler.GetServiceRate("svc-normal")
+	if errorRate < normalRate {
+		t.Errorf("expected error service rate (%f) >= normal service rate (%f)", errorRate, normalRate)
+	}
+
+	// After AdjustRates, counters should be reset (sample a span to verify fresh counters)
+	sampler.ShouldSample(&Span{
+		TraceID:     "post-adjust",
+		SpanID:      "pa-1",
+		ServiceName: "svc-errors",
+		IsError:     true,
+		Duration:    1 * time.Millisecond,
+	})
+	// The error_boosted counter should still be incrementing on the global stats
+	if sampler.GetStats()["error_boosted"] <= stats["error_boosted"] {
+		t.Error("expected error_boosted to increment after AdjustRates")
+	}
+}
+
+func TestAdaptiveSamplerGetServiceRate(t *testing.T) {
+	config := DefaultAdaptiveSamplerConfig()
+	sampler := NewAdaptiveSampler(config)
+
+	// Unknown service should return TargetSampleRate
+	rate := sampler.GetServiceRate("unknown")
+	if rate != config.TargetSampleRate {
+		t.Errorf("expected default rate %f for unknown service, got %f", config.TargetSampleRate, rate)
+	}
+
+	// After sampling, rate should be set
+	sampler.ShouldSample(&Span{
+		TraceID:     "rate-trace",
+		SpanID:      "rate-span",
+		ServiceName: "known-svc",
+		Duration:    1 * time.Millisecond,
+	})
+	rate = sampler.GetServiceRate("known-svc")
+	if rate != config.TargetSampleRate {
+		t.Errorf("expected rate %f for known service, got %f", config.TargetSampleRate, rate)
+	}
+}
+
+func TestPriorityBatcherClassification(t *testing.T) {
+	batcher := NewPriorityBatcher(nil)
+
+	// Error span → high
+	batcher.Add(&Span{TraceID: "t1", SpanID: "s1", IsError: true, Duration: 10 * time.Millisecond})
+	// Slow span → high
+	batcher.Add(&Span{TraceID: "t2", SpanID: "s2", Duration: 2 * time.Second})
+	// Root span → normal
+	batcher.Add(&Span{TraceID: "t3", SpanID: "s3", IsRoot: true, Duration: 10 * time.Millisecond})
+	// Normal span → normal
+	batcher.Add(&Span{TraceID: "t4", SpanID: "s4", Duration: 10 * time.Millisecond})
+
+	high := batcher.stats.HighPrioritySpans.Load()
+	normal := batcher.stats.NormalPrioritySpans.Load()
+
+	if high != 2 {
+		t.Errorf("expected 2 high priority spans, got %d", high)
+	}
+	if normal != 2 {
+		t.Errorf("expected 2 normal priority spans, got %d", normal)
+	}
+}
+
+func TestPriorityBatcherFlush(t *testing.T) {
+	batcher := NewPriorityBatcher(&PriorityBatchConfig{
+		MaxBatchSize:      100,
+		HighPriorityRatio: 0.3,
+		FlushInterval:     5 * time.Second,
+	})
+
+	// Add high, normal, and low priority spans
+	batcher.Add(&Span{TraceID: "h1", SpanID: "h1", IsError: true})
+	batcher.Add(&Span{TraceID: "n1", SpanID: "n1", Duration: 10 * time.Millisecond})
+	batcher.Add(&Span{TraceID: "l1", SpanID: "l1", Duration: 10 * time.Millisecond, Attributes: map[string]string{"priority": "low"}})
+
+	batches := batcher.Flush()
+	if len(batches) == 0 {
+		t.Fatal("expected at least 1 batch")
+	}
+
+	// High priority span should come first
+	if !batches[0].Spans[0].IsError {
+		t.Error("expected high priority (error) span first in batch")
+	}
+
+	// Second flush should return nil
+	batches2 := batcher.Flush()
+	if batches2 != nil {
+		t.Errorf("expected nil on second flush, got %d batches", len(batches2))
+	}
+}
+
+func TestPriorityBatcherBatchSize(t *testing.T) {
+	batcher := NewPriorityBatcher(&PriorityBatchConfig{
+		MaxBatchSize:      2,
+		HighPriorityRatio: 0.3,
+		FlushInterval:     5 * time.Second,
+	})
+
+	for i := 0; i < 5; i++ {
+		batcher.Add(&Span{
+			TraceID:  fmt.Sprintf("t%d", i),
+			SpanID:   fmt.Sprintf("s%d", i),
+			Duration: 10 * time.Millisecond,
+		})
+	}
+
+	batches := batcher.Flush()
+	if len(batches) != 3 {
+		t.Errorf("expected 3 batches (2+2+1), got %d", len(batches))
+	}
+	if len(batches[0].Spans) != 2 {
+		t.Errorf("expected first batch size 2, got %d", len(batches[0].Spans))
+	}
+	if len(batches[2].Spans) != 1 {
+		t.Errorf("expected last batch size 1, got %d", len(batches[2].Spans))
+	}
+}
+
+func TestDirectExporterCreation(t *testing.T) {
+	// nil config → error
+	_, err := NewDirectExporter(nil)
+	if err == nil {
+		t.Error("expected error for nil config")
+	}
+
+	// empty endpoint → error
+	_, err = NewDirectExporter(&DirectExporterConfig{
+		Type:     ExporterOTLP,
+		Endpoint: "",
+	})
+	if err == nil {
+		t.Error("expected error for empty endpoint")
+	}
+
+	// valid config → success
+	de, err := NewDirectExporter(&DirectExporterConfig{
+		Type:     ExporterOTLP,
+		Endpoint: "http://localhost:4318",
+		Timeout:  5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if de.Name() != string(ExporterOTLP) {
+		t.Errorf("expected name %q, got %q", ExporterOTLP, de.Name())
+	}
+}
+
+func TestCreateExporters(t *testing.T) {
+	// Two exporters: OTLP + stdout
+	exporters, err := CreateExporters([]ExporterConfig{
+		{Type: ExporterOTLP, Endpoint: "http://localhost:4318"},
+		{Type: ExporterStdout},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(exporters) != 2 {
+		t.Errorf("expected 2 exporters, got %d", len(exporters))
+	}
+
+	// Empty list → empty result
+	exporters, err = CreateExporters([]ExporterConfig{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(exporters) != 0 {
+		t.Errorf("expected 0 exporters, got %d", len(exporters))
+	}
+
+	// Invalid endpoint → error
+	_, err = CreateExporters([]ExporterConfig{
+		{Type: ExporterOTLP, Endpoint: ""},
+	})
+	if err == nil {
+		t.Error("expected error for empty endpoint in OTLP exporter")
 	}
 }
 
