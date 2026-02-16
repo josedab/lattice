@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -2436,5 +2439,1802 @@ func TestComplianceAuditTrail_Stats(t *testing.T) {
 	stats := trail.GetStats()
 	if stats == nil {
 		t.Fatal("GetStats returned nil")
+	}
+}
+
+// ============================================================================
+// OPA Engine Tests
+// ============================================================================
+
+func TestNewOPAEngine(t *testing.T) {
+	tests := []struct {
+		name   string
+		config *OPAConfig
+	}{
+		{"nil config uses defaults", nil},
+		{"custom config", &OPAConfig{
+			DefaultDecision: true,
+			CacheTTL:        5 * time.Minute,
+			MaxCacheSize:    500,
+			StrictMode:      false,
+			DecisionLogging: false,
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			engine := NewOPAEngine(tt.config)
+			if engine == nil {
+				t.Fatal("NewOPAEngine returned nil")
+			}
+			if engine.stats == nil {
+				t.Error("stats is nil")
+			}
+		})
+	}
+}
+
+func TestOPAEngine_AddPolicy(t *testing.T) {
+	engine := NewOPAEngine(nil)
+
+	t.Run("auto-generates ID when empty", func(t *testing.T) {
+		policy := &RegoPolicy{Name: "test-policy", Module: "package test\ndefault allow = true"}
+		if err := engine.AddPolicy(policy); err != nil {
+			t.Fatalf("AddPolicy error: %v", err)
+		}
+		if policy.ID == "" {
+			t.Error("expected auto-generated ID")
+		}
+		if !policy.Enabled {
+			t.Error("expected Enabled to be true")
+		}
+		if policy.CreatedAt.IsZero() {
+			t.Error("expected CreatedAt to be set")
+		}
+	})
+
+	t.Run("defaults entry point to allow", func(t *testing.T) {
+		policy := &RegoPolicy{Name: "ep-test", Module: "package test"}
+		engine.AddPolicy(policy)
+		if policy.EntryPoint != "allow" {
+			t.Errorf("EntryPoint = %q, want %q", policy.EntryPoint, "allow")
+		}
+	})
+
+	t.Run("preserves explicit ID", func(t *testing.T) {
+		policy := &RegoPolicy{ID: "my-id", Name: "explicit", Module: "package test"}
+		engine.AddPolicy(policy)
+		if policy.ID != "my-id" {
+			t.Errorf("ID = %q, want %q", policy.ID, "my-id")
+		}
+	})
+}
+
+func TestOPAEngine_RemovePolicy(t *testing.T) {
+	engine := NewOPAEngine(nil)
+	policy := &RegoPolicy{ID: "to-remove", Name: "removable", Module: "package test"}
+	engine.AddPolicy(policy)
+
+	if len(engine.ListPolicies()) != 1 {
+		t.Fatal("expected 1 policy after add")
+	}
+
+	engine.RemovePolicy("to-remove")
+	if len(engine.ListPolicies()) != 0 {
+		t.Error("expected 0 policies after remove")
+	}
+}
+
+func TestOPAEngine_Evaluate(t *testing.T) {
+	tests := []struct {
+		name        string
+		config      *OPAConfig
+		policies    []*RegoPolicy
+		input       *OPAInput
+		wantAllowed bool
+		wantCached  bool
+	}{
+		{
+			name:   "default allow policy",
+			config: nil,
+			policies: []*RegoPolicy{
+				{ID: "p1", Name: "allow-all", Module: "package test\ndefault allow = true", Priority: 1},
+			},
+			input:       &OPAInput{Request: &OPARequestInput{Method: "GET", Path: "/api"}},
+			wantAllowed: true,
+		},
+		{
+			name:   "service name match",
+			config: nil,
+			policies: []*RegoPolicy{
+				{ID: "p2", Name: "svc-policy", Module: `package test\nallow { input.subject.service_name == "frontend" }`, Priority: 1},
+			},
+			input: &OPAInput{
+				Subject: &OPASubjectInput{ServiceName: "frontend"},
+				Request: &OPARequestInput{Method: "GET", Path: "/api"},
+			},
+			wantAllowed: true,
+		},
+		{
+			name:   "role match",
+			config: nil,
+			policies: []*RegoPolicy{
+				{ID: "p3", Name: "role-policy", Module: `package test\nallow { input.subject.roles[_] == "admin" }`, Priority: 1},
+			},
+			input: &OPAInput{
+				Subject: &OPASubjectInput{Roles: []string{"admin"}},
+				Request: &OPARequestInput{Method: "GET", Path: "/api"},
+			},
+			wantAllowed: true,
+		},
+		{
+			name:   "path pattern match",
+			config: nil,
+			policies: []*RegoPolicy{
+				{ID: "p4", Name: "path-policy", Module: `package test\nallow { path == "/api/v1" }`, Priority: 1},
+			},
+			input:       &OPAInput{Request: &OPARequestInput{Method: "GET", Path: "/api/v1"}},
+			wantAllowed: true,
+		},
+		{
+			name:   "strict mode denies when no match",
+			config: &OPAConfig{StrictMode: true, CacheTTL: time.Minute, MaxCacheSize: 100},
+			policies: []*RegoPolicy{
+				{ID: "p5", Name: "no-match", Module: `package test\nallow { input.subject.service_name == "backend" }`, Priority: 1},
+			},
+			input:       &OPAInput{Subject: &OPASubjectInput{ServiceName: "frontend"}, Request: &OPARequestInput{Path: "/x"}},
+			wantAllowed: false,
+		},
+		{
+			name:   "non-strict mode uses default decision",
+			config: &OPAConfig{StrictMode: false, DefaultDecision: true, CacheTTL: time.Minute, MaxCacheSize: 100},
+			policies: []*RegoPolicy{
+				{ID: "p6", Name: "no-match2", Module: `package test\nallow { input.subject.service_name == "backend" }`, Priority: 1},
+			},
+			input:       &OPAInput{Subject: &OPASubjectInput{ServiceName: "frontend"}, Request: &OPARequestInput{Path: "/x"}},
+			wantAllowed: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			engine := NewOPAEngine(tt.config)
+			for _, p := range tt.policies {
+				engine.AddPolicy(p)
+			}
+			result := engine.Evaluate(context.Background(), tt.input)
+			if result == nil {
+				t.Fatal("Evaluate returned nil")
+			}
+			if result.Allowed != tt.wantAllowed {
+				t.Errorf("Allowed = %v, want %v (reason: %s)", result.Allowed, tt.wantAllowed, result.Reason)
+			}
+		})
+	}
+}
+
+func TestOPAEngine_CacheBehavior(t *testing.T) {
+	engine := NewOPAEngine(&OPAConfig{
+		StrictMode:   true,
+		CacheTTL:     time.Hour,
+		MaxCacheSize: 100,
+	})
+	engine.AddPolicy(&RegoPolicy{ID: "cache-p", Name: "allow-all", Module: "package test\ndefault allow = true", Priority: 1})
+
+	input := &OPAInput{Request: &OPARequestInput{Method: "GET", Path: "/cached"}}
+
+	r1 := engine.Evaluate(context.Background(), input)
+	if r1.Cached {
+		t.Error("first call should not be cached")
+	}
+
+	r2 := engine.Evaluate(context.Background(), input)
+	if !r2.Cached {
+		t.Error("second call should be cached")
+	}
+
+	stats := engine.GetStats()
+	if stats["cache_hits"] < 1 {
+		t.Errorf("cache_hits = %d, want >= 1", stats["cache_hits"])
+	}
+	if stats["cache_misses"] < 1 {
+		t.Errorf("cache_misses = %d, want >= 1", stats["cache_misses"])
+	}
+}
+
+func TestOPAEngine_ListPolicies(t *testing.T) {
+	engine := NewOPAEngine(nil)
+	engine.AddPolicy(&RegoPolicy{ID: "lp1", Name: "p1", Module: "package a"})
+	engine.AddPolicy(&RegoPolicy{ID: "lp2", Name: "p2", Module: "package b"})
+
+	policies := engine.ListPolicies()
+	if len(policies) != 2 {
+		t.Errorf("ListPolicies count = %d, want 2", len(policies))
+	}
+}
+
+func TestOPAEngine_GetStats(t *testing.T) {
+	engine := NewOPAEngine(nil)
+	engine.AddPolicy(&RegoPolicy{ID: "sp1", Name: "allow", Module: "package test\ndefault allow = true", Priority: 1})
+	engine.Evaluate(context.Background(), &OPAInput{Request: &OPARequestInput{Path: "/s"}})
+
+	stats := engine.GetStats()
+	if stats["evaluations"] != 1 {
+		t.Errorf("evaluations = %d, want 1", stats["evaluations"])
+	}
+	if stats["allowed"] != 1 {
+		t.Errorf("allowed = %d, want 1", stats["allowed"])
+	}
+}
+
+// ============================================================================
+// ABAC Engine Tests
+// ============================================================================
+
+func TestNewABACEngine(t *testing.T) {
+	tests := []struct {
+		name   string
+		config *ABACConfig
+	}{
+		{"nil config uses defaults", nil},
+		{"custom config", &ABACConfig{
+			DefaultDecision:    true,
+			CombineAlgorithm:   "permit-override",
+			AttributeCacheTTL:  10 * time.Minute,
+			ValidateAttributes: false,
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			engine := NewABACEngine(tt.config)
+			if engine == nil {
+				t.Fatal("NewABACEngine returned nil")
+			}
+			if engine.stats == nil {
+				t.Error("stats is nil")
+			}
+		})
+	}
+}
+
+func TestABACEngine_AddRemovePolicy(t *testing.T) {
+	engine := NewABACEngine(nil)
+
+	policy := &ABACPolicy{Name: "test", Effect: EffectPermit}
+	if err := engine.AddPolicy(policy); err != nil {
+		t.Fatalf("AddPolicy error: %v", err)
+	}
+	if policy.ID == "" {
+		t.Error("expected auto-generated ID")
+	}
+	if !policy.Enabled {
+		t.Error("expected Enabled to be true")
+	}
+
+	if len(engine.ListPolicies()) != 1 {
+		t.Fatal("expected 1 policy")
+	}
+
+	engine.RemovePolicy(policy.ID)
+	if len(engine.ListPolicies()) != 0 {
+		t.Error("expected 0 policies after remove")
+	}
+}
+
+func TestABACEngine_Evaluate_DenyOverride(t *testing.T) {
+	engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "deny-override"})
+
+	engine.AddPolicy(&ABACPolicy{
+		ID:     "permit-all",
+		Name:   "permit-all",
+		Effect: EffectPermit,
+		Target: nil, // applies to all
+	})
+	engine.AddPolicy(&ABACPolicy{
+		ID:       "deny-admin",
+		Name:     "deny-admin",
+		Effect:   EffectDeny,
+		Priority: 10,
+		Target: &PolicyTarget{
+			Subjects: []AttributeMatch{{Attribute: "type", Operator: "equals", Value: "admin"}},
+		},
+	})
+
+	t.Run("deny overrides permit", func(t *testing.T) {
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject: &SubjectAttributes{ID: "u1", Type: "admin", Authenticated: true},
+		})
+		if result.Decision != EffectDeny {
+			t.Errorf("Decision = %q, want %q", result.Decision, EffectDeny)
+		}
+	})
+
+	t.Run("permit when no deny matches", func(t *testing.T) {
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject: &SubjectAttributes{ID: "u2", Type: "user", Authenticated: true},
+		})
+		if result.Decision != EffectPermit {
+			t.Errorf("Decision = %q, want %q", result.Decision, EffectPermit)
+		}
+	})
+}
+
+func TestABACEngine_Evaluate_PermitOverride(t *testing.T) {
+	engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "permit-override"})
+
+	engine.AddPolicy(&ABACPolicy{
+		ID:     "deny-all",
+		Name:   "deny-all",
+		Effect: EffectDeny,
+		Target: nil,
+	})
+	engine.AddPolicy(&ABACPolicy{
+		ID:       "permit-admin",
+		Name:     "permit-admin",
+		Effect:   EffectPermit,
+		Priority: 10,
+		Target: &PolicyTarget{
+			Subjects: []AttributeMatch{{Attribute: "type", Operator: "equals", Value: "admin"}},
+		},
+	})
+
+	t.Run("permit overrides deny", func(t *testing.T) {
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject: &SubjectAttributes{ID: "u1", Type: "admin", Authenticated: true},
+		})
+		if result.Decision != EffectPermit {
+			t.Errorf("Decision = %q, want %q", result.Decision, EffectPermit)
+		}
+	})
+
+	t.Run("deny when no permit matches", func(t *testing.T) {
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject: &SubjectAttributes{ID: "u2", Type: "user", Authenticated: true},
+		})
+		if result.Decision != EffectDeny {
+			t.Errorf("Decision = %q, want %q", result.Decision, EffectDeny)
+		}
+	})
+}
+
+func TestABACEngine_Evaluate_FirstApplicable(t *testing.T) {
+	engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "first-applicable"})
+
+	engine.AddPolicy(&ABACPolicy{
+		ID:       "first-permit",
+		Name:     "first-permit",
+		Effect:   EffectPermit,
+		Priority: 100,
+		Target:   nil,
+	})
+	engine.AddPolicy(&ABACPolicy{
+		ID:       "second-deny",
+		Name:     "second-deny",
+		Effect:   EffectDeny,
+		Priority: 1,
+		Target:   nil,
+	})
+
+	result := engine.Evaluate(context.Background(), &ABACRequest{
+		Subject: &SubjectAttributes{ID: "u1", Type: "user"},
+	})
+	if result.Decision != EffectPermit {
+		t.Errorf("Decision = %q, want %q (first applicable should win)", result.Decision, EffectPermit)
+	}
+}
+
+func TestABACEngine_Evaluate_NoApplicable(t *testing.T) {
+	t.Run("deny-override default false", func(t *testing.T) {
+		engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "deny-override", DefaultDecision: false})
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject: &SubjectAttributes{ID: "u1"},
+		})
+		if result.Decision != EffectDeny {
+			t.Errorf("Decision = %q, want %q", result.Decision, EffectDeny)
+		}
+	})
+
+	t.Run("permit-override no policies", func(t *testing.T) {
+		engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "permit-override"})
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject: &SubjectAttributes{ID: "u1"},
+		})
+		if result.Decision != EffectNotApplicable {
+			t.Errorf("Decision = %q, want %q", result.Decision, EffectNotApplicable)
+		}
+	})
+
+	t.Run("first-applicable no policies", func(t *testing.T) {
+		engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "first-applicable"})
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject: &SubjectAttributes{ID: "u1"},
+		})
+		if result.Decision != EffectNotApplicable {
+			t.Errorf("Decision = %q, want %q", result.Decision, EffectNotApplicable)
+		}
+	})
+}
+
+func TestABACEngine_AttributeOperators(t *testing.T) {
+	tests := []struct {
+		name     string
+		match    AttributeMatch
+		subject  *SubjectAttributes
+		wantAppl bool
+	}{
+		{
+			name:     "equals match",
+			match:    AttributeMatch{Attribute: "department", Operator: "equals", Value: "engineering"},
+			subject:  &SubjectAttributes{ID: "u1", Department: "engineering"},
+			wantAppl: true,
+		},
+		{
+			name:     "equals no match",
+			match:    AttributeMatch{Attribute: "department", Operator: "equals", Value: "marketing"},
+			subject:  &SubjectAttributes{ID: "u1", Department: "engineering"},
+			wantAppl: false,
+		},
+		{
+			name:     "contains match",
+			match:    AttributeMatch{Attribute: "department", Operator: "contains", Value: "eng"},
+			subject:  &SubjectAttributes{ID: "u1", Department: "engineering"},
+			wantAppl: true,
+		},
+		{
+			name:     "starts_with match",
+			match:    AttributeMatch{Attribute: "namespace", Operator: "starts_with", Value: "prod"},
+			subject:  &SubjectAttributes{ID: "u1", Namespace: "production"},
+			wantAppl: true,
+		},
+		{
+			name:     "in operator match",
+			match:    AttributeMatch{Attribute: "department", Operator: "in", Value: []interface{}{"engineering", "devops"}},
+			subject:  &SubjectAttributes{ID: "u1", Department: "engineering"},
+			wantAppl: true,
+		},
+		{
+			name:     "not_in operator match",
+			match:    AttributeMatch{Attribute: "department", Operator: "not_in", Value: []interface{}{"marketing", "sales"}},
+			subject:  &SubjectAttributes{ID: "u1", Department: "engineering"},
+			wantAppl: true,
+		},
+		{
+			name:     "not_in operator no match",
+			match:    AttributeMatch{Attribute: "department", Operator: "not_in", Value: []interface{}{"engineering", "sales"}},
+			subject:  &SubjectAttributes{ID: "u1", Department: "engineering"},
+			wantAppl: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "first-applicable"})
+			engine.AddPolicy(&ABACPolicy{
+				ID:     "test-op",
+				Name:   "test-op",
+				Effect: EffectPermit,
+				Target: &PolicyTarget{
+					Subjects: []AttributeMatch{tt.match},
+				},
+			})
+
+			result := engine.Evaluate(context.Background(), &ABACRequest{
+				Subject: tt.subject,
+			})
+			gotApplicable := result.Decision == EffectPermit
+			if gotApplicable != tt.wantAppl {
+				t.Errorf("applicable = %v, want %v (decision=%s)", gotApplicable, tt.wantAppl, result.Decision)
+			}
+		})
+	}
+}
+
+func TestABACEngine_TargetMatching(t *testing.T) {
+	engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "first-applicable"})
+
+	engine.AddPolicy(&ABACPolicy{
+		ID:     "resource-policy",
+		Name:   "resource-policy",
+		Effect: EffectPermit,
+		Target: &PolicyTarget{
+			Resources: []AttributeMatch{
+				{Attribute: "type", Operator: "equals", Value: "api"},
+			},
+			Actions: []string{"read"},
+		},
+	})
+
+	t.Run("matching resource and action", func(t *testing.T) {
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject:  &SubjectAttributes{ID: "u1"},
+			Resource: &ResourceAttributes{ID: "r1", Type: "api", Name: "users"},
+			Action:   &ActionAttributes{Name: "read"},
+		})
+		if result.Decision != EffectPermit {
+			t.Errorf("Decision = %q, want %q", result.Decision, EffectPermit)
+		}
+	})
+
+	t.Run("non-matching action", func(t *testing.T) {
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject:  &SubjectAttributes{ID: "u1"},
+			Resource: &ResourceAttributes{ID: "r1", Type: "api", Name: "users"},
+			Action:   &ActionAttributes{Name: "write"},
+		})
+		if result.Decision == EffectPermit {
+			t.Error("expected non-permit for mismatched action")
+		}
+	})
+}
+
+func TestABACEngine_ConditionFunctions(t *testing.T) {
+	tests := []struct {
+		name       string
+		conditions []ABACCondition
+		req        *ABACRequest
+		wantPermit bool
+	}{
+		{
+			name: "has_role matching",
+			conditions: []ABACCondition{
+				{Function: "has_role", FunctionArgs: []string{"admin", "editor"}},
+			},
+			req: &ABACRequest{
+				Subject: &SubjectAttributes{ID: "u1", Roles: []string{"editor"}},
+			},
+			wantPermit: true,
+		},
+		{
+			name: "has_role no match",
+			conditions: []ABACCondition{
+				{Function: "has_role", FunctionArgs: []string{"admin"}},
+			},
+			req: &ABACRequest{
+				Subject: &SubjectAttributes{ID: "u1", Roles: []string{"viewer"}},
+			},
+			wantPermit: false,
+		},
+		{
+			name: "has_permission matching",
+			conditions: []ABACCondition{
+				{Function: "has_permission", FunctionArgs: []string{"read", "write"}},
+			},
+			req: &ABACRequest{
+				Subject: &SubjectAttributes{ID: "u1", Permissions: []string{"write"}},
+			},
+			wantPermit: true,
+		},
+		{
+			name: "owner_match true",
+			conditions: []ABACCondition{
+				{Function: "owner_match"},
+			},
+			req: &ABACRequest{
+				Subject:  &SubjectAttributes{ID: "user-42"},
+				Resource: &ResourceAttributes{ID: "r1", Owner: "user-42"},
+			},
+			wantPermit: true,
+		},
+		{
+			name: "owner_match false",
+			conditions: []ABACCondition{
+				{Function: "owner_match"},
+			},
+			req: &ABACRequest{
+				Subject:  &SubjectAttributes{ID: "user-42"},
+				Resource: &ResourceAttributes{ID: "r1", Owner: "user-99"},
+			},
+			wantPermit: false,
+		},
+		{
+			name: "same_namespace true",
+			conditions: []ABACCondition{
+				{Function: "same_namespace"},
+			},
+			req: &ABACRequest{
+				Subject:  &SubjectAttributes{ID: "u1", Namespace: "production"},
+				Resource: &ResourceAttributes{ID: "r1", Namespace: "production"},
+			},
+			wantPermit: true,
+		},
+		{
+			name: "classification_level public <= confidential",
+			conditions: []ABACCondition{
+				{Function: "classification_level", FunctionArgs: []string{"confidential"}},
+			},
+			req: &ABACRequest{
+				Subject:  &SubjectAttributes{ID: "u1"},
+				Resource: &ResourceAttributes{ID: "r1", Classification: "public"},
+			},
+			wantPermit: true,
+		},
+		{
+			name: "classification_level secret > confidential",
+			conditions: []ABACCondition{
+				{Function: "classification_level", FunctionArgs: []string{"confidential"}},
+			},
+			req: &ABACRequest{
+				Subject:  &SubjectAttributes{ID: "u1"},
+				Resource: &ResourceAttributes{ID: "r1", Classification: "secret"},
+			},
+			wantPermit: false,
+		},
+		{
+			name: "is_weekday on Tuesday",
+			conditions: []ABACCondition{
+				{Function: "is_weekday"},
+			},
+			req: &ABACRequest{
+				Subject: &SubjectAttributes{ID: "u1"},
+				Environment: &EnvironmentAttributes{
+					CurrentTime: time.Date(2024, 1, 2, 10, 0, 0, 0, time.UTC), // Tuesday
+				},
+			},
+			wantPermit: true,
+		},
+		{
+			name: "ip_in_range matching",
+			conditions: []ABACCondition{
+				{Function: "ip_in_range", FunctionArgs: []string{"10.0.0.0/8"}},
+			},
+			req: &ABACRequest{
+				Subject: &SubjectAttributes{ID: "u1", IPAddress: "10.1.2.3"},
+			},
+			wantPermit: true,
+		},
+		{
+			name: "ip_in_range not matching",
+			conditions: []ABACCondition{
+				{Function: "ip_in_range", FunctionArgs: []string{"10.0.0.0/8"}},
+			},
+			req: &ABACRequest{
+				Subject: &SubjectAttributes{ID: "u1", IPAddress: "192.168.1.1"},
+			},
+			wantPermit: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "first-applicable"})
+			engine.AddPolicy(&ABACPolicy{
+				ID:         "cond-test",
+				Name:       "cond-test",
+				Effect:     EffectPermit,
+				Conditions: tt.conditions,
+			})
+
+			result := engine.Evaluate(context.Background(), tt.req)
+			gotPermit := result.Decision == EffectPermit
+			if gotPermit != tt.wantPermit {
+				t.Errorf("permit = %v, want %v (decision=%s, reason=%s)", gotPermit, tt.wantPermit, result.Decision, result.Reason)
+			}
+		})
+	}
+}
+
+func TestABACEngine_Obligations(t *testing.T) {
+	engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "deny-override"})
+	engine.AddPolicy(&ABACPolicy{
+		ID:     "with-obligations",
+		Name:   "with-obligations",
+		Effect: EffectPermit,
+		Obligations: []PolicyObligation{
+			{ID: "log-ob", Effect: EffectPermit, Action: "log", Parameters: map[string]interface{}{"level": "info"}},
+			{ID: "deny-ob", Effect: EffectDeny, Action: "notify"},
+		},
+		Advice: []PolicyAdvice{
+			{ID: "adv1", Effect: EffectPermit, Message: "access granted"},
+		},
+	})
+
+	result := engine.Evaluate(context.Background(), &ABACRequest{
+		Subject: &SubjectAttributes{ID: "u1"},
+	})
+	if result.Decision != EffectPermit {
+		t.Fatalf("Decision = %q, want permit", result.Decision)
+	}
+	if len(result.Obligations) != 1 || result.Obligations[0].ID != "log-ob" {
+		t.Errorf("expected 1 permit obligation, got %d", len(result.Obligations))
+	}
+	if len(result.Advice) != 1 || result.Advice[0].ID != "adv1" {
+		t.Errorf("expected 1 permit advice, got %d", len(result.Advice))
+	}
+}
+
+func TestABACEngine_ListPolicies(t *testing.T) {
+	engine := NewABACEngine(nil)
+	engine.AddPolicy(&ABACPolicy{ID: "ab1", Name: "p1", Effect: EffectPermit})
+	engine.AddPolicy(&ABACPolicy{ID: "ab2", Name: "p2", Effect: EffectDeny})
+
+	if got := len(engine.ListPolicies()); got != 2 {
+		t.Errorf("ListPolicies count = %d, want 2", got)
+	}
+}
+
+func TestABACEngine_GetStats(t *testing.T) {
+	engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "first-applicable"})
+	engine.AddPolicy(&ABACPolicy{ID: "st1", Name: "st-permit", Effect: EffectPermit})
+
+	engine.Evaluate(context.Background(), &ABACRequest{Subject: &SubjectAttributes{ID: "u1"}})
+
+	stats := engine.GetStats()
+	if stats["evaluations"] != 1 {
+		t.Errorf("evaluations = %d, want 1", stats["evaluations"])
+	}
+	if stats["permitted"] != 1 {
+		t.Errorf("permitted = %d, want 1", stats["permitted"])
+	}
+}
+
+func TestABACEngine_ConditionAttributeRef(t *testing.T) {
+	engine := NewABACEngine(&ABACConfig{CombineAlgorithm: "first-applicable"})
+	engine.AddPolicy(&ABACPolicy{
+		ID:     "ref-test",
+		Name:   "ref-test",
+		Effect: EffectPermit,
+		Conditions: []ABACCondition{
+			{AttributeRef: "subject.department", Operator: "equals", Value: "engineering"},
+		},
+	})
+
+	t.Run("matching attribute ref", func(t *testing.T) {
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject: &SubjectAttributes{ID: "u1", Department: "engineering"},
+		})
+		if result.Decision != EffectPermit {
+			t.Errorf("Decision = %q, want permit", result.Decision)
+		}
+	})
+
+	t.Run("non-matching attribute ref", func(t *testing.T) {
+		result := engine.Evaluate(context.Background(), &ABACRequest{
+			Subject: &SubjectAttributes{ID: "u1", Department: "marketing"},
+		})
+		if result.Decision == EffectPermit {
+			t.Error("expected non-permit for mismatched attribute")
+		}
+	})
+}
+
+// ============================================================================
+// PolicyHotReloader Tests
+// ============================================================================
+
+type mockPolicyEvaluator struct {
+	policies  int
+	loadErr   error
+	loadCalls int
+}
+
+func (m *mockPolicyEvaluator) LoadPolicies(data []byte) error {
+	m.loadCalls++
+	if m.loadErr != nil {
+		return m.loadErr
+	}
+	m.policies = len(data) / 10 // arbitrary
+	return nil
+}
+
+func (m *mockPolicyEvaluator) PolicyCount() int {
+	return m.policies
+}
+
+func TestNewPolicyHotReloader(t *testing.T) {
+	tests := []struct {
+		name   string
+		config *HotReloadConfig
+	}{
+		{"nil config uses defaults", nil},
+		{"custom config", &HotReloadConfig{
+			PollInterval:      10 * time.Second,
+			Source:            "http",
+			ValidationEnabled: false,
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reloader := NewPolicyHotReloader(tt.config, &mockPolicyEvaluator{})
+			if reloader == nil {
+				t.Fatal("NewPolicyHotReloader returned nil")
+			}
+			if reloader.stats == nil {
+				t.Error("stats is nil")
+			}
+		})
+	}
+}
+
+func TestPolicyHotReloader_OnReload(t *testing.T) {
+	mock := &mockPolicyEvaluator{}
+	reloader := NewPolicyHotReloader(nil, mock)
+
+	called := false
+	reloader.OnReload(func(event PolicyReloadEvent) {
+		called = true
+	})
+
+	reloader.ReloadNow([]byte("policy data here"))
+	if !called {
+		t.Error("callback was not called")
+	}
+}
+
+func TestPolicyHotReloader_ReloadNow(t *testing.T) {
+	t.Run("successful reload", func(t *testing.T) {
+		mock := &mockPolicyEvaluator{}
+		reloader := NewPolicyHotReloader(nil, mock)
+
+		event := reloader.ReloadNow([]byte("policy-data-v1"))
+		if !event.Success {
+			t.Errorf("Success = false, want true")
+		}
+		if event.NewHash == "" {
+			t.Error("NewHash should be set")
+		}
+		if event.PolicyCount != mock.PolicyCount() {
+			t.Errorf("PolicyCount = %d, want %d", event.PolicyCount, mock.PolicyCount())
+		}
+	})
+
+	t.Run("same data skips reload", func(t *testing.T) {
+		mock := &mockPolicyEvaluator{}
+		reloader := NewPolicyHotReloader(nil, mock)
+
+		data := []byte("same-data")
+		reloader.ReloadNow(data)
+		event := reloader.ReloadNow(data)
+		if !event.Success {
+			t.Error("expected success for same data")
+		}
+		// LoadPolicies should only be called once for different data
+		if mock.loadCalls != 1 {
+			t.Errorf("loadCalls = %d, want 1 (same hash skips)", mock.loadCalls)
+		}
+	})
+
+	t.Run("failed reload", func(t *testing.T) {
+		mock := &mockPolicyEvaluator{loadErr: fmt.Errorf("parse error")}
+		reloader := NewPolicyHotReloader(nil, mock)
+
+		event := reloader.ReloadNow([]byte("bad-data"))
+		if event.Success {
+			t.Error("expected failure")
+		}
+		if event.Error == "" {
+			t.Error("expected error message")
+		}
+	})
+
+	t.Run("callbacks receive event", func(t *testing.T) {
+		mock := &mockPolicyEvaluator{}
+		reloader := NewPolicyHotReloader(nil, mock)
+
+		var received PolicyReloadEvent
+		reloader.OnReload(func(e PolicyReloadEvent) {
+			received = e
+		})
+
+		reloader.ReloadNow([]byte("callback-test-data"))
+		if !received.Success {
+			t.Error("callback should receive successful event")
+		}
+		if received.Source != "file" {
+			t.Errorf("Source = %q, want %q", received.Source, "file")
+		}
+	})
+}
+
+func TestPolicyHotReloader_GetStats(t *testing.T) {
+	mock := &mockPolicyEvaluator{}
+	reloader := NewPolicyHotReloader(nil, mock)
+
+	reloader.ReloadNow([]byte("stats-test-data"))
+
+	stats := reloader.GetStats()
+	if stats["reloads_total"] != 1 {
+		t.Errorf("reloads_total = %d, want 1", stats["reloads_total"])
+	}
+	if stats["reloads_success"] != 1 {
+		t.Errorf("reloads_success = %d, want 1", stats["reloads_success"])
+	}
+	if stats["last_reload_time"] == 0 {
+		t.Error("last_reload_time should be set")
+	}
+}
+
+// ============================================================================
+// ComplianceReportGenerator Tests
+// ============================================================================
+
+func TestNewComplianceReportGenerator(t *testing.T) {
+	tests := []struct {
+		name   string
+		config *ComplianceReportConfig
+	}{
+		{"nil config uses defaults", nil},
+		{"custom config", &ComplianceReportConfig{
+			Framework:        "fedramp",
+			OrganizationName: "TestOrg",
+			ServiceName:      "TestSvc",
+			RetentionDays:    90,
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gen := NewComplianceReportGenerator(tt.config)
+			if gen == nil {
+				t.Fatal("NewComplianceReportGenerator returned nil")
+			}
+		})
+	}
+}
+
+func TestComplianceReportGenerator_GenerateReport_SOC2(t *testing.T) {
+	gen := NewComplianceReportGenerator(&ComplianceReportConfig{
+		Framework:        "soc2",
+		OrganizationName: "Acme",
+		ServiceName:      "lattice",
+	})
+
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC)
+
+	// Create entries covering the period with all needed event types
+	var entries []ComplianceAuditEntry
+	for d := 0; d < 30; d++ {
+		ts := start.AddDate(0, 0, d)
+		entries = append(entries,
+			ComplianceAuditEntry{Timestamp: ts, EventType: "authorization", Principal: "svc1", Action: "read", Resource: "/api", Outcome: "allow"},
+			ComplianceAuditEntry{Timestamp: ts, EventType: "authorization", Principal: "svc2", Action: "write", Resource: "/api", Outcome: "deny"},
+			ComplianceAuditEntry{Timestamp: ts, EventType: "connection", Principal: "svc1", Metadata: map[string]string{"mtls": "true"}},
+			ComplianceAuditEntry{Timestamp: ts, EventType: "attestation", Principal: "svc1"},
+			ComplianceAuditEntry{Timestamp: ts, EventType: "security_alert", Principal: "system"},
+		)
+	}
+
+	report := gen.GenerateReport(entries, start, end)
+
+	if report == nil {
+		t.Fatal("GenerateReport returned nil")
+	}
+	if report.Framework != "soc2" {
+		t.Errorf("Framework = %q, want %q", report.Framework, "soc2")
+	}
+	if report.Organization != "Acme" {
+		t.Errorf("Organization = %q, want %q", report.Organization, "Acme")
+	}
+	if len(report.Controls) != 5 {
+		t.Errorf("SOC2 controls count = %d, want 5", len(report.Controls))
+	}
+
+	// Check AC-1
+	ac1 := report.Controls[0]
+	if ac1.ControlID != "AC-1" {
+		t.Errorf("first control = %q, want AC-1", ac1.ControlID)
+	}
+	if ac1.Status != StatusCompliant {
+		t.Errorf("AC-1 Status = %q, want %q", ac1.Status, StatusCompliant)
+	}
+
+	// Check summary
+	if report.Summary.TotalControls != 5 {
+		t.Errorf("TotalControls = %d, want 5", report.Summary.TotalControls)
+	}
+}
+
+func TestComplianceReportGenerator_GenerateReport_FedRAMP(t *testing.T) {
+	gen := NewComplianceReportGenerator(&ComplianceReportConfig{
+		Framework:        "fedramp",
+		OrganizationName: "GovCo",
+		ServiceName:      "lattice",
+	})
+
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC)
+
+	var entries []ComplianceAuditEntry
+	for d := 0; d < 30; d++ {
+		ts := start.AddDate(0, 0, d)
+		for i := 0; i < 5; i++ {
+			entries = append(entries,
+				ComplianceAuditEntry{Timestamp: ts, EventType: "authorization", Outcome: "allow"},
+				ComplianceAuditEntry{Timestamp: ts, EventType: "connection", Metadata: map[string]string{"mtls": "true"}},
+				ComplianceAuditEntry{Timestamp: ts, EventType: "attestation"},
+				ComplianceAuditEntry{Timestamp: ts, EventType: "security_alert"},
+			)
+		}
+	}
+
+	report := gen.GenerateReport(entries, start, end)
+	if len(report.Controls) != 7 {
+		t.Errorf("FedRAMP controls count = %d, want 7", len(report.Controls))
+	}
+
+	// Check additional FedRAMP controls exist
+	controlIDs := make(map[string]bool)
+	for _, c := range report.Controls {
+		controlIDs[c.ControlID] = true
+	}
+	for _, id := range []string{"RA-2", "CA-7"} {
+		if !controlIDs[id] {
+			t.Errorf("missing FedRAMP control %s", id)
+		}
+	}
+}
+
+func TestComplianceReportGenerator_ControlEvaluations(t *testing.T) {
+	gen := NewComplianceReportGenerator(&ComplianceReportConfig{Framework: "soc2"})
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+
+	t.Run("AC-1 non-compliant without auth events", func(t *testing.T) {
+		report := gen.GenerateReport([]ComplianceAuditEntry{
+			{Timestamp: start, EventType: "connection"},
+		}, start, end)
+		for _, c := range report.Controls {
+			if c.ControlID == "AC-1" {
+				if c.Status != StatusNonCompliant {
+					t.Errorf("AC-1 Status = %q, want %q", c.Status, StatusNonCompliant)
+				}
+				return
+			}
+		}
+		t.Fatal("AC-1 not found")
+	})
+
+	t.Run("AU-2 non-compliant with no entries", func(t *testing.T) {
+		report := gen.GenerateReport(nil, start, end)
+		for _, c := range report.Controls {
+			if c.ControlID == "AU-2" {
+				if c.Status != StatusNonCompliant {
+					t.Errorf("AU-2 Status = %q, want %q", c.Status, StatusNonCompliant)
+				}
+				return
+			}
+		}
+	})
+
+	t.Run("SC-8 non-compliant with plaintext connection", func(t *testing.T) {
+		report := gen.GenerateReport([]ComplianceAuditEntry{
+			{Timestamp: start, EventType: "connection", Metadata: map[string]string{"tls": "false"}},
+		}, start, end)
+		for _, c := range report.Controls {
+			if c.ControlID == "SC-8" {
+				if c.Status != StatusNonCompliant {
+					t.Errorf("SC-8 Status = %q, want %q", c.Status, StatusNonCompliant)
+				}
+				return
+			}
+		}
+	})
+
+	t.Run("IA-2 partial without attestation", func(t *testing.T) {
+		report := gen.GenerateReport([]ComplianceAuditEntry{
+			{Timestamp: start, EventType: "authorization", Outcome: "allow"},
+		}, start, end)
+		for _, c := range report.Controls {
+			if c.ControlID == "IA-2" {
+				if c.Status != StatusPartial {
+					t.Errorf("IA-2 Status = %q, want %q", c.Status, StatusPartial)
+				}
+				return
+			}
+		}
+	})
+
+	t.Run("IR-4 always compliant", func(t *testing.T) {
+		report := gen.GenerateReport([]ComplianceAuditEntry{}, start, end)
+		for _, c := range report.Controls {
+			if c.ControlID == "IR-4" {
+				if c.Status != StatusCompliant {
+					t.Errorf("IR-4 Status = %q, want %q", c.Status, StatusCompliant)
+				}
+				return
+			}
+		}
+	})
+}
+
+func TestComplianceReportGenerator_FedRAMPControls(t *testing.T) {
+	gen := NewComplianceReportGenerator(&ComplianceReportConfig{Framework: "fedramp"})
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+
+	t.Run("RA-2 always compliant", func(t *testing.T) {
+		report := gen.GenerateReport(nil, start, end)
+		for _, c := range report.Controls {
+			if c.ControlID == "RA-2" {
+				if c.Status != StatusCompliant {
+					t.Errorf("RA-2 Status = %q, want %q", c.Status, StatusCompliant)
+				}
+				return
+			}
+		}
+		t.Fatal("RA-2 not found")
+	})
+
+	t.Run("CA-7 partial with few entries", func(t *testing.T) {
+		entries := make([]ComplianceAuditEntry, 50)
+		for i := range entries {
+			entries[i] = ComplianceAuditEntry{Timestamp: start, EventType: "authorization", Outcome: "allow"}
+		}
+		report := gen.GenerateReport(entries, start, end)
+		for _, c := range report.Controls {
+			if c.ControlID == "CA-7" {
+				if c.Status != StatusPartial {
+					t.Errorf("CA-7 Status = %q, want %q", c.Status, StatusPartial)
+				}
+				return
+			}
+		}
+	})
+
+	t.Run("CA-7 compliant with >100 entries", func(t *testing.T) {
+		entries := make([]ComplianceAuditEntry, 150)
+		for i := range entries {
+			entries[i] = ComplianceAuditEntry{Timestamp: start, EventType: "authorization", Outcome: "allow"}
+		}
+		report := gen.GenerateReport(entries, start, end)
+		for _, c := range report.Controls {
+			if c.ControlID == "CA-7" {
+				if c.Status != StatusCompliant {
+					t.Errorf("CA-7 Status = %q, want %q", c.Status, StatusCompliant)
+				}
+				return
+			}
+		}
+	})
+}
+
+func TestComplianceReport_ToJSON(t *testing.T) {
+	gen := NewComplianceReportGenerator(&ComplianceReportConfig{
+		Framework:        "soc2",
+		OrganizationName: "TestOrg",
+	})
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+
+	report := gen.GenerateReport([]ComplianceAuditEntry{
+		{Timestamp: start, EventType: "authorization", Outcome: "allow"},
+	}, start, end)
+
+	data, err := report.ToJSON()
+	if err != nil {
+		t.Fatalf("ToJSON error: %v", err)
+	}
+	if len(data) == 0 {
+		t.Error("ToJSON returned empty data")
+	}
+	if !strings.Contains(string(data), `"framework"`) {
+		t.Error("JSON should contain framework field")
+	}
+}
+
+func TestComplianceReportGenerator_GetStats(t *testing.T) {
+	gen := NewComplianceReportGenerator(nil)
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2024, 1, 2, 0, 0, 0, 0, time.UTC)
+
+	gen.GenerateReport(nil, start, end)
+
+	stats := gen.GetStats()
+	if stats["reports_generated"] != 1 {
+		t.Errorf("reports_generated = %d, want 1", stats["reports_generated"])
+	}
+}
+
+func TestComplianceReport_OverallStatus(t *testing.T) {
+	gen := NewComplianceReportGenerator(&ComplianceReportConfig{Framework: "soc2"})
+	start := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC)
+
+	// With no entries, some controls will be non-compliant
+	report := gen.GenerateReport(nil, start, end)
+	if report.OverallStatus == StatusCompliant {
+		t.Error("expected non-compliant overall when controls fail")
+	}
+}
+
+// ============================================================================
+// StructuredAuditLogger Tests
+// ============================================================================
+
+func TestStructuredAuditLogger_Log(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:    100,
+		FlushInterval: time.Hour,
+	})
+	defer logger.Stop()
+
+	entry := &AuditEntry{
+		ID:        "test-001",
+		Timestamp: time.Now(),
+		EventType: "auth.success",
+		Action:    "success",
+		Reason:    "valid credentials",
+		Source: &Identity{
+			SPIFFEID:    "spiffe://example.org/svc",
+			ServiceName: "frontend",
+			Namespace:   "default",
+		},
+		Destination: "backend",
+		Method:      "GET",
+		Path:        "/api/users",
+		SourceIP:    "10.0.0.1",
+	}
+
+	logger.Log(entry)
+
+	stats := logger.GetStats()
+	if stats["events_logged"] != 1 {
+		t.Errorf("events_logged = %d, want 1", stats["events_logged"])
+	}
+}
+
+func TestStructuredAuditLogger_LogConvertsEntry(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:    100,
+		FlushInterval: time.Hour,
+	})
+	defer logger.Stop()
+
+	entry := &AuditEntry{
+		ID:          "convert-001",
+		Timestamp:   time.Now(),
+		EventType:   "authz.deny",
+		Action:      "failure",
+		Reason:      "unauthorized",
+		Source:      &Identity{SPIFFEID: "spiffe://test/svc", ServiceName: "api", Namespace: "prod"},
+		Destination: "db",
+		Method:      "POST",
+		Path:        "/api/data",
+		SourceIP:    "192.168.1.1",
+		Metadata:    map[string]interface{}{"key": "value"},
+	}
+
+	logger.Log(entry)
+	if stats := logger.GetStats(); stats["events_logged"] != 1 {
+		t.Errorf("events_logged = %d, want 1", stats["events_logged"])
+	}
+}
+
+type testSink struct {
+	name    string
+	entries []*StructuredAuditEntry
+	mu      sync.Mutex
+	err     error
+}
+
+func (s *testSink) Name() string { return s.name }
+func (s *testSink) Write(entries []*StructuredAuditEntry) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	s.entries = append(s.entries, entries...)
+	return nil
+}
+func (s *testSink) Close() error { return nil }
+
+func TestStructuredAuditLogger_AddSinkAndFlush(t *testing.T) {
+	sink := &testSink{name: "test-sink"}
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:    2,
+		FlushInterval: time.Hour,
+	})
+	logger.AddSink(sink)
+	defer logger.Stop()
+
+	// Log enough entries to trigger buffer flush
+	logger.LogStructured(&StructuredAuditEntry{EventType: AuditEventAuthSuccess, Severity: SeverityInfo})
+	logger.LogStructured(&StructuredAuditEntry{EventType: AuditEventAuthSuccess, Severity: SeverityInfo})
+
+	// Give flush a moment
+	time.Sleep(50 * time.Millisecond)
+
+	sink.mu.Lock()
+	count := len(sink.entries)
+	sink.mu.Unlock()
+
+	if count < 2 {
+		t.Errorf("sink entries = %d, want >= 2", count)
+	}
+}
+
+func TestStructuredAuditLogger_IncludeEventTypes(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:        100,
+		FlushInterval:     time.Hour,
+		IncludeEventTypes: []AuditEventType{AuditEventAuthSuccess},
+	})
+	defer logger.Stop()
+
+	logger.LogStructured(&StructuredAuditEntry{EventType: AuditEventAuthSuccess, Severity: SeverityInfo})
+	logger.LogStructured(&StructuredAuditEntry{EventType: AuditEventAuthzDeny, Severity: SeverityHigh})
+
+	stats := logger.GetStats()
+	if stats["events_logged"] != 1 {
+		t.Errorf("events_logged = %d, want 1 (only included types)", stats["events_logged"])
+	}
+	if stats["events_dropped"] != 1 {
+		t.Errorf("events_dropped = %d, want 1", stats["events_dropped"])
+	}
+}
+
+func TestStructuredAuditLogger_ExcludeEventTypes(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:        100,
+		FlushInterval:     time.Hour,
+		ExcludeEventTypes: []AuditEventType{AuditEventHealthCheck},
+	})
+	defer logger.Stop()
+
+	logger.LogStructured(&StructuredAuditEntry{EventType: AuditEventAuthSuccess, Severity: SeverityInfo})
+	logger.LogStructured(&StructuredAuditEntry{EventType: AuditEventHealthCheck, Severity: SeverityInfo})
+
+	stats := logger.GetStats()
+	if stats["events_logged"] != 1 {
+		t.Errorf("events_logged = %d, want 1", stats["events_logged"])
+	}
+}
+
+func TestStructuredAuditLogger_MinSeverity(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:    100,
+		FlushInterval: time.Hour,
+		MinSeverity:   SeverityHigh,
+	})
+	defer logger.Stop()
+
+	logger.LogStructured(&StructuredAuditEntry{EventType: AuditEventAuthSuccess, Severity: SeverityInfo})
+	logger.LogStructured(&StructuredAuditEntry{EventType: AuditEventAuthFailure, Severity: SeverityHigh})
+	logger.LogStructured(&StructuredAuditEntry{EventType: AuditEventWAFBlock, Severity: SeverityCritical})
+
+	stats := logger.GetStats()
+	if stats["events_logged"] != 2 {
+		t.Errorf("events_logged = %d, want 2 (high + critical)", stats["events_logged"])
+	}
+}
+
+func TestBuildAuditEntry(t *testing.T) {
+	req, _ := http.NewRequest("POST", "https://example.com/api/data?q=test", nil)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Trace-ID", "trace-123")
+	req.Header.Set("X-Span-ID", "span-456")
+
+	actor := &AuditActor{ID: "user-1", Type: "user", Name: "Alice"}
+	target := &AuditTarget{ID: "res-1", Type: "resource", Path: "/api/data"}
+	outcome := &AuditOutcome{Status: "success"}
+
+	entry := BuildAuditEntry(AuditEventDataAccess, SeverityMedium, actor, target, req, outcome)
+
+	if entry == nil {
+		t.Fatal("BuildAuditEntry returned nil")
+	}
+	if entry.EventType != AuditEventDataAccess {
+		t.Errorf("EventType = %q, want %q", entry.EventType, AuditEventDataAccess)
+	}
+	if entry.Severity != SeverityMedium {
+		t.Errorf("Severity = %q, want %q", entry.Severity, SeverityMedium)
+	}
+	if entry.Request == nil {
+		t.Fatal("Request is nil")
+	}
+	if entry.Request.Method != "POST" {
+		t.Errorf("Request.Method = %q, want POST", entry.Request.Method)
+	}
+	if entry.Request.Path != "/api/data" {
+		t.Errorf("Request.Path = %q, want /api/data", entry.Request.Path)
+	}
+	if entry.Request.TraceID != "trace-123" {
+		t.Errorf("TraceID = %q, want trace-123", entry.Request.TraceID)
+	}
+	if entry.Request.SpanID != "span-456" {
+		t.Errorf("SpanID = %q, want span-456", entry.Request.SpanID)
+	}
+}
+
+func TestBuildAuditEntry_NilRequest(t *testing.T) {
+	entry := BuildAuditEntry(AuditEventStartup, SeverityInfo, nil, nil, nil, nil)
+	if entry == nil {
+		t.Fatal("BuildAuditEntry returned nil")
+	}
+	if entry.Request != nil {
+		t.Error("Request should be nil when http.Request is nil")
+	}
+}
+
+func TestFormatAuditEntry(t *testing.T) {
+	entry := &StructuredAuditEntry{
+		Timestamp: time.Date(2024, 1, 15, 10, 30, 0, 0, time.UTC),
+		EventType: AuditEventAuthzDeny,
+		Severity:  SeverityHigh,
+		Actor:     &AuditActor{ID: "user-1", IPAddress: "10.0.0.1"},
+		Target:    &AuditTarget{Path: "/api/admin"},
+		Outcome:   &AuditOutcome{Status: "failure", Reason: "unauthorized"},
+	}
+
+	formatted := formatAuditEntry(entry)
+	if formatted == "" {
+		t.Fatal("formatAuditEntry returned empty string")
+	}
+	if !strings.Contains(formatted, "high") {
+		t.Error("formatted entry should contain severity")
+	}
+	if !strings.Contains(formatted, "authz.deny") {
+		t.Error("formatted entry should contain event type")
+	}
+	if !strings.Contains(formatted, "actor=user-1") {
+		t.Error("formatted entry should contain actor ID")
+	}
+	if !strings.Contains(formatted, "target=/api/admin") {
+		t.Error("formatted entry should contain target path")
+	}
+	if !strings.Contains(formatted, "status=failure") {
+		t.Error("formatted entry should contain status")
+	}
+}
+
+func TestFormatAuditEntry_ServiceNameFallback(t *testing.T) {
+	entry := &StructuredAuditEntry{
+		Timestamp: time.Now(),
+		EventType: AuditEventAuthSuccess,
+		Severity:  SeverityInfo,
+		Actor:     &AuditActor{ServiceName: "frontend"},
+		Target:    &AuditTarget{Name: "backend"},
+	}
+
+	formatted := formatAuditEntry(entry)
+	if !strings.Contains(formatted, "actor=frontend") {
+		t.Error("should fallback to ServiceName when ID is empty")
+	}
+	if !strings.Contains(formatted, "target=backend") {
+		t.Error("should fallback to Name when Path is empty")
+	}
+}
+
+// ============================================================================
+// FileSink Tests
+// ============================================================================
+
+func TestNewFileSink(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/audit.log"
+
+	sink, err := NewFileSink(&FileSinkConfig{Path: path, JSON: true})
+	if err != nil {
+		t.Fatalf("NewFileSink error: %v", err)
+	}
+	defer sink.Close()
+
+	if sink == nil {
+		t.Fatal("sink is nil")
+	}
+}
+
+func TestFileSink_Name(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/audit.log"
+
+	sink, err := NewFileSink(&FileSinkConfig{Path: path})
+	if err != nil {
+		t.Fatalf("NewFileSink error: %v", err)
+	}
+	defer sink.Close()
+
+	want := "file:" + path
+	if got := sink.Name(); got != want {
+		t.Errorf("Name() = %q, want %q", got, want)
+	}
+}
+
+func TestFileSink_WriteJSON(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/audit.log"
+
+	sink, err := NewFileSink(&FileSinkConfig{Path: path, JSON: true})
+	if err != nil {
+		t.Fatalf("NewFileSink error: %v", err)
+	}
+
+	entries := []*StructuredAuditEntry{
+		{
+			ID:        "e1",
+			Timestamp: time.Now(),
+			EventType: AuditEventAuthSuccess,
+			Severity:  SeverityInfo,
+			Outcome:   &AuditOutcome{Status: "success"},
+		},
+	}
+
+	if err := sink.Write(entries); err != nil {
+		t.Fatalf("Write error: %v", err)
+	}
+	sink.Close()
+
+	data, err := readFileContent(path)
+	if err != nil {
+		t.Fatalf("reading file: %v", err)
+	}
+	if !strings.Contains(data, `"event_type":"auth.success"`) {
+		t.Error("JSON output should contain event_type")
+	}
+}
+
+func TestFileSink_WriteText(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/audit.log"
+
+	sink, err := NewFileSink(&FileSinkConfig{Path: path, JSON: false})
+	if err != nil {
+		t.Fatalf("NewFileSink error: %v", err)
+	}
+
+	entries := []*StructuredAuditEntry{
+		{
+			Timestamp: time.Date(2024, 1, 15, 10, 0, 0, 0, time.UTC),
+			EventType: AuditEventAuthzDeny,
+			Severity:  SeverityHigh,
+			Outcome:   &AuditOutcome{Status: "failure"},
+		},
+	}
+
+	if err := sink.Write(entries); err != nil {
+		t.Fatalf("Write error: %v", err)
+	}
+	sink.Close()
+
+	data, err := readFileContent(path)
+	if err != nil {
+		t.Fatalf("reading file: %v", err)
+	}
+	if !strings.Contains(data, "high") {
+		t.Error("text output should contain severity")
+	}
+}
+
+func TestFileSink_Rotation(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/audit.log"
+
+	sink, err := NewFileSink(&FileSinkConfig{
+		Path:    path,
+		MaxSize: 50, // very small to trigger rotation
+		JSON:    true,
+	})
+	if err != nil {
+		t.Fatalf("NewFileSink error: %v", err)
+	}
+
+	entry := &StructuredAuditEntry{
+		ID:        "rotation-entry",
+		Timestamp: time.Now(),
+		EventType: AuditEventAuthSuccess,
+		Severity:  SeverityInfo,
+		Outcome:   &AuditOutcome{Status: "success"},
+	}
+
+	// Write enough to exceed MaxSize
+	for i := 0; i < 5; i++ {
+		if err := sink.Write([]*StructuredAuditEntry{entry}); err != nil {
+			t.Fatalf("Write iteration %d error: %v", i, err)
+		}
+	}
+	sink.Close()
+
+	// Check that backup files were created
+	files, _ := filepath.Glob(dir + "/audit.log*")
+	if len(files) < 2 {
+		t.Errorf("expected at least 2 files after rotation, got %d", len(files))
+	}
+}
+
+func TestFileSink_Close(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/audit.log"
+
+	sink, err := NewFileSink(&FileSinkConfig{Path: path})
+	if err != nil {
+		t.Fatalf("NewFileSink error: %v", err)
+	}
+
+	if err := sink.Close(); err != nil {
+		t.Errorf("Close error: %v", err)
+	}
+}
+
+func readFileContent(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	return string(raw), err
+}
+
+// ============================================================================
+// SyslogSink Tests
+// ============================================================================
+
+func TestNewSyslogSink(t *testing.T) {
+	tests := []struct {
+		name   string
+		config *SyslogSinkConfig
+	}{
+		{
+			name:   "defaults applied",
+			config: &SyslogSinkConfig{Address: "localhost:514"},
+		},
+		{
+			name:   "custom config",
+			config: &SyslogSinkConfig{Network: "tcp", Address: "syslog.example.com:514", Tag: "myapp", Facility: 20},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sink := NewSyslogSink(tt.config)
+			if sink == nil {
+				t.Fatal("NewSyslogSink returned nil")
+			}
+		})
+	}
+}
+
+func TestSyslogSink_Defaults(t *testing.T) {
+	config := &SyslogSinkConfig{Address: "localhost:514"}
+	sink := NewSyslogSink(config)
+
+	if config.Network != "udp" {
+		t.Errorf("Network = %q, want %q", config.Network, "udp")
+	}
+	if config.Tag != "lattice" {
+		t.Errorf("Tag = %q, want %q", config.Tag, "lattice")
+	}
+	if config.Facility != 16 {
+		t.Errorf("Facility = %d, want 16", config.Facility)
+	}
+	_ = sink
+}
+
+func TestSyslogSink_Name(t *testing.T) {
+	sink := NewSyslogSink(&SyslogSinkConfig{Address: "localhost:514"})
+	want := "syslog:localhost:514"
+	if got := sink.Name(); got != want {
+		t.Errorf("Name() = %q, want %q", got, want)
+	}
+}
+
+func TestSyslogSink_Write(t *testing.T) {
+	sink := NewSyslogSink(&SyslogSinkConfig{Address: "localhost:514"})
+	entries := []*StructuredAuditEntry{
+		{EventType: AuditEventAuthSuccess, Severity: SeverityInfo},
+	}
+	if err := sink.Write(entries); err != nil {
+		t.Errorf("Write error: %v", err)
+	}
+}
+
+func TestSyslogSink_Close(t *testing.T) {
+	sink := NewSyslogSink(&SyslogSinkConfig{Address: "localhost:514"})
+	if err := sink.Close(); err != nil {
+		t.Errorf("Close error: %v", err)
+	}
+}
+
+// ============================================================================
+// StructuredAuditLogger Chaining & Signing Tests
+// ============================================================================
+
+func TestStructuredAuditLogger_HashChaining(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:     100,
+		FlushInterval:  time.Hour,
+		EnableChaining: true,
+	})
+	defer logger.Stop()
+
+	e1 := &StructuredAuditEntry{
+		ID: "chain-1", Timestamp: time.Now(), EventType: AuditEventAuthSuccess, Severity: SeverityInfo,
+		Outcome: &AuditOutcome{Status: "success"},
+	}
+	e2 := &StructuredAuditEntry{
+		ID: "chain-2", Timestamp: time.Now(), EventType: AuditEventAuthzDeny, Severity: SeverityHigh,
+		Outcome: &AuditOutcome{Status: "failure"},
+	}
+
+	logger.LogStructured(e1)
+	logger.LogStructured(e2)
+
+	if e1.Hash == "" {
+		t.Error("first entry should have hash")
+	}
+	if e2.PreviousHash != e1.Hash {
+		t.Error("second entry's PreviousHash should match first entry's Hash")
+	}
+}
+
+func TestStructuredAuditLogger_Signing(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:     100,
+		FlushInterval:  time.Hour,
+		EnableChaining: true,
+		EnableSigning:  true,
+		SigningKey:     "test-secret-key",
+	})
+	defer logger.Stop()
+
+	entry := &StructuredAuditEntry{
+		ID: "signed-1", Timestamp: time.Now(), EventType: AuditEventAuthSuccess, Severity: SeverityInfo,
+		Outcome: &AuditOutcome{Status: "success"},
+	}
+
+	logger.LogStructured(entry)
+
+	if entry.Signature == "" {
+		t.Error("entry should have signature when signing is enabled")
+	}
+}
+
+func TestStructuredAuditLogger_FilterHeaders(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:     100,
+		FlushInterval:  time.Hour,
+		ExcludeHeaders: []string{"Authorization", "Cookie"},
+	})
+	defer logger.Stop()
+
+	entry := &StructuredAuditEntry{
+		ID: "hdr-1", Timestamp: time.Now(), EventType: AuditEventAuthSuccess, Severity: SeverityInfo,
+		Request: &AuditRequest{
+			Headers: map[string]string{
+				"Authorization": "Bearer secret",
+				"Content-Type":  "application/json",
+				"Cookie":        "session=abc",
+			},
+		},
+	}
+
+	logger.LogStructured(entry)
+
+	if entry.Request.Headers["Authorization"] != "[REDACTED]" {
+		t.Errorf("Authorization = %q, want [REDACTED]", entry.Request.Headers["Authorization"])
+	}
+	if entry.Request.Headers["Cookie"] != "[REDACTED]" {
+		t.Errorf("Cookie = %q, want [REDACTED]", entry.Request.Headers["Cookie"])
+	}
+	if entry.Request.Headers["Content-Type"] != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", entry.Request.Headers["Content-Type"])
+	}
+}
+
+func TestStructuredAuditLogger_Context(t *testing.T) {
+	logger := NewStructuredAuditLogger(&StructuredAuditConfig{
+		BufferSize:    100,
+		FlushInterval: time.Hour,
+		Environment:   "production",
+		Cluster:       "us-east-1",
+		Node:          "node-01",
+	})
+	defer logger.Stop()
+
+	entry := &StructuredAuditEntry{
+		ID: "ctx-1", Timestamp: time.Now(), EventType: AuditEventStartup, Severity: SeverityInfo,
+	}
+
+	logger.LogStructured(entry)
+
+	if entry.Context == nil {
+		t.Fatal("Context should be set")
+	}
+	if entry.Context.Environment != "production" {
+		t.Errorf("Environment = %q, want production", entry.Context.Environment)
+	}
+	if entry.Context.Cluster != "us-east-1" {
+		t.Errorf("Cluster = %q, want us-east-1", entry.Context.Cluster)
+	}
+	if entry.Context.Node != "node-01" {
+		t.Errorf("Node = %q, want node-01", entry.Context.Node)
 	}
 }
