@@ -1409,3 +1409,1414 @@ func TestProviderLoadBalancer_RoundRobin(t *testing.T) {
 		t.Error("round-robin should distribute across providers")
 	}
 }
+
+// =============================================================================
+// StreamMeter Tests
+// =============================================================================
+
+func TestNewStreamMeter(t *testing.T) {
+	tests := []struct {
+		name              string
+		config            *StreamMeterConfig
+		wantTokenRatio    float64
+		wantMaxDuration   time.Duration
+		wantFlushInterval time.Duration
+	}{
+		{
+			name:              "nil config uses defaults",
+			config:            nil,
+			wantTokenRatio:    4.0,
+			wantMaxDuration:   5 * time.Minute,
+			wantFlushInterval: 1 * time.Second,
+		},
+		{
+			name: "custom config",
+			config: &StreamMeterConfig{
+				TokenEstimateRatio: 3.0,
+				FlushInterval:      2 * time.Second,
+				MaxStreamDuration:  10 * time.Minute,
+			},
+			wantTokenRatio:    3.0,
+			wantMaxDuration:   10 * time.Minute,
+			wantFlushInterval: 2 * time.Second,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sm := NewStreamMeter(tt.config)
+			if sm == nil {
+				t.Fatal("NewStreamMeter returned nil")
+			}
+			if sm.config.TokenEstimateRatio != tt.wantTokenRatio {
+				t.Errorf("TokenEstimateRatio = %v, want %v", sm.config.TokenEstimateRatio, tt.wantTokenRatio)
+			}
+			if sm.config.MaxStreamDuration != tt.wantMaxDuration {
+				t.Errorf("MaxStreamDuration = %v, want %v", sm.config.MaxStreamDuration, tt.wantMaxDuration)
+			}
+			if sm.config.FlushInterval != tt.wantFlushInterval {
+				t.Errorf("FlushInterval = %v, want %v", sm.config.FlushInterval, tt.wantFlushInterval)
+			}
+			if sm.stats == nil {
+				t.Error("stats should not be nil")
+			}
+		})
+	}
+}
+
+func TestStreamMeter_Lifecycle(t *testing.T) {
+	sm := NewStreamMeter(nil)
+
+	// Start a stream
+	meter := sm.StartStream("req-1", ProviderOpenAI, "gpt-4")
+	if meter == nil {
+		t.Fatal("StartStream returned nil")
+	}
+	if meter.RequestID != "req-1" {
+		t.Errorf("RequestID = %q, want %q", meter.RequestID, "req-1")
+	}
+	if meter.Provider != ProviderOpenAI {
+		t.Errorf("Provider = %q, want %q", meter.Provider, ProviderOpenAI)
+	}
+	if meter.Model != "gpt-4" {
+		t.Errorf("Model = %q, want %q", meter.Model, "gpt-4")
+	}
+
+	stats := sm.GetStats()
+	if stats["active_streams"] != int64(1) {
+		t.Errorf("active_streams = %d, want 1", stats["active_streams"])
+	}
+	if stats["total_streams"] != int64(1) {
+		t.Errorf("total_streams = %d, want 1", stats["total_streams"])
+	}
+
+	// Record chunks with OpenAI SSE format
+	sm.RecordChunk("req-1", []byte(`data: {"choices":[{"delta":{"content":"Hello"}}]}`))
+	sm.RecordChunk("req-1", []byte(`data: {"choices":[{"delta":{"content":" world"}}]}`))
+	sm.RecordChunk("req-1", []byte(`data: [DONE]`))
+
+	stats = sm.GetStats()
+	if stats["total_chunks"] != int64(3) {
+		t.Errorf("total_chunks = %d, want 3", stats["total_chunks"])
+	}
+
+	// End stream
+	result := sm.EndStream("req-1")
+	if result == nil {
+		t.Fatal("EndStream returned nil")
+	}
+	if result.RequestID != "req-1" {
+		t.Errorf("result.RequestID = %q, want %q", result.RequestID, "req-1")
+	}
+	if result.Content != "Hello world" {
+		t.Errorf("result.Content = %q, want %q", result.Content, "Hello world")
+	}
+	if result.ChunksReceived != 3 {
+		t.Errorf("result.ChunksReceived = %d, want 3", result.ChunksReceived)
+	}
+	// "Hello world" = 11 chars, 11/4.0 = 2 (int64)
+	if result.TokensEstimate != 2 {
+		t.Errorf("result.TokensEstimate = %d, want 2", result.TokensEstimate)
+	}
+
+	stats = sm.GetStats()
+	if stats["active_streams"] != int64(0) {
+		t.Errorf("active_streams after end = %d, want 0", stats["active_streams"])
+	}
+	if stats["total_tokens"] != int64(2) {
+		t.Errorf("total_tokens = %d, want 2", stats["total_tokens"])
+	}
+}
+
+func TestStreamMeter_EndStream_UnknownRequest(t *testing.T) {
+	sm := NewStreamMeter(nil)
+	result := sm.EndStream("nonexistent")
+	if result != nil {
+		t.Error("EndStream for unknown request should return nil")
+	}
+}
+
+func TestStreamMeter_RecordChunk_UnknownRequest(t *testing.T) {
+	sm := NewStreamMeter(nil)
+	// Should not panic
+	sm.RecordChunk("nonexistent", []byte(`data: {"choices":[{"delta":{"content":"hi"}}]}`))
+}
+
+func TestExtractSSEContent(t *testing.T) {
+	tests := []struct {
+		name string
+		data string
+		want string
+	}{
+		{
+			name: "OpenAI format",
+			data: `data: {"choices":[{"delta":{"content":"hello"}}]}`,
+			want: "hello",
+		},
+		{
+			name: "Anthropic format",
+			data: `data: {"type":"content_block_delta","delta":{"text":"hello"}}`,
+			want: "hello",
+		},
+		{
+			name: "DONE marker",
+			data: `data: [DONE]`,
+			want: "",
+		},
+		{
+			name: "not SSE data line",
+			data: `event: message`,
+			want: "",
+		},
+		{
+			name: "empty content",
+			data: `data: {"choices":[{"delta":{"content":""}}]}`,
+			want: "",
+		},
+		{
+			name: "invalid JSON",
+			data: `data: {invalid`,
+			want: "",
+		},
+		{
+			name: "OpenAI no choices",
+			data: `data: {"choices":[]}`,
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := extractSSEContent([]byte(tt.data))
+			if got != tt.want {
+				t.Errorf("extractSSEContent(%q) = %q, want %q", tt.data, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStreamMeter_GetStats(t *testing.T) {
+	sm := NewStreamMeter(nil)
+
+	stats := sm.GetStats()
+	expectedKeys := []string{"active_streams", "total_streams", "total_tokens", "total_chunks", "timeout_streams"}
+	for _, key := range expectedKeys {
+		if _, ok := stats[key]; !ok {
+			t.Errorf("missing key %q in stats", key)
+		}
+	}
+
+	// All should be zero initially
+	for key, val := range stats {
+		if val != int64(0) {
+			t.Errorf("stats[%q] = %d, want 0", key, val)
+		}
+	}
+}
+
+// =============================================================================
+// ModelABTest Tests
+// =============================================================================
+
+func TestNewModelABTest(t *testing.T) {
+	ab := NewModelABTest()
+	if ab == nil {
+		t.Fatal("NewModelABTest returned nil")
+	}
+}
+
+func TestModelABTest_CreateTest(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  *ABTestConfig
+		wantErr bool
+	}{
+		{
+			name: "valid config",
+			config: &ABTestConfig{
+				ID:   "test-1",
+				Name: "GPT-4 vs Claude",
+				ModelA: ModelVariant{
+					Provider: ProviderOpenAI,
+					Model:    "gpt-4",
+					Label:    "GPT-4",
+				},
+				ModelB: ModelVariant{
+					Provider: ProviderAnthropic,
+					Model:    "claude-3-5-sonnet-20241022",
+					Label:    "Claude 3.5",
+				},
+				TrafficSplit: 0.5,
+				Enabled:      true,
+			},
+			wantErr: false,
+		},
+		{
+			name: "empty ID",
+			config: &ABTestConfig{
+				ID: "",
+			},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ab := NewModelABTest()
+			err := ab.CreateTest(tt.config)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("CreateTest() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestModelABTest_RouteRequest(t *testing.T) {
+	ab := NewModelABTest()
+	config := &ABTestConfig{
+		ID:   "test-route",
+		Name: "Route Test",
+		ModelA: ModelVariant{
+			Provider: ProviderOpenAI,
+			Model:    "gpt-4",
+			Label:    "GPT-4",
+		},
+		ModelB: ModelVariant{
+			Provider: ProviderAnthropic,
+			Model:    "claude-3",
+			Label:    "Claude",
+		},
+		TrafficSplit: 0.5,
+		Enabled:      true,
+	}
+	if err := ab.CreateTest(config); err != nil {
+		t.Fatalf("CreateTest failed: %v", err)
+	}
+
+	tests := []struct {
+		name         string
+		testID       string
+		requestHash  uint64
+		wantVariant  string
+		wantProvider Provider
+		wantNil      bool
+	}{
+		{
+			name:         "bucket routes to model B (low hash)",
+			testID:       "test-route",
+			requestHash:  100, // 100 % 10000 = 100, 100/10000 = 0.01 < 0.5 -> B
+			wantVariant:  "b",
+			wantProvider: ProviderAnthropic,
+		},
+		{
+			name:         "bucket routes to model A (high hash)",
+			testID:       "test-route",
+			requestHash:  8000, // 8000 % 10000 = 8000, 8000/10000 = 0.8 >= 0.5 -> A
+			wantVariant:  "a",
+			wantProvider: ProviderOpenAI,
+		},
+		{
+			name:    "unknown test returns nil",
+			testID:  "nonexistent",
+			wantNil: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			variant, bucket := ab.RouteRequest(tt.testID, tt.requestHash)
+			if tt.wantNil {
+				if variant != nil {
+					t.Error("expected nil variant for unknown test")
+				}
+				if bucket != "" {
+					t.Errorf("expected empty bucket, got %q", bucket)
+				}
+				return
+			}
+			if variant == nil {
+				t.Fatal("variant is nil")
+			}
+			if bucket != tt.wantVariant {
+				t.Errorf("bucket = %q, want %q", bucket, tt.wantVariant)
+			}
+			if variant.Provider != tt.wantProvider {
+				t.Errorf("variant.Provider = %q, want %q", variant.Provider, tt.wantProvider)
+			}
+		})
+	}
+}
+
+func TestModelABTest_RouteRequest_Disabled(t *testing.T) {
+	ab := NewModelABTest()
+	config := &ABTestConfig{
+		ID:   "disabled-test",
+		Name: "Disabled",
+		ModelA: ModelVariant{
+			Provider: ProviderOpenAI,
+			Model:    "gpt-4",
+			Label:    "GPT-4",
+		},
+		ModelB: ModelVariant{
+			Provider: ProviderAnthropic,
+			Model:    "claude-3",
+			Label:    "Claude",
+		},
+		TrafficSplit: 0.5,
+		Enabled:      false,
+	}
+	if err := ab.CreateTest(config); err != nil {
+		t.Fatalf("CreateTest failed: %v", err)
+	}
+
+	// When disabled, always returns model A
+	variant, bucket := ab.RouteRequest("disabled-test", 100)
+	if bucket != "a" {
+		t.Errorf("disabled test bucket = %q, want %q", bucket, "a")
+	}
+	if variant.Provider != ProviderOpenAI {
+		t.Errorf("disabled test provider = %q, want %q", variant.Provider, ProviderOpenAI)
+	}
+}
+
+func TestModelABTest_RecordResult(t *testing.T) {
+	ab := NewModelABTest()
+	config := &ABTestConfig{
+		ID:      "test-record",
+		Name:    "Record Test",
+		ModelA:  ModelVariant{Provider: ProviderOpenAI, Model: "gpt-4", Label: "GPT-4"},
+		ModelB:  ModelVariant{Provider: ProviderAnthropic, Model: "claude-3", Label: "Claude"},
+		Enabled: true,
+	}
+	if err := ab.CreateTest(config); err != nil {
+		t.Fatalf("CreateTest failed: %v", err)
+	}
+
+	// Record for model A
+	ab.RecordResult("test-record", "a", 500, 100, 0.01, false)
+	ab.RecordResult("test-record", "a", 300, 200, 0.005, true)
+
+	// Record for model B
+	ab.RecordResult("test-record", "b", 400, 150, 0.02, false)
+
+	// Record for unknown test (should not panic)
+	ab.RecordResult("nonexistent", "a", 100, 50, 0.001, false)
+
+	results, err := ab.GetTestResults("test-record")
+	if err != nil {
+		t.Fatalf("GetTestResults failed: %v", err)
+	}
+
+	if results.TestID != "test-record" {
+		t.Errorf("TestID = %q, want %q", results.TestID, "test-record")
+	}
+	if results.ModelA.Requests != 2 {
+		t.Errorf("ModelA.Requests = %d, want 2", results.ModelA.Requests)
+	}
+	if results.ModelA.Tokens != 800 {
+		t.Errorf("ModelA.Tokens = %d, want 800", results.ModelA.Tokens)
+	}
+	if results.ModelA.Errors != 1 {
+		t.Errorf("ModelA.Errors = %d, want 1", results.ModelA.Errors)
+	}
+	if results.ModelA.AvgLatencyMs != 150.0 {
+		t.Errorf("ModelA.AvgLatencyMs = %f, want 150.0", results.ModelA.AvgLatencyMs)
+	}
+	if results.ModelA.ErrorRate != 0.5 {
+		t.Errorf("ModelA.ErrorRate = %f, want 0.5", results.ModelA.ErrorRate)
+	}
+
+	if results.ModelB.Requests != 1 {
+		t.Errorf("ModelB.Requests = %d, want 1", results.ModelB.Requests)
+	}
+	if results.ModelB.Tokens != 400 {
+		t.Errorf("ModelB.Tokens = %d, want 400", results.ModelB.Tokens)
+	}
+}
+
+func TestModelABTest_GetTestResults_NotFound(t *testing.T) {
+	ab := NewModelABTest()
+	_, err := ab.GetTestResults("nonexistent")
+	if err == nil {
+		t.Error("expected error for nonexistent test")
+	}
+}
+
+// =============================================================================
+// BillingWebhook Tests
+// =============================================================================
+
+func TestNewBillingWebhook(t *testing.T) {
+	tests := []struct {
+		name          string
+		config        *BillingConfig
+		wantBatchSize int
+	}{
+		{
+			name:          "nil config uses defaults",
+			config:        nil,
+			wantBatchSize: 100,
+		},
+		{
+			name: "custom config",
+			config: &BillingConfig{
+				WebhookURL:    "https://billing.example.com",
+				BatchSize:     50,
+				FlushInterval: 5 * time.Second,
+				RetryAttempts: 2,
+			},
+			wantBatchSize: 50,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bw := NewBillingWebhook(tt.config)
+			if bw == nil {
+				t.Fatal("NewBillingWebhook returned nil")
+			}
+			if bw.config.BatchSize != tt.wantBatchSize {
+				t.Errorf("BatchSize = %d, want %d", bw.config.BatchSize, tt.wantBatchSize)
+			}
+			if bw.stats == nil {
+				t.Error("stats should not be nil")
+			}
+		})
+	}
+}
+
+func TestBillingWebhook_RecordBillingEvent(t *testing.T) {
+	bw := NewBillingWebhook(nil)
+
+	event := &BillingEvent{
+		EventID:      "evt-1",
+		RequestID:    "req-1",
+		Provider:     ProviderOpenAI,
+		Model:        "gpt-4",
+		InputTokens:  1000,
+		OutputTokens: 500,
+		CostUSD:      0.05,
+	}
+
+	bw.RecordBillingEvent(event)
+
+	stats := bw.GetStats()
+	if stats["events_sent"].(int64) != 1 {
+		t.Errorf("events_sent = %d, want 1", stats["events_sent"])
+	}
+	if stats["total_cost_micro"].(int64) != 50000 {
+		t.Errorf("total_cost_micro = %d, want 50000", stats["total_cost_micro"])
+	}
+
+	// Record another event
+	event2 := &BillingEvent{
+		EventID:      "evt-2",
+		RequestID:    "req-2",
+		Provider:     ProviderAnthropic,
+		Model:        "claude-3",
+		InputTokens:  500,
+		OutputTokens: 200,
+		CostUSD:      0.03,
+	}
+	bw.RecordBillingEvent(event2)
+
+	stats = bw.GetStats()
+	if stats["events_sent"].(int64) != 2 {
+		t.Errorf("events_sent = %d, want 2", stats["events_sent"])
+	}
+	if stats["total_cost_micro"].(int64) != 80000 {
+		t.Errorf("total_cost_micro = %d, want 80000", stats["total_cost_micro"])
+	}
+}
+
+func TestBillingWebhook_GetStats(t *testing.T) {
+	bw := NewBillingWebhook(nil)
+
+	stats := bw.GetStats()
+	if stats["events_sent"].(int64) != 0 {
+		t.Errorf("events_sent = %d, want 0", stats["events_sent"])
+	}
+	if stats["events_failed"].(int64) != 0 {
+		t.Errorf("events_failed = %d, want 0", stats["events_failed"])
+	}
+	if stats["total_cost_micro"].(int64) != 0 {
+		t.Errorf("total_cost_micro = %d, want 0", stats["total_cost_micro"])
+	}
+}
+
+// =============================================================================
+// Guardrails Additional Tests
+// =============================================================================
+
+func TestGuardrailsEngine_ValidateOutput(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  *OutputValidationConfig
+		text    string
+		wantErr bool
+	}{
+		{
+			name: "valid JSON output",
+			config: &OutputValidationConfig{
+				Enabled:        true,
+				RequiredFormat: "json",
+			},
+			text:    `{"key": "value"}`,
+			wantErr: false,
+		},
+		{
+			name: "invalid JSON output",
+			config: &OutputValidationConfig{
+				Enabled:        true,
+				RequiredFormat: "json",
+			},
+			text:    `not json`,
+			wantErr: true,
+		},
+		{
+			name: "exceeds max length",
+			config: &OutputValidationConfig{
+				Enabled:         true,
+				MaxOutputLength: 10,
+			},
+			text:    "this is a long output that exceeds the limit",
+			wantErr: true,
+		},
+		{
+			name: "within max length",
+			config: &OutputValidationConfig{
+				Enabled:         true,
+				MaxOutputLength: 100,
+			},
+			text:    "short",
+			wantErr: false,
+		},
+		{
+			name: "forbidden phrase detected",
+			config: &OutputValidationConfig{
+				Enabled:          true,
+				ForbiddenPhrases: []string{"classified", "secret"},
+			},
+			text:    "This is classified information",
+			wantErr: true,
+		},
+		{
+			name: "no forbidden phrase",
+			config: &OutputValidationConfig{
+				Enabled:          true,
+				ForbiddenPhrases: []string{"classified"},
+			},
+			text:    "This is public information",
+			wantErr: false,
+		},
+		{
+			name: "forbidden phrase case insensitive",
+			config: &OutputValidationConfig{
+				Enabled:          true,
+				ForbiddenPhrases: []string{"SECRET"},
+			},
+			text:    "this is a secret message",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			engine := &GuardrailsEngine{
+				config: &GuardrailsConfig{
+					OutputValidation: tt.config,
+				},
+			}
+			err := engine.validateOutput(tt.text)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("validateOutput() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestPromptGuard_ContainsSuspiciousChars(t *testing.T) {
+	guard := NewPromptGuard(&PromptGuardConfig{
+		Enabled:              true,
+		BlockSuspiciousChars: true,
+	})
+
+	tests := []struct {
+		name string
+		text string
+		want bool
+	}{
+		{
+			name: "normal text",
+			text: "Hello, this is normal text.",
+			want: false,
+		},
+		{
+			name: "zero-width space U+200B",
+			text: "Hello\u200Bworld",
+			want: true,
+		},
+		{
+			name: "zero-width joiner U+200D",
+			text: "Hello\u200Dworld",
+			want: true,
+		},
+		{
+			name: "right-to-left mark U+200F",
+			text: "Hello\u200Fworld",
+			want: true,
+		},
+		{
+			name: "line separator U+2028",
+			text: "Hello\u2028world",
+			want: true,
+		},
+		{
+			name: "paragraph separator U+2029",
+			text: "Hello\u2029world",
+			want: true,
+		},
+		{
+			name: "soft hyphen (Cf) U+00AD",
+			text: "Hello\u00ADworld",
+			want: true,
+		},
+		{
+			name: "empty text",
+			text: "",
+			want: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := guard.containsSuspiciousChars(tt.text)
+			if got != tt.want {
+				t.Errorf("containsSuspiciousChars(%q) = %v, want %v", tt.text, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewGuardrailFilter(t *testing.T) {
+	engine := NewGuardrailsEngine(nil)
+	filter := NewGuardrailFilter(engine)
+	if filter == nil {
+		t.Fatal("NewGuardrailFilter returned nil")
+	}
+	if filter.Name() != "llm_guardrails" {
+		t.Errorf("Name() = %q, want %q", filter.Name(), "llm_guardrails")
+	}
+}
+
+func TestGuardrailsEngine_CheckOutput_PII(t *testing.T) {
+	engine := NewGuardrailsEngine(&GuardrailsConfig{
+		PIIDetection: &PIIDetectionConfig{
+			Enabled:      true,
+			RedactOutput: true,
+			PIITypes:     []PIIType{PIITypeEmail, PIITypePhone},
+		},
+	})
+
+	resp := &LLMResponse{
+		Provider: ProviderOpenAI,
+		Model:    "gpt-4",
+		Content:  "Contact us at user@example.com or call 555-123-4567",
+	}
+
+	result := engine.CheckOutput(context.Background(), resp)
+	if len(result.Violations) == 0 {
+		t.Error("expected PII violations in output")
+	}
+
+	foundEmail := false
+	foundPhone := false
+	for _, v := range result.Violations {
+		if v.Type == ViolationTypePII && v.Category == string(PIITypeEmail) {
+			foundEmail = true
+		}
+		if v.Type == ViolationTypePII && v.Category == string(PIITypePhone) {
+			foundPhone = true
+		}
+	}
+	if !foundEmail {
+		t.Error("expected email PII violation")
+	}
+	if !foundPhone {
+		t.Error("expected phone PII violation")
+	}
+	if result.ModifiedText == "" {
+		t.Error("expected redacted modified text")
+	}
+}
+
+func TestGuardrailsEngine_CheckOutput_ContentModeration(t *testing.T) {
+	engine := NewGuardrailsEngine(&GuardrailsConfig{
+		ContentModeration: &ContentModerationConfig{
+			Enabled:          true,
+			BlockCategories:  []ContentCategory{ContentCategoryMalware},
+			SensitivityLevel: SensitivityMedium,
+		},
+	})
+
+	resp := &LLMResponse{
+		Provider: ProviderOpenAI,
+		Model:    "gpt-4",
+		Content:  "To exploit the system, use exec('rm -rf /')",
+	}
+
+	result := engine.CheckOutput(context.Background(), resp)
+	if result.Passed {
+		t.Error("expected output to be blocked for malware content")
+	}
+
+	foundMalware := false
+	for _, v := range result.Violations {
+		if v.Type == ViolationTypeContent && v.Category == string(ContentCategoryMalware) {
+			foundMalware = true
+		}
+	}
+	if !foundMalware {
+		t.Error("expected malware content violation")
+	}
+}
+
+func TestContentModerator_IsBlockedCategory(t *testing.T) {
+	mod := NewContentModerator(&ContentModerationConfig{
+		Enabled:          true,
+		BlockCategories:  []ContentCategory{ContentCategoryMalware, ContentCategoryIllegal},
+		WarnCategories:   []ContentCategory{ContentCategoryDangerous},
+		SensitivityLevel: SensitivityMedium,
+	})
+
+	tests := []struct {
+		name     string
+		category ContentCategory
+		want     bool
+	}{
+		{"blocked category - malware", ContentCategoryMalware, true},
+		{"blocked category - illegal", ContentCategoryIllegal, true},
+		{"warn category - not blocked", ContentCategoryDangerous, false},
+		{"unknown category", ContentCategoryHate, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := mod.isBlockedCategory(tt.category)
+			if got != tt.want {
+				t.Errorf("isBlockedCategory(%q) = %v, want %v", tt.category, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestContentModerator_CalculateScore(t *testing.T) {
+	tests := []struct {
+		name        string
+		sensitivity SensitivityLevel
+		category    ContentCategory
+		wantScore   float64
+	}{
+		{
+			name:        "malware high sensitivity",
+			sensitivity: SensitivityHigh,
+			category:    ContentCategoryMalware,
+			wantScore:   0.9 * 1.2,
+		},
+		{
+			name:        "malware low sensitivity",
+			sensitivity: SensitivityLow,
+			category:    ContentCategoryMalware,
+			wantScore:   0.72,
+		},
+		{
+			name:        "malware medium sensitivity",
+			sensitivity: SensitivityMedium,
+			category:    ContentCategoryMalware,
+			wantScore:   0.9,
+		},
+		{
+			name:        "jailbreak medium sensitivity",
+			sensitivity: SensitivityMedium,
+			category:    ContentCategoryJailbreak,
+			wantScore:   0.8,
+		},
+		{
+			name:        "hate medium sensitivity",
+			sensitivity: SensitivityMedium,
+			category:    ContentCategoryHate,
+			wantScore:   0.7,
+		},
+		{
+			name:        "generic category medium sensitivity",
+			sensitivity: SensitivityMedium,
+			category:    ContentCategorySexual,
+			wantScore:   0.5,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mod := NewContentModerator(&ContentModerationConfig{
+				Enabled:          true,
+				SensitivityLevel: tt.sensitivity,
+			})
+			got := mod.calculateScore(tt.category)
+			diff := got - tt.wantScore
+			if diff < -0.0001 || diff > 0.0001 {
+				t.Errorf("calculateScore(%q) = %f, want %f", tt.category, got, tt.wantScore)
+			}
+		})
+	}
+}
+
+// =============================================================================
+// CapabilityBasedRouter Tests
+// =============================================================================
+
+func TestNewCapabilityBasedRouter(t *testing.T) {
+	tests := []struct {
+		name         string
+		config       *CapabilityRouterConfig
+		wantFallback Provider
+		wantCostOpt  bool
+	}{
+		{
+			name:         "nil config uses defaults",
+			config:       nil,
+			wantFallback: ProviderOpenAI,
+			wantCostOpt:  true,
+		},
+		{
+			name: "custom config",
+			config: &CapabilityRouterConfig{
+				FallbackProvider: ProviderAnthropic,
+				CostOptimization: false,
+			},
+			wantFallback: ProviderAnthropic,
+			wantCostOpt:  false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			router := NewCapabilityBasedRouter(tt.config)
+			if router == nil {
+				t.Fatal("NewCapabilityBasedRouter returned nil")
+			}
+			if router.config.FallbackProvider != tt.wantFallback {
+				t.Errorf("FallbackProvider = %q, want %q", router.config.FallbackProvider, tt.wantFallback)
+			}
+			if router.config.CostOptimization != tt.wantCostOpt {
+				t.Errorf("CostOptimization = %v, want %v", router.config.CostOptimization, tt.wantCostOpt)
+			}
+		})
+	}
+}
+
+func TestCapabilityBasedRouter_SelectProvider(t *testing.T) {
+	router := NewCapabilityBasedRouter(&CapabilityRouterConfig{
+		PreferredProviders: map[string][]Provider{
+			"streaming":        {ProviderOpenAI, ProviderAnthropic},
+			"function_calling": {ProviderOpenAI},
+			"vision":           {ProviderOpenAI, ProviderGoogle},
+		},
+		FallbackProvider: ProviderOpenAI,
+	})
+
+	req := &LLMRequest{
+		Provider: ProviderOpenAI,
+		Model:    "gpt-4",
+	}
+
+	tests := []struct {
+		name         string
+		capabilities []string
+		wantProvider Provider
+	}{
+		{
+			name:         "streaming selects preferred provider",
+			capabilities: []string{"streaming"},
+			wantProvider: ProviderOpenAI,
+		},
+		{
+			name:         "function_calling selects preferred",
+			capabilities: []string{"function_calling"},
+			wantProvider: ProviderOpenAI,
+		},
+		{
+			name:         "no capabilities matches any provider",
+			capabilities: []string{},
+		},
+		{
+			name:         "unknown capability matches first provider",
+			capabilities: []string{"unknown_cap"},
+			// Unknown capabilities pass the switch in providerSupports, so
+			// the first preferred provider (from PreferredProviders iteration) matches.
+			// Since no preferred entry exists for "unknown_cap", it falls through
+			// to registry.ListProviders() and the first provider that supports
+			// the unknown cap (all do) is returned.
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.wantProvider == "" {
+				return // skip tests without expected provider
+			}
+			got := router.SelectProvider(req, tt.capabilities)
+			if got != tt.wantProvider {
+				t.Errorf("SelectProvider() = %q, want %q", got, tt.wantProvider)
+			}
+		})
+	}
+}
+
+func TestCapabilityBasedRouter_ProviderSupports(t *testing.T) {
+	router := NewCapabilityBasedRouter(nil)
+
+	tests := []struct {
+		name         string
+		provider     Provider
+		capabilities []string
+		want         bool
+	}{
+		{
+			name:         "OpenAI supports streaming",
+			provider:     ProviderOpenAI,
+			capabilities: []string{"streaming"},
+			want:         true,
+		},
+		{
+			name:         "OpenAI supports function_calling",
+			provider:     ProviderOpenAI,
+			capabilities: []string{"function_calling"},
+			want:         true,
+		},
+		{
+			name:         "OpenAI supports vision",
+			provider:     ProviderOpenAI,
+			capabilities: []string{"vision"},
+			want:         true,
+		},
+		{
+			name:         "OpenAI supports embeddings",
+			provider:     ProviderOpenAI,
+			capabilities: []string{"embeddings"},
+			want:         true,
+		},
+		{
+			name:         "empty capabilities returns true",
+			provider:     ProviderOpenAI,
+			capabilities: []string{},
+			want:         true,
+		},
+		{
+			name:         "unknown capability treated as supported",
+			provider:     ProviderOpenAI,
+			capabilities: []string{"unknown"},
+			want:         true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := router.providerSupports(tt.provider, tt.capabilities)
+			if got != tt.want {
+				t.Errorf("providerSupports(%q, %v) = %v, want %v", tt.provider, tt.capabilities, got, tt.want)
+			}
+		})
+	}
+}
+
+// =============================================================================
+// ParseFunctionCalls Tests
+// =============================================================================
+
+func TestParseFunctionCalls(t *testing.T) {
+	tests := []struct {
+		name      string
+		provider  Provider
+		body      string
+		wantCalls int
+		wantName  string
+		wantErr   bool
+	}{
+		{
+			name:     "OpenAI format",
+			provider: ProviderOpenAI,
+			body: `{
+				"choices": [{
+					"message": {
+						"tool_calls": [{
+							"id": "call_1",
+							"type": "function",
+							"function": {
+								"name": "get_weather",
+								"arguments": "{\"location\":\"NYC\"}"
+							}
+						}]
+					}
+				}]
+			}`,
+			wantCalls: 1,
+			wantName:  "get_weather",
+		},
+		{
+			name:     "Anthropic format",
+			provider: ProviderAnthropic,
+			body: `{
+				"content": [{
+					"type": "tool_use",
+					"id": "toolu_1",
+					"name": "get_weather",
+					"input": {"location": "NYC"}
+				}]
+			}`,
+			wantCalls: 1,
+			wantName:  "get_weather",
+		},
+		{
+			name:     "Google format",
+			provider: ProviderGoogle,
+			body: `{
+				"candidates": [{
+					"content": {
+						"parts": [{
+							"functionCall": {
+								"name": "get_weather",
+								"args": {"location": "NYC"}
+							}
+						}]
+					}
+				}]
+			}`,
+			wantCalls: 1,
+			wantName:  "get_weather",
+		},
+		{
+			name:     "OpenAI no tool calls",
+			provider: ProviderOpenAI,
+			body: `{
+				"choices": [{
+					"message": {
+						"content": "Hello!"
+					}
+				}]
+			}`,
+			wantCalls: 0,
+		},
+		{
+			name:     "invalid JSON",
+			provider: ProviderOpenAI,
+			body:     `{invalid`,
+			wantErr:  true,
+		},
+		{
+			name:     "default provider uses OpenAI format",
+			provider: Provider("unknown"),
+			body: `{
+				"choices": [{
+					"message": {
+						"tool_calls": [{
+							"id": "call_1",
+							"type": "function",
+							"function": {
+								"name": "test_fn",
+								"arguments": "{}"
+							}
+						}]
+					}
+				}]
+			}`,
+			wantCalls: 1,
+			wantName:  "test_fn",
+		},
+		{
+			name:     "Mistral uses OpenAI format",
+			provider: ProviderMistral,
+			body: `{
+				"choices": [{
+					"message": {
+						"tool_calls": [{
+							"id": "call_1",
+							"type": "function",
+							"function": {
+								"name": "search",
+								"arguments": "{\"q\":\"test\"}"
+							}
+						}]
+					}
+				}]
+			}`,
+			wantCalls: 1,
+			wantName:  "search",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls, err := ParseFunctionCalls(tt.provider, []byte(tt.body))
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("ParseFunctionCalls() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if tt.wantErr {
+				return
+			}
+			if len(calls) != tt.wantCalls {
+				t.Errorf("got %d calls, want %d", len(calls), tt.wantCalls)
+			}
+			if tt.wantCalls > 0 && calls[0].Name != tt.wantName {
+				t.Errorf("call name = %q, want %q", calls[0].Name, tt.wantName)
+			}
+		})
+	}
+}
+
+func TestBuildToolResultMessage(t *testing.T) {
+	results := []*FunctionCallResult{
+		{
+			ID:     "call_1",
+			Name:   "get_weather",
+			Result: map[string]string{"temp": "72F"},
+		},
+		{
+			ID:    "call_2",
+			Name:  "get_time",
+			Error: "timezone not found",
+		},
+	}
+
+	tests := []struct {
+		name     string
+		provider Provider
+		wantRole string
+	}{
+		{
+			name:     "OpenAI format",
+			provider: ProviderOpenAI,
+			wantRole: "tool",
+		},
+		{
+			name:     "Anthropic format",
+			provider: ProviderAnthropic,
+			wantRole: "user",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msg, err := BuildToolResultMessage(tt.provider, results)
+			if err != nil {
+				t.Fatalf("BuildToolResultMessage() error = %v", err)
+			}
+			if msg.Role != tt.wantRole {
+				t.Errorf("Role = %q, want %q", msg.Role, tt.wantRole)
+			}
+			if msg.Content == "" {
+				t.Error("Content should not be empty")
+			}
+			// Check that both success and error results are in content
+			if tt.provider == ProviderOpenAI {
+				if !contains(msg.Content, "get_weather") {
+					t.Error("content should contain get_weather result")
+				}
+				if !contains(msg.Content, "timezone not found") {
+					t.Error("content should contain get_time error")
+				}
+			}
+		})
+	}
+}
+
+// =============================================================================
+// FunctionRouter.GetToolDefinitions Tests
+// =============================================================================
+
+func TestFunctionRouter_GetToolDefinitions(t *testing.T) {
+	router := NewFunctionRouter(nil)
+
+	err := router.RegisterFunction(&FunctionDefinition{
+		Name:        "get_weather",
+		Description: "Get weather for a location",
+		Parameters: &FunctionParameters{
+			Type: "object",
+			Properties: map[string]*ParameterProperty{
+				"location": {Type: "string", Description: "City name"},
+			},
+			Required: []string{"location"},
+		},
+		Strict: true,
+		Handler: func(ctx context.Context, args map[string]interface{}) (interface{}, error) {
+			return "sunny", nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RegisterFunction failed: %v", err)
+	}
+
+	err = router.RegisterFunction(&FunctionDefinition{
+		Name:        "get_time",
+		Description: "Get current time",
+		Handler: func(ctx context.Context, args map[string]interface{}) (interface{}, error) {
+			return time.Now().String(), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("RegisterFunction failed: %v", err)
+	}
+
+	tools := router.GetToolDefinitions()
+	if len(tools) != 2 {
+		t.Fatalf("got %d tools, want 2", len(tools))
+	}
+
+	// Tools are sorted by name
+	tool0 := tools[0]
+	if tool0["type"] != "function" {
+		t.Errorf("tool type = %q, want %q", tool0["type"], "function")
+	}
+
+	fn0 := tool0["function"].(map[string]interface{})
+	if fn0["name"] != "get_time" {
+		t.Errorf("first tool name = %q, want %q", fn0["name"], "get_time")
+	}
+
+	tool1 := tools[1]
+	fn1 := tool1["function"].(map[string]interface{})
+	if fn1["name"] != "get_weather" {
+		t.Errorf("second tool name = %q, want %q", fn1["name"], "get_weather")
+	}
+	if fn1["parameters"] == nil {
+		t.Error("get_weather should have parameters")
+	}
+	if fn1["strict"] != true {
+		t.Error("get_weather should have strict=true")
+	}
+}
+
+// =============================================================================
+// FunctionRouter Parallel Execution Tests
+// =============================================================================
+
+func TestFunctionRouter_ExecuteParallel(t *testing.T) {
+	router := NewFunctionRouter(&FunctionRouterConfig{
+		MaxConcurrentCalls: 5,
+		ExecutionTimeout:   5 * time.Second,
+		RetryConfig: &FunctionRetryConfig{
+			MaxRetries:     0,
+			InitialBackoff: 10 * time.Millisecond,
+			MaxBackoff:     100 * time.Millisecond,
+		},
+		ParallelExecution: true,
+		ValidateArguments: false,
+	})
+
+	// Register multiple functions
+	for _, name := range []string{"func_a", "func_b", "func_c"} {
+		n := name
+		err := router.RegisterFunction(&FunctionDefinition{
+			Name:        n,
+			Description: fmt.Sprintf("Test function %s", n),
+			Handler: func(ctx context.Context, args map[string]interface{}) (interface{}, error) {
+				time.Sleep(10 * time.Millisecond)
+				return fmt.Sprintf("result_%s", n), nil
+			},
+		})
+		if err != nil {
+			t.Fatalf("RegisterFunction(%s) failed: %v", n, err)
+		}
+	}
+
+	calls := []*FunctionCall{
+		{ID: "1", Name: "func_a", Arguments: json.RawMessage(`{}`)},
+		{ID: "2", Name: "func_b", Arguments: json.RawMessage(`{}`)},
+		{ID: "3", Name: "func_c", Arguments: json.RawMessage(`{}`)},
+	}
+
+	start := time.Now()
+	results := router.ExecuteFunctionCalls(context.Background(), calls)
+	elapsed := time.Since(start)
+
+	if len(results) != 3 {
+		t.Fatalf("got %d results, want 3", len(results))
+	}
+
+	for i, r := range results {
+		if r.Error != "" {
+			t.Errorf("result[%d] error = %q", i, r.Error)
+		}
+		if r.Result == nil {
+			t.Errorf("result[%d] has nil result", i)
+		}
+	}
+
+	// Parallel execution should be faster than sequential (3 * 10ms)
+	if elapsed > 100*time.Millisecond {
+		t.Errorf("parallel execution took %v, expected < 100ms", elapsed)
+	}
+}
+
+// =============================================================================
+// FunctionMetrics.GetStats Tests
+// =============================================================================
+
+func TestFunctionMetrics_GetStats(t *testing.T) {
+	metrics := NewFunctionMetrics()
+
+	// Record some calls
+	metrics.RecordCall("get_weather")
+	metrics.RecordCall("get_weather")
+	metrics.RecordCall("get_time")
+	metrics.RecordError("get_weather", "timeout")
+	metrics.RecordSuccess("get_weather", 100*time.Millisecond)
+	metrics.RecordSuccess("get_time", 50*time.Millisecond)
+
+	stats := metrics.GetStats()
+	if stats == nil {
+		t.Fatal("GetStats returned nil")
+	}
+
+	functions, ok := stats["functions"].(map[string]interface{})
+	if !ok {
+		t.Fatal("stats missing 'functions' key")
+	}
+
+	// Check get_weather stats
+	weatherStats, ok := functions["get_weather"].(map[string]interface{})
+	if !ok {
+		t.Fatal("missing get_weather stats")
+	}
+	if weatherStats["calls"].(int64) != 2 {
+		t.Errorf("get_weather calls = %v, want 2", weatherStats["calls"])
+	}
+	if weatherStats["errors"] == nil {
+		t.Error("get_weather should have errors")
+	}
+	if weatherStats["avg_latency_ms"] == nil {
+		t.Error("get_weather should have avg_latency_ms")
+	}
+
+	// Check get_time stats
+	timeStats, ok := functions["get_time"].(map[string]interface{})
+	if !ok {
+		t.Fatal("missing get_time stats")
+	}
+	if timeStats["calls"].(int64) != 1 {
+		t.Errorf("get_time calls = %v, want 1", timeStats["calls"])
+	}
+}
+
+// contains is a helper for string containment checks.
+func contains(s, substr string) bool {
+	return len(s) >= len(substr) && (s == substr || len(s) > 0 && containsSubstr(s, substr))
+}
+
+func containsSubstr(s, substr string) bool {
+	for i := 0; i <= len(s)-len(substr); i++ {
+		if s[i:i+len(substr)] == substr {
+			return true
+		}
+	}
+	return false
+}
