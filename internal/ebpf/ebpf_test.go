@@ -5,6 +5,7 @@ import (
 	"net"
 	"runtime"
 	"testing"
+	"time"
 )
 
 func TestNewAccelerator(t *testing.T) {
@@ -771,6 +772,324 @@ func BenchmarkMaglevHash_Lookup(b *testing.B) {
 
 	for i := 0; i < b.N; i++ {
 		maglev.Lookup(uint64(i))
+	}
+}
+
+// --- XDPFastPath tests ---
+
+func TestXDPFastPathProcessPacket(t *testing.T) {
+	acc, _ := NewAccelerator(nil)
+	localIPs := []net.IP{net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.2")}
+
+	tests := []struct {
+		name           string
+		sameNodeBypass bool
+		srcIP, dstIP   net.IP
+		srcPort        uint16
+		dstPort        uint16
+		protocol       uint8
+		wantAction     XDPAction
+		wantHandled    bool
+	}{
+		{
+			name:  "health check on correct port",
+			srcIP: net.ParseIP("192.168.1.1"), dstIP: net.ParseIP("10.0.0.1"),
+			srcPort: 12345, dstPort: 15021, protocol: 6,
+			sameNodeBypass: true, wantAction: XDPTX, wantHandled: true,
+		},
+		{
+			name:  "health check on wrong port",
+			srcIP: net.ParseIP("192.168.1.1"), dstIP: net.ParseIP("10.0.0.1"),
+			srcPort: 12345, dstPort: 8080, protocol: 6,
+			sameNodeBypass: true, wantAction: XDPPass, wantHandled: false,
+		},
+		{
+			name:  "non-TCP on health check port",
+			srcIP: net.ParseIP("192.168.1.1"), dstIP: net.ParseIP("10.0.0.1"),
+			srcPort: 12345, dstPort: 15021, protocol: 17,
+			sameNodeBypass: true, wantAction: XDPPass, wantHandled: false,
+		},
+		{
+			name:  "same-node traffic",
+			srcIP: net.ParseIP("10.0.0.1"), dstIP: net.ParseIP("10.0.0.2"),
+			srcPort: 12345, dstPort: 8080, protocol: 6,
+			sameNodeBypass: true, wantAction: XDPRedirect, wantHandled: true,
+		},
+		{
+			name:  "external traffic",
+			srcIP: net.ParseIP("192.168.1.1"), dstIP: net.ParseIP("192.168.2.2"),
+			srcPort: 12345, dstPort: 8080, protocol: 6,
+			sameNodeBypass: true, wantAction: XDPPass, wantHandled: false,
+		},
+		{
+			name:  "same-node bypass disabled",
+			srcIP: net.ParseIP("10.0.0.1"), dstIP: net.ParseIP("10.0.0.2"),
+			srcPort: 12345, dstPort: 8080, protocol: 6,
+			sameNodeBypass: false, wantAction: XDPPass, wantHandled: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &XDPFastPathConfig{
+				Enabled:              true,
+				HealthCheckPort:      15021,
+				HealthCheckPath:      "/healthz/ready",
+				ResponseBody:         []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"),
+				EnableSameNodeBypass: tt.sameNodeBypass,
+				LocalAddresses:       localIPs,
+			}
+			fp := NewXDPFastPath(cfg, acc)
+			action, handled := fp.ProcessPacket(tt.srcIP, tt.dstIP, tt.srcPort, tt.dstPort, tt.protocol, nil)
+			if action != tt.wantAction {
+				t.Errorf("action = %d, want %d", action, tt.wantAction)
+			}
+			if handled != tt.wantHandled {
+				t.Errorf("handled = %v, want %v", handled, tt.wantHandled)
+			}
+		})
+	}
+}
+
+func TestXDPFastPathAddRemoveLocalAddress(t *testing.T) {
+	acc, _ := NewAccelerator(nil)
+	cfg := &XDPFastPathConfig{
+		Enabled:              true,
+		HealthCheckPort:      15021,
+		ResponseBody:         []byte("OK"),
+		EnableSameNodeBypass: true,
+		LocalAddresses:       []net.IP{net.ParseIP("10.0.0.1")},
+	}
+	fp := NewXDPFastPath(cfg, acc)
+
+	// Add new local IP and verify same-node bypass works
+	fp.AddLocalAddress(net.ParseIP("10.0.0.3"))
+	action, handled := fp.ProcessPacket(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.3"), 1000, 8080, 6, nil)
+	if action != XDPRedirect || !handled {
+		t.Errorf("expected XDPRedirect/true after add, got %d/%v", action, handled)
+	}
+
+	// Remove IP and verify bypass no longer works
+	fp.RemoveLocalAddress(net.ParseIP("10.0.0.3"))
+	action, handled = fp.ProcessPacket(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.3"), 1000, 8080, 6, nil)
+	if action != XDPPass || handled {
+		t.Errorf("expected XDPPass/false after remove, got %d/%v", action, handled)
+	}
+}
+
+func TestXDPFastPathStats(t *testing.T) {
+	acc, _ := NewAccelerator(nil)
+	cfg := &XDPFastPathConfig{
+		Enabled:              true,
+		HealthCheckPort:      15021,
+		ResponseBody:         []byte("OK"),
+		EnableSameNodeBypass: true,
+		LocalAddresses:       []net.IP{net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.2")},
+	}
+	fp := NewXDPFastPath(cfg, acc)
+
+	// Health check packet
+	fp.ProcessPacket(net.ParseIP("192.168.1.1"), net.ParseIP("10.0.0.1"), 1000, 15021, 6, nil)
+	// Same-node bypass
+	fp.ProcessPacket(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.2"), 1000, 8080, 6, nil)
+	// Normal pass-through
+	fp.ProcessPacket(net.ParseIP("192.168.1.1"), net.ParseIP("192.168.2.2"), 1000, 8080, 6, nil)
+
+	stats := fp.GetStats()
+	if stats["health_checks_fast_path"] != 1 {
+		t.Errorf("health_checks_fast_path = %d, want 1", stats["health_checks_fast_path"])
+	}
+	if stats["same_node_bypasses"] != 1 {
+		t.Errorf("same_node_bypasses = %d, want 1", stats["same_node_bypasses"])
+	}
+	if stats["packets_inspected"] != 3 {
+		t.Errorf("packets_inspected = %d, want 3", stats["packets_inspected"])
+	}
+	if stats["packets_fast_pathed"] != 2 {
+		t.Errorf("packets_fast_pathed = %d, want 2", stats["packets_fast_pathed"])
+	}
+}
+
+// --- KernelConnectionTracker tests ---
+
+func TestKernelConnectionTrackerNewConnection(t *testing.T) {
+	acc, _ := NewAccelerator(nil)
+	kct := NewKernelConnectionTracker(acc)
+
+	conn := kct.TrackNewConnection(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.2"), 5000, 8080, 6)
+
+	if conn.SrcIP.String() != "10.0.0.1" {
+		t.Errorf("SrcIP = %s, want 10.0.0.1", conn.SrcIP)
+	}
+	if conn.DstIP.String() != "10.0.0.2" {
+		t.Errorf("DstIP = %s, want 10.0.0.2", conn.DstIP)
+	}
+	if conn.SrcPort != 5000 || conn.DstPort != 8080 {
+		t.Errorf("ports = %d/%d, want 5000/8080", conn.SrcPort, conn.DstPort)
+	}
+	if conn.State != ConnStateNew {
+		t.Errorf("State = %d, want ConnStateNew(%d)", conn.State, ConnStateNew)
+	}
+
+	stats := kct.GetStats()
+	if stats["active_connections"] != 1 {
+		t.Errorf("active_connections = %d, want 1", stats["active_connections"])
+	}
+	if stats["total_connections"] != 1 {
+		t.Errorf("total_connections = %d, want 1", stats["total_connections"])
+	}
+}
+
+func TestKernelConnectionTrackerUpdateConnection(t *testing.T) {
+	acc, _ := NewAccelerator(nil)
+	kct := NewKernelConnectionTracker(acc)
+
+	srcIP := net.ParseIP("10.0.0.1")
+	dstIP := net.ParseIP("10.0.0.2")
+	kct.TrackNewConnection(srcIP, dstIP, 5000, 8080, 6)
+
+	// Update to established with bytes
+	kct.UpdateConnection(srcIP, dstIP, 5000, 8080, ConnStateEstablished, 100, 200)
+
+	conn, ok := kct.GetConnection(srcIP, dstIP, 5000, 8080)
+	if !ok {
+		t.Fatal("connection not found")
+	}
+	if conn.BytesSent.Load() != 100 {
+		t.Errorf("BytesSent = %d, want 100", conn.BytesSent.Load())
+	}
+	if conn.BytesRecv.Load() != 200 {
+		t.Errorf("BytesRecv = %d, want 200", conn.BytesRecv.Load())
+	}
+
+	// Close connection
+	kct.UpdateConnection(srcIP, dstIP, 5000, 8080, ConnStateClosed, 0, 0)
+	stats := kct.GetStats()
+	if stats["active_connections"] != 0 {
+		t.Errorf("active_connections = %d, want 0 after close", stats["active_connections"])
+	}
+}
+
+func TestKernelConnectionTrackerRetransmitAndRTT(t *testing.T) {
+	acc, _ := NewAccelerator(nil)
+	kct := NewKernelConnectionTracker(acc)
+
+	srcIP := net.ParseIP("10.0.0.1")
+	dstIP := net.ParseIP("10.0.0.2")
+	kct.TrackNewConnection(srcIP, dstIP, 5000, 8080, 6)
+
+	kct.RecordRetransmit(srcIP, dstIP, 5000, 8080)
+	conn, _ := kct.GetConnection(srcIP, dstIP, 5000, 8080)
+	if conn.Retransmits.Load() != 1 {
+		t.Errorf("Retransmits = %d, want 1", conn.Retransmits.Load())
+	}
+
+	kct.UpdateRTT(srcIP, dstIP, 5000, 8080, 5000)
+	if conn.RTTNs.Load() != 5000 {
+		t.Errorf("RTTNs = %d, want 5000", conn.RTTNs.Load())
+	}
+
+	// RecordRetransmit on nonexistent connection should not panic
+	kct.RecordRetransmit(net.ParseIP("1.2.3.4"), net.ParseIP("5.6.7.8"), 9999, 9999)
+}
+
+func TestKernelConnectionTrackerGetActiveConnections(t *testing.T) {
+	acc, _ := NewAccelerator(nil)
+	kct := NewKernelConnectionTracker(acc)
+
+	kct.TrackNewConnection(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.2"), 5000, 8080, 6)
+	kct.TrackNewConnection(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.3"), 5001, 8080, 6)
+	kct.TrackNewConnection(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.4"), 5002, 8080, 6)
+
+	// Close one
+	kct.UpdateConnection(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.3"), 5001, 8080, ConnStateClosed, 0, 0)
+
+	active := kct.GetActiveConnections()
+	if len(active) != 2 {
+		t.Errorf("GetActiveConnections returned %d, want 2", len(active))
+	}
+}
+
+func TestKernelConnectionTrackerCleanupStale(t *testing.T) {
+	acc, _ := NewAccelerator(nil)
+	kct := NewKernelConnectionTracker(acc)
+
+	kct.TrackNewConnection(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.2"), 5000, 8080, 6)
+	kct.TrackNewConnection(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.3"), 5001, 8080, 6)
+
+	// Sleep briefly so connections become stale with a tiny maxAge
+	time.Sleep(10 * time.Millisecond)
+
+	removed := kct.CleanupStale(1 * time.Millisecond)
+	if removed != 2 {
+		t.Errorf("removed = %d, want 2", removed)
+	}
+
+	stats := kct.GetStats()
+	if stats["active_connections"] != 0 {
+		t.Errorf("active_connections = %d, want 0 after cleanup", stats["active_connections"])
+	}
+}
+
+// --- PerformanceMetricsPipeline tests ---
+
+func TestPerformanceMetricsPipelineCapture(t *testing.T) {
+	acc, _ := NewAccelerator(nil)
+	fpCfg := &XDPFastPathConfig{
+		Enabled:              true,
+		HealthCheckPort:      15021,
+		ResponseBody:         []byte("OK"),
+		EnableSameNodeBypass: true,
+		LocalAddresses:       []net.IP{net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.2")},
+	}
+	fp := NewXDPFastPath(fpCfg, acc)
+	ct := NewKernelConnectionTracker(acc)
+
+	// Generate some activity
+	fp.ProcessPacket(net.ParseIP("192.168.1.1"), net.ParseIP("10.0.0.1"), 1000, 15021, 6, nil)
+	fp.ProcessPacket(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.2"), 1000, 8080, 6, nil)
+	ct.TrackNewConnection(net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.2"), 5000, 8080, 6)
+
+	pipeline := NewPerformanceMetricsPipeline(acc, fp, ct)
+	snapshot := pipeline.Capture()
+
+	if snapshot.ActiveConnections != 1 {
+		t.Errorf("ActiveConnections = %d, want 1", snapshot.ActiveConnections)
+	}
+	if snapshot.FastPathHits != 1 {
+		t.Errorf("FastPathHits = %d, want 1", snapshot.FastPathHits)
+	}
+	if snapshot.SameNodeBypasses != 1 {
+		t.Errorf("SameNodeBypasses = %d, want 1", snapshot.SameNodeBypasses)
+	}
+	// CPUSavingsPct is > 0 only when accelerator has processed packets;
+	// on non-Linux with nil config, PacketsProcessed is 0 so savings stays 0.
+	if snapshot.Timestamp.IsZero() {
+		t.Error("Timestamp should be set")
+	}
+}
+
+func TestPerformanceMetricsPipelineGetSnapshots(t *testing.T) {
+	acc, _ := NewAccelerator(nil)
+	fp := NewXDPFastPath(nil, acc)
+	ct := NewKernelConnectionTracker(acc)
+	pipeline := NewPerformanceMetricsPipeline(acc, fp, ct)
+
+	before := time.Now().Add(-time.Second)
+	pipeline.Capture()
+	pipeline.Capture()
+
+	// Recent time should return all snapshots
+	snaps := pipeline.GetSnapshots(before)
+	if len(snaps) != 2 {
+		t.Errorf("GetSnapshots(recent) = %d, want 2", len(snaps))
+	}
+
+	// Future time should return none
+	future := time.Now().Add(time.Hour)
+	snaps = pipeline.GetSnapshots(future)
+	if len(snaps) != 0 {
+		t.Errorf("GetSnapshots(future) = %d, want 0", len(snaps))
 	}
 }
 
