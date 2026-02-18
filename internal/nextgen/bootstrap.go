@@ -1,6 +1,3 @@
-// Package nextgen provides initialization and management of next-generation
-// Lattice components including edge computing, gRPC-Web, protocol detection,
-// GitOps, and GraphQL gateway.
 package nextgen
 
 import (
