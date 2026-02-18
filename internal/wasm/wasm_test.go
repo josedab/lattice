@@ -3,11 +3,13 @@ package wasm
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -3393,5 +3395,775 @@ func TestPluginLanguageAndCategory(t *testing.T) {
 	}
 	if CategoryCustom != "custom" {
 		t.Error("unexpected CategoryCustom")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// SandboxedPlugin tests
+// ---------------------------------------------------------------------------
+
+func TestDefaultSandboxConfig(t *testing.T) {
+	cfg := DefaultSandboxConfig()
+	if cfg == nil {
+		t.Fatal("DefaultSandboxConfig returned nil")
+	}
+	if cfg.MaxMemoryBytes != 64*1024*1024 {
+		t.Errorf("MaxMemoryBytes = %d, want %d", cfg.MaxMemoryBytes, 64*1024*1024)
+	}
+	if cfg.MaxCPUTimeMs != 100 {
+		t.Errorf("MaxCPUTimeMs = %d, want 100", cfg.MaxCPUTimeMs)
+	}
+	if cfg.MaxExecutionTimeMs != 500 {
+		t.Errorf("MaxExecutionTimeMs = %d, want 500", cfg.MaxExecutionTimeMs)
+	}
+	if cfg.MaxFuelUnits != 1_000_000 {
+		t.Errorf("MaxFuelUnits = %d, want 1000000", cfg.MaxFuelUnits)
+	}
+	if cfg.AllowNetworkAccess {
+		t.Error("AllowNetworkAccess should be false by default")
+	}
+	if cfg.AllowFileSystemAccess {
+		t.Error("AllowFileSystemAccess should be false by default")
+	}
+	if cfg.MaxInstances != 10 {
+		t.Errorf("MaxInstances = %d, want 10", cfg.MaxInstances)
+	}
+	if len(cfg.AllowedHostFunctions) != 7 {
+		t.Errorf("AllowedHostFunctions len = %d, want 7", len(cfg.AllowedHostFunctions))
+	}
+}
+
+func TestNewSandboxedPlugin(t *testing.T) {
+	tests := []struct {
+		name     string
+		manifest *PluginManifest
+		sandbox  *SandboxConfig
+		wantErr  string
+	}{
+		{
+			name:     "nil manifest returns error",
+			manifest: nil,
+			sandbox:  DefaultSandboxConfig(),
+			wantErr:  "manifest is required",
+		},
+		{
+			name: "nil sandbox uses defaults",
+			manifest: &PluginManifest{
+				Name:         "test-plugin",
+				Version:      "1.0.0",
+				Capabilities: []PluginCapability{CapabilityReadHeaders},
+			},
+			sandbox: nil,
+		},
+		{
+			name: "valid manifest and sandbox",
+			manifest: &PluginManifest{
+				Name:         "test-plugin",
+				Version:      "1.0.0",
+				Capabilities: []PluginCapability{CapabilityReadHeaders, CapabilityWriteHeaders},
+			},
+			sandbox: DefaultSandboxConfig(),
+		},
+		{
+			name: "network access denied",
+			manifest: &PluginManifest{
+				Name:         "net-plugin",
+				Version:      "1.0.0",
+				Capabilities: []PluginCapability{CapabilityNetworkAccess},
+			},
+			sandbox: &SandboxConfig{
+				AllowNetworkAccess: false,
+				MaxInstances:       5,
+			},
+			wantErr: "capability validation failed",
+		},
+		{
+			name: "network access allowed",
+			manifest: &PluginManifest{
+				Name:         "net-plugin",
+				Version:      "1.0.0",
+				Capabilities: []PluginCapability{CapabilityNetworkAccess},
+			},
+			sandbox: &SandboxConfig{
+				AllowNetworkAccess: true,
+				MaxInstances:       5,
+			},
+		},
+		{
+			name: "unknown capability",
+			manifest: &PluginManifest{
+				Name:         "bad-plugin",
+				Version:      "1.0.0",
+				Capabilities: []PluginCapability{"teleportation"},
+			},
+			sandbox: DefaultSandboxConfig(),
+			wantErr: "capability validation failed",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sp, err := NewSandboxedPlugin(tt.manifest, tt.sandbox)
+			if tt.wantErr != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tt.wantErr)
+				}
+				if !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("error = %q, want containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if sp == nil {
+				t.Fatal("expected non-nil SandboxedPlugin")
+			}
+		})
+	}
+}
+
+func TestValidateCapabilities(t *testing.T) {
+	tests := []struct {
+		name    string
+		caps    []PluginCapability
+		sandbox *SandboxConfig
+		wantErr bool
+	}{
+		{
+			name:    "read_headers allowed",
+			caps:    []PluginCapability{CapabilityReadHeaders},
+			sandbox: DefaultSandboxConfig(),
+		},
+		{
+			name:    "write_headers allowed",
+			caps:    []PluginCapability{CapabilityWriteHeaders},
+			sandbox: DefaultSandboxConfig(),
+		},
+		{
+			name:    "read_body allowed",
+			caps:    []PluginCapability{CapabilityReadBody},
+			sandbox: DefaultSandboxConfig(),
+		},
+		{
+			name:    "write_body allowed",
+			caps:    []PluginCapability{CapabilityWriteBody},
+			sandbox: DefaultSandboxConfig(),
+		},
+		{
+			name:    "shared_state allowed",
+			caps:    []PluginCapability{CapabilitySharedState},
+			sandbox: DefaultSandboxConfig(),
+		},
+		{
+			name:    "metrics allowed",
+			caps:    []PluginCapability{CapabilityMetrics},
+			sandbox: DefaultSandboxConfig(),
+		},
+		{
+			name:    "logging allowed",
+			caps:    []PluginCapability{CapabilityLogging},
+			sandbox: DefaultSandboxConfig(),
+		},
+		{
+			name:    "network_access denied by default",
+			caps:    []PluginCapability{CapabilityNetworkAccess},
+			sandbox: DefaultSandboxConfig(),
+			wantErr: true,
+		},
+		{
+			name: "network_access allowed when configured",
+			caps: []PluginCapability{CapabilityNetworkAccess},
+			sandbox: &SandboxConfig{
+				AllowNetworkAccess: true,
+				MaxInstances:       5,
+			},
+		},
+		{
+			name:    "unknown capability rejected",
+			caps:    []PluginCapability{"fly"},
+			sandbox: DefaultSandboxConfig(),
+			wantErr: true,
+		},
+		{
+			name:    "empty capabilities allowed",
+			caps:    []PluginCapability{},
+			sandbox: DefaultSandboxConfig(),
+		},
+		{
+			name:    "multiple valid capabilities",
+			caps:    []PluginCapability{CapabilityReadHeaders, CapabilityWriteHeaders, CapabilityLogging, CapabilityMetrics},
+			sandbox: DefaultSandboxConfig(),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateCapabilities(tt.caps, tt.sandbox)
+			if tt.wantErr && err == nil {
+				t.Error("expected error, got nil")
+			}
+			if !tt.wantErr && err != nil {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestSandboxedPlugin_Execute(t *testing.T) {
+	manifest := &PluginManifest{
+		Name:         "exec-plugin",
+		Version:      "1.0.0",
+		Capabilities: []PluginCapability{CapabilityReadHeaders},
+	}
+	sandbox := &SandboxConfig{
+		MaxExecutionTimeMs: 1000,
+		MaxInstances:       2,
+	}
+
+	sp, err := NewSandboxedPlugin(manifest, sandbox)
+	if err != nil {
+		t.Fatalf("NewSandboxedPlugin: %v", err)
+	}
+
+	t.Run("normal execution", func(t *testing.T) {
+		data := map[string]string{"key": "value", "foo": "bar"}
+		result, err := sp.Execute(context.Background(), "on_request", data)
+		if err != nil {
+			t.Fatalf("Execute: %v", err)
+		}
+		if result["key"] != "value" {
+			t.Errorf("result[key] = %q, want %q", result["key"], "value")
+		}
+		if result["foo"] != "bar" {
+			t.Errorf("result[foo] = %q, want %q", result["foo"], "bar")
+		}
+		if result["plugin"] != "exec-plugin" {
+			t.Errorf("result[plugin] = %q, want %q", result["plugin"], "exec-plugin")
+		}
+		if result["phase"] != "on_request" {
+			t.Errorf("result[phase] = %q, want %q", result["phase"], "on_request")
+		}
+	})
+
+	t.Run("cancelled context before acquiring slot", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel() // cancel immediately
+		_, err := sp.Execute(ctx, "on_request", nil)
+		if err == nil {
+			t.Fatal("expected error from cancelled context")
+		}
+	})
+}
+
+func TestSandboxedPlugin_Execute_MaxInstances(t *testing.T) {
+	manifest := &PluginManifest{
+		Name:         "pool-plugin",
+		Version:      "1.0.0",
+		Capabilities: []PluginCapability{CapabilityReadHeaders},
+	}
+	sandbox := &SandboxConfig{
+		MaxExecutionTimeMs: 2000,
+		MaxInstances:       2,
+	}
+
+	sp, err := NewSandboxedPlugin(manifest, sandbox)
+	if err != nil {
+		t.Fatalf("NewSandboxedPlugin: %v", err)
+	}
+
+	// Run concurrent executions; all should succeed with MaxInstances=2
+	var wg sync.WaitGroup
+	errs := make(chan error, 4)
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			data := map[string]string{"i": fmt.Sprintf("%d", i)}
+			_, err := sp.Execute(context.Background(), "on_request", data)
+			if err != nil {
+				errs <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Errorf("concurrent Execute error: %v", err)
+	}
+}
+
+func TestSandboxedPlugin_GetStats(t *testing.T) {
+	manifest := &PluginManifest{
+		Name:         "stats-plugin",
+		Version:      "1.0.0",
+		Capabilities: []PluginCapability{CapabilityReadHeaders},
+	}
+	sp, err := NewSandboxedPlugin(manifest, DefaultSandboxConfig())
+	if err != nil {
+		t.Fatalf("NewSandboxedPlugin: %v", err)
+	}
+
+	// Execute a few times
+	for i := 0; i < 3; i++ {
+		_, _ = sp.Execute(context.Background(), "on_request", map[string]string{"k": "v"})
+	}
+
+	stats := sp.GetStats()
+	if stats["invocations"] != 3 {
+		t.Errorf("invocations = %d, want 3", stats["invocations"])
+	}
+	if stats["errors"] != 0 {
+		t.Errorf("errors = %d, want 0", stats["errors"])
+	}
+	if stats["timeout_errors"] != 0 {
+		t.Errorf("timeout_errors = %d, want 0", stats["timeout_errors"])
+	}
+	if stats["avg_duration_ns"] <= 0 {
+		t.Error("avg_duration_ns should be > 0 after executions")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// OCIDistribution tests
+// ---------------------------------------------------------------------------
+
+func TestNewOCIDistribution(t *testing.T) {
+	t.Run("nil config uses defaults", func(t *testing.T) {
+		reg := NewRegistry(nil)
+		oci := NewOCIDistribution(nil, reg)
+		if oci == nil {
+			t.Fatal("expected non-nil OCIDistribution")
+		}
+	})
+
+	t.Run("custom config", func(t *testing.T) {
+		reg := NewRegistry(nil)
+		cfg := &OCIConfig{
+			RegistryURL:     "oci://custom.io",
+			Namespace:       "custom-ns",
+			SigningEnabled:  false,
+			ScanningEnabled: false,
+		}
+		oci := NewOCIDistribution(cfg, reg)
+		if oci == nil {
+			t.Fatal("expected non-nil OCIDistribution")
+		}
+	})
+}
+
+func TestOCIDistribution_Push(t *testing.T) {
+	tests := []struct {
+		name     string
+		manifest *PluginManifest
+		data     []byte
+		signing  bool
+		scanning bool
+		wantErr  string
+	}{
+		{
+			name:     "nil manifest",
+			manifest: nil,
+			data:     []byte("wasm-data"),
+			wantErr:  "manifest and wasm data are required",
+		},
+		{
+			name: "empty data",
+			manifest: &PluginManifest{
+				Name:    "test-plugin",
+				Version: "1.0.0",
+			},
+			data:    []byte{},
+			wantErr: "manifest and wasm data are required",
+		},
+		{
+			name: "successful push with signing and scanning",
+			manifest: &PluginManifest{
+				Name:    "my-plugin",
+				Version: "1.0.0",
+				Author:  "tester",
+			},
+			data:     []byte("valid-wasm-binary"),
+			signing:  true,
+			scanning: true,
+		},
+		{
+			name: "push without signing or scanning",
+			manifest: &PluginManifest{
+				Name:    "plain-plugin",
+				Version: "0.1.0",
+				Author:  "dev",
+			},
+			data:     []byte("wasm-binary"),
+			signing:  false,
+			scanning: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			reg := NewRegistry(&RegistryConfig{
+				DefaultRegistry: "oci://test.io",
+				AllowUnverified: true,
+				CacheTTL:        time.Hour,
+			})
+			oci := NewOCIDistribution(&OCIConfig{
+				RegistryURL:     "oci://test.io",
+				Namespace:       "plugins",
+				SigningEnabled:  tt.signing,
+				ScanningEnabled: tt.scanning,
+			}, reg)
+
+			artifact, err := oci.Push(tt.manifest, tt.data)
+			if tt.wantErr != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tt.wantErr)
+				}
+				if !strings.Contains(err.Error(), tt.wantErr) {
+					t.Errorf("error = %q, want containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if artifact == nil {
+				t.Fatal("expected non-nil artifact")
+			}
+			if !strings.HasPrefix(artifact.Digest, "sha256:") {
+				t.Errorf("digest = %q, want sha256: prefix", artifact.Digest)
+			}
+			if artifact.Size != int64(len(tt.data)) {
+				t.Errorf("size = %d, want %d", artifact.Size, len(tt.data))
+			}
+			if artifact.Signed != tt.signing {
+				t.Errorf("signed = %v, want %v", artifact.Signed, tt.signing)
+			}
+			if artifact.Scanned != tt.scanning {
+				t.Errorf("scanned = %v, want %v", artifact.Scanned, tt.scanning)
+			}
+			if tt.scanning && artifact.ScanResult == nil {
+				t.Error("expected non-nil ScanResult when scanning enabled")
+			}
+			if !strings.Contains(artifact.Reference, tt.manifest.Name) {
+				t.Errorf("reference = %q, want to contain %q", artifact.Reference, tt.manifest.Name)
+			}
+		})
+	}
+}
+
+func TestOCIDistribution_Pull(t *testing.T) {
+	reg := NewRegistry(&RegistryConfig{
+		DefaultRegistry: "oci://test.io",
+		AllowUnverified: true,
+		CacheTTL:        time.Hour,
+	})
+	oci := NewOCIDistribution(&OCIConfig{
+		RegistryURL:     "oci://test.io",
+		Namespace:       "plugins",
+		SigningEnabled:  true,
+		ScanningEnabled: false,
+	}, reg)
+
+	manifest := &PluginManifest{
+		Name:    "pull-plugin",
+		Version: "2.0.0",
+		Author:  "tester",
+	}
+	wasmData := []byte("pull-test-wasm-binary")
+
+	_, err := oci.Push(manifest, wasmData)
+	if err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+
+	t.Run("pull existing artifact", func(t *testing.T) {
+		artifact, data, err := oci.Pull("pull-plugin", "2.0.0")
+		if err != nil {
+			t.Fatalf("Pull: %v", err)
+		}
+		if artifact == nil {
+			t.Fatal("expected non-nil artifact")
+		}
+		if data == nil {
+			t.Fatal("expected non-nil data")
+		}
+		if artifact.Signed != true {
+			t.Error("expected artifact to be signed")
+		}
+	})
+
+	t.Run("pull non-existent artifact", func(t *testing.T) {
+		_, _, err := oci.Pull("no-such-plugin", "9.9.9")
+		if err == nil {
+			t.Fatal("expected error for non-existent plugin")
+		}
+	})
+}
+
+func TestOCIDistribution_Scan(t *testing.T) {
+	reg := NewRegistry(nil)
+	oci := NewOCIDistribution(&OCIConfig{
+		RegistryURL:     "oci://test.io",
+		Namespace:       "plugins",
+		ScanningEnabled: true,
+	}, reg)
+
+	t.Run("small data is clean", func(t *testing.T) {
+		result := oci.scan([]byte("small-data"))
+		if !result.Scanned {
+			t.Error("expected Scanned=true")
+		}
+		if !result.Clean {
+			t.Error("expected Clean=true for small data")
+		}
+		if len(result.Warnings) != 0 {
+			t.Errorf("expected 0 warnings, got %d", len(result.Warnings))
+		}
+	})
+
+	t.Run("large data produces warning", func(t *testing.T) {
+		// Create data > 100MB
+		largeData := make([]byte, 101*1024*1024)
+		result := oci.scan(largeData)
+		if !result.Scanned {
+			t.Error("expected Scanned=true")
+		}
+		if len(result.Warnings) == 0 {
+			t.Error("expected warning for data exceeding 100MB")
+		}
+	})
+}
+
+func TestOCIDistribution_GetStats(t *testing.T) {
+	reg := NewRegistry(&RegistryConfig{
+		DefaultRegistry: "oci://test.io",
+		AllowUnverified: true,
+		CacheTTL:        time.Hour,
+	})
+	oci := NewOCIDistribution(&OCIConfig{
+		RegistryURL:     "oci://test.io",
+		Namespace:       "plugins",
+		SigningEnabled:  true,
+		ScanningEnabled: true,
+	}, reg)
+
+	manifest := &PluginManifest{Name: "stat-plugin", Version: "1.0.0", Author: "a"}
+	_, _ = oci.Push(manifest, []byte("data"))
+
+	stats := oci.GetStats()
+	if stats["push_count"] != 1 {
+		t.Errorf("push_count = %d, want 1", stats["push_count"])
+	}
+	if stats["scan_count"] != 1 {
+		t.Errorf("scan_count = %d, want 1", stats["scan_count"])
+	}
+	if stats["sign_count"] != 1 {
+		t.Errorf("sign_count = %d, want 1", stats["sign_count"])
+	}
+	if stats["pull_count"] != 0 {
+		t.Errorf("pull_count = %d, want 0", stats["pull_count"])
+	}
+}
+
+// ---------------------------------------------------------------------------
+// DeveloperPortal tests
+// ---------------------------------------------------------------------------
+
+func newTestPortal(t *testing.T) *DeveloperPortal {
+	t.Helper()
+	reg := NewRegistry(nil)
+	cat := NewCatalog(reg)
+	oci := NewOCIDistribution(nil, reg)
+	return NewDeveloperPortal(reg, cat, oci)
+}
+
+func TestNewDeveloperPortal(t *testing.T) {
+	portal := newTestPortal(t)
+	if portal == nil {
+		t.Fatal("expected non-nil DeveloperPortal")
+	}
+}
+
+func TestDeveloperPortal_GenerateDocumentation(t *testing.T) {
+	portal := newTestPortal(t)
+	manifest := &PluginManifest{
+		Name:        "doc-plugin",
+		Version:     "1.0.0",
+		Description: "A test plugin",
+		Capabilities: []PluginCapability{
+			CapabilityReadHeaders,
+			CapabilityLogging,
+		},
+		Config: []PluginConfigDef{
+			{Name: "timeout", Type: "int", Required: true, Description: "Timeout in ms"},
+		},
+	}
+
+	doc := portal.GenerateDocumentation(manifest)
+	if doc == nil {
+		t.Fatal("expected non-nil PluginDocumentation")
+	}
+	if doc.PluginName != "doc-plugin" {
+		t.Errorf("PluginName = %q, want %q", doc.PluginName, "doc-plugin")
+	}
+	if doc.Version != "1.0.0" {
+		t.Errorf("Version = %q, want %q", doc.Version, "1.0.0")
+	}
+	if doc.Description != "A test plugin" {
+		t.Errorf("Description = %q, want %q", doc.Description, "A test plugin")
+	}
+	if len(doc.Capabilities) != 2 {
+		t.Errorf("Capabilities len = %d, want 2", len(doc.Capabilities))
+	}
+	if len(doc.Configuration) != 1 {
+		t.Errorf("Configuration len = %d, want 1", len(doc.Configuration))
+	}
+	if doc.GeneratedAt.IsZero() {
+		t.Error("GeneratedAt should not be zero")
+	}
+}
+
+func TestDeveloperPortal_GetDocumentation(t *testing.T) {
+	portal := newTestPortal(t)
+
+	t.Run("get existing documentation", func(t *testing.T) {
+		manifest := &PluginManifest{
+			Name:        "get-doc-plugin",
+			Version:     "1.0.0",
+			Description: "Doc test",
+		}
+		portal.GenerateDocumentation(manifest)
+
+		doc, err := portal.GetDocumentation("get-doc-plugin")
+		if err != nil {
+			t.Fatalf("GetDocumentation: %v", err)
+		}
+		if doc.PluginName != "get-doc-plugin" {
+			t.Errorf("PluginName = %q, want %q", doc.PluginName, "get-doc-plugin")
+		}
+	})
+
+	t.Run("get missing documentation", func(t *testing.T) {
+		_, err := portal.GetDocumentation("nonexistent-plugin")
+		if err == nil {
+			t.Fatal("expected error for missing documentation")
+		}
+		if !strings.Contains(err.Error(), "not found") {
+			t.Errorf("error = %q, want containing 'not found'", err)
+		}
+	})
+}
+
+func TestDeveloperPortal_SearchPlugins(t *testing.T) {
+	reg := NewRegistry(&RegistryConfig{
+		DefaultRegistry: "oci://test.io",
+		AllowUnverified: true,
+		CacheTTL:        time.Hour,
+	})
+	cat := NewCatalog(reg)
+	oci := NewOCIDistribution(nil, reg)
+	portal := NewDeveloperPortal(reg, cat, oci)
+
+	// Publish some test entries
+	for _, entry := range []*RegistryEntry{
+		{Name: "auth-plugin", Version: "1.0.0", Description: "Authentication filter", Author: "dev1", Verified: true, Tags: []string{"auth", "security"}},
+		{Name: "rate-limit", Version: "2.0.0", Description: "Rate limiting filter", Author: "dev2", Verified: true, Tags: []string{"rate", "limit"}},
+		{Name: "logger", Version: "1.0.0", Description: "Logging filter", Author: "dev1", Verified: false, Tags: []string{"logging"}},
+	} {
+		_ = reg.Publish(entry, []byte("wasm-data-"+entry.Name))
+	}
+
+	t.Run("search by keyword", func(t *testing.T) {
+		results := portal.SearchPlugins("auth", "", 10)
+		if len(results) == 0 {
+			t.Fatal("expected at least one result for keyword 'auth'")
+		}
+		found := false
+		for _, r := range results {
+			if r.Name == "auth-plugin" {
+				found = true
+			}
+		}
+		if !found {
+			t.Error("expected auth-plugin in results")
+		}
+	})
+
+	t.Run("search with limit", func(t *testing.T) {
+		results := portal.SearchPlugins("", "", 1)
+		if len(results) > 1 {
+			t.Errorf("expected at most 1 result, got %d", len(results))
+		}
+	})
+
+	t.Run("search no matches", func(t *testing.T) {
+		results := portal.SearchPlugins("nonexistent-xyz", "", 10)
+		if len(results) != 0 {
+			t.Errorf("expected 0 results, got %d", len(results))
+		}
+	})
+}
+
+func TestDeveloperPortal_GetStats(t *testing.T) {
+	portal := newTestPortal(t)
+
+	// Generate + get doc to bump doc_views, then search
+	manifest := &PluginManifest{Name: "stat-doc", Version: "1.0.0", Description: "stat test"}
+	portal.GenerateDocumentation(manifest)
+	_, _ = portal.GetDocumentation("stat-doc")
+	_ = portal.SearchPlugins("test", "", 10)
+
+	stats := portal.GetStats()
+	if stats["doc_views"] != 1 {
+		t.Errorf("doc_views = %d, want 1", stats["doc_views"])
+	}
+	if stats["search_count"] != 1 {
+		t.Errorf("search_count = %d, want 1", stats["search_count"])
+	}
+	if stats["downloads"] != 0 {
+		t.Errorf("downloads = %d, want 0", stats["downloads"])
+	}
+}
+
+func TestPluginDocumentation_ToJSON(t *testing.T) {
+	doc := &PluginDocumentation{
+		PluginName:  "json-plugin",
+		Version:     "1.0.0",
+		Description: "JSON test",
+		Capabilities: []PluginCapability{
+			CapabilityReadHeaders,
+		},
+		Configuration: []PluginConfigDef{
+			{Name: "key", Type: "string", Required: true, Description: "A key"},
+		},
+		GeneratedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
+
+	data, err := doc.ToJSON()
+	if err != nil {
+		t.Fatalf("ToJSON: %v", err)
+	}
+	if len(data) == 0 {
+		t.Fatal("expected non-empty JSON")
+	}
+
+	// Verify it round-trips
+	var parsed PluginDocumentation
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("Unmarshal: %v", err)
+	}
+	if parsed.PluginName != "json-plugin" {
+		t.Errorf("PluginName = %q, want %q", parsed.PluginName, "json-plugin")
+	}
+	if parsed.Version != "1.0.0" {
+		t.Errorf("Version = %q, want %q", parsed.Version, "1.0.0")
+	}
+	if len(parsed.Capabilities) != 1 {
+		t.Errorf("Capabilities len = %d, want 1", len(parsed.Capabilities))
+	}
+	if len(parsed.Configuration) != 1 {
+		t.Errorf("Configuration len = %d, want 1", len(parsed.Configuration))
 	}
 }
