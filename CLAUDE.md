@@ -7,7 +7,7 @@ This file provides context for Claude Code to work effectively with the Lattice 
 Lattice is a high-performance service mesh data plane written in Go. It functions as an Envoy-compatible proxy that handles HTTP/HTTPS traffic routing, load balancing, health checking, and observability. The project targets <0.5ms P50 latency and 50K+ RPS throughput.
 
 **Module**: `github.com/lattice-proxy/lattice`
-**Go Version**: 1.22+
+**Go Version**: 1.25+
 
 ## Quick Commands
 

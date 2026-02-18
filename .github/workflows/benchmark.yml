@@ -1,0 +1,77 @@
+name: Benchmarks
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  benchmark:
+    name: Benchmark Comparison
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+
+      - name: Install benchstat
+        run: go install golang.org/x/perf/cmd/benchstat@latest
+
+      - name: Run benchmarks on PR branch
+        run: go test -bench=. -benchmem -count=5 -timeout 600s ./... > /tmp/new.txt 2>&1 || true
+
+      - name: Checkout base branch
+        run: git checkout ${{ github.event.pull_request.base.sha }}
+
+      - name: Run benchmarks on base branch
+        run: go test -bench=. -benchmem -count=5 -timeout 600s ./... > /tmp/old.txt 2>&1 || true
+
+      - name: Checkout PR branch again
+        run: git checkout ${{ github.event.pull_request.head.sha }}
+
+      - name: Compare benchmarks
+        id: benchstat
+        run: |
+          echo "## Benchmark Comparison" > /tmp/bench-report.md
+          echo "" >> /tmp/bench-report.md
+          echo '```' >> /tmp/bench-report.md
+          benchstat /tmp/old.txt /tmp/new.txt >> /tmp/bench-report.md 2>&1 || echo "No comparable benchmarks found" >> /tmp/bench-report.md
+          echo '```' >> /tmp/bench-report.md
+
+      - name: Post benchmark results
+        uses: actions/github-script@v7
+        if: github.event_name == 'pull_request'
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('/tmp/bench-report.md', 'utf8');
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+            const botComment = comments.find(c => c.body.includes('## Benchmark Comparison'));
+            if (botComment) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: botComment.id,
+                body: body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: body,
+              });
+            }
