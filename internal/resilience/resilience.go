@@ -153,6 +153,33 @@ func (cb *CircuitBreaker) Execute(ctx context.Context, fn func(context.Context) 
 	return err
 }
 
+// Allow checks if a request should be allowed through the circuit breaker.
+// Returns nil if allowed, ErrCircuitOpen if blocked.
+// Use with RecordSuccess/RecordFailure for manual tracking.
+func (cb *CircuitBreaker) Allow() error {
+	if err := cb.canExecute(); err != nil {
+		cb.stats.RejectedRequests.Add(1)
+		return err
+	}
+	cb.stats.TotalRequests.Add(1)
+	return nil
+}
+
+// RecordSuccess records a successful request outcome.
+func (cb *CircuitBreaker) RecordSuccess() {
+	cb.recordSuccess()
+}
+
+// RecordFailure records a failed request outcome.
+func (cb *CircuitBreaker) RecordFailure() {
+	cb.recordFailure()
+}
+
+// GetState returns the current circuit breaker state.
+func (cb *CircuitBreaker) GetState() State {
+	return State(cb.state.Load())
+}
+
 func (cb *CircuitBreaker) canExecute() error {
 	state := State(cb.state.Load())
 
