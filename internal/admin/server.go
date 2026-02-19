@@ -17,14 +17,16 @@ import (
 
 // Server provides the admin HTTP API.
 type Server struct {
-	config          *Config
-	server          *http.Server
-	mux             *http.ServeMux
-	clusters        *cluster.Manager
-	metrics         *observability.Metrics
-	logger          *observability.Logger
-	customHandlers  map[string]http.HandlerFunc
-	authRateLimiter *ipRateLimiter
+	config           *Config
+	server           *http.Server
+	mux              *http.ServeMux
+	clusters         *cluster.Manager
+	metrics          *observability.Metrics
+	logger           *observability.Logger
+	customHandlers   map[string]http.HandlerFunc
+	authRateLimiter  *ipRateLimiter
+	routeProvider    func() []RouteInfo
+	listenerProvider func() []ListenerInfo
 }
 
 // Config configures the admin server.
@@ -106,6 +108,16 @@ func (s *Server) HandleFunc(pattern string, handler http.HandlerFunc) {
 func (s *Server) HandleFuncNoAuth(pattern string, handler http.HandlerFunc) {
 	s.customHandlers[pattern] = handler
 	s.mux.HandleFunc(pattern, handler)
+}
+
+// SetRouteProvider sets a callback that provides route information for the admin API.
+func (s *Server) SetRouteProvider(fn func() []RouteInfo) {
+	s.routeProvider = fn
+}
+
+// SetListenerProvider sets a callback that provides listener information for the admin API.
+func (s *Server) SetListenerProvider(fn func() []ListenerInfo) {
+	s.listenerProvider = fn
 }
 
 // registerHandlers registers all admin handlers.

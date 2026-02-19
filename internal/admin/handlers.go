@@ -2,11 +2,14 @@ package admin
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/lattice-proxy/lattice/internal/observability"
 )
 
 // handleHealth handles health check requests.
@@ -51,20 +54,53 @@ func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 // handleConfigDump returns the full configuration.
 func (s *Server) handleConfigDump(w http.ResponseWriter, r *http.Request) {
 	dump := ConfigDump{
-		Configs: []ConfigEntry{
-			{
-				Type: "listeners",
-				// Add listener configs
-			},
-			{
-				Type: "routes",
-				// Add route configs
-			},
-			{
-				Type: "clusters",
-				// Add cluster configs
-			},
-		},
+		Configs: []ConfigEntry{},
+	}
+
+	// Add listener info
+	if s.listenerProvider != nil {
+		dump.Configs = append(dump.Configs, ConfigEntry{
+			Type:   "listeners",
+			Config: s.listenerProvider(),
+		})
+	}
+
+	// Add route info
+	if s.routeProvider != nil {
+		dump.Configs = append(dump.Configs, ConfigEntry{
+			Type:   "routes",
+			Config: s.routeProvider(),
+		})
+	}
+
+	// Add cluster info
+	if s.clusters != nil {
+		clusterNames := s.clusters.ListClusters()
+		clusterInfos := make([]ClusterInfo, 0, len(clusterNames))
+		for _, name := range clusterNames {
+			cl := s.clusters.GetCluster(name)
+			if cl != nil {
+				info := ClusterInfo{
+					Name: name,
+				}
+				endpoints := cl.GetEndpoints()
+				info.TotalEndpoints = len(endpoints)
+				for _, ep := range endpoints {
+					if ep.IsHealthy() {
+						info.HealthyEndpoints++
+					}
+					info.Endpoints = append(info.Endpoints, EndpointInfo{
+						Address: ep.Addr(),
+						Healthy: ep.IsHealthy(),
+					})
+				}
+				clusterInfos = append(clusterInfos, info)
+			}
+		}
+		dump.Configs = append(dump.Configs, ConfigEntry{
+			Type:   "clusters",
+			Config: clusterInfos,
+		})
 	}
 
 	s.writeJSON(w, http.StatusOK, dump)
@@ -72,8 +108,12 @@ func (s *Server) handleConfigDump(w http.ResponseWriter, r *http.Request) {
 
 // handleListeners returns listener information.
 func (s *Server) handleListeners(w http.ResponseWriter, r *http.Request) {
-	listeners := []ListenerInfo{
-		// Populate from listener manager
+	var listeners []ListenerInfo
+	if s.listenerProvider != nil {
+		listeners = s.listenerProvider()
+	}
+	if listeners == nil {
+		listeners = []ListenerInfo{}
 	}
 
 	s.writeJSON(w, http.StatusOK, map[string]any{
@@ -159,8 +199,12 @@ func (s *Server) handleClusters(w http.ResponseWriter, r *http.Request) {
 
 // handleRoutes returns route information.
 func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request) {
-	routes := []RouteInfo{
-		// Populate from router
+	var routes []RouteInfo
+	if s.routeProvider != nil {
+		routes = s.routeProvider()
+	}
+	if routes == nil {
+		routes = []RouteInfo{}
 	}
 
 	s.writeJSON(w, http.StatusOK, map[string]any{
@@ -227,13 +271,33 @@ func (s *Server) handleLogging(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		var level observability.LogLevel
+		switch strings.ToLower(req.Level) {
+		case "debug":
+			level = observability.LevelDebug
+		case "info":
+			level = observability.LevelInfo
+		case "warn":
+			level = observability.LevelWarn
+		case "error":
+			level = observability.LevelError
+		default:
+			s.writeError(w, http.StatusBadRequest, ErrCodeBadRequest,
+				fmt.Sprintf("invalid log level: %q (valid: debug, info, warn, error)", req.Level))
+			return
+		}
+
+		s.logger.SetLevel(level)
+		s.logger.Info("log level changed", map[string]any{"level": req.Level})
+
 		s.writeJSON(w, http.StatusOK, map[string]string{
-			"level": req.Level,
+			"level":    req.Level,
+			"previous": s.logger.GetLevel().String(),
 		})
 		return
 	}
 
 	s.writeJSON(w, http.StatusOK, map[string]string{
-		"level": "info",
+		"level": s.logger.GetLevel().String(),
 	})
 }
