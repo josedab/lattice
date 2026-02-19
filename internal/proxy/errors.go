@@ -26,14 +26,21 @@ type ProxyError struct {
 	Op      string
 	Cluster string
 	Err     error
+	Hint    string // Actionable remediation hint
 }
 
 // Error returns a human-readable representation of the proxy error.
 func (e *ProxyError) Error() string {
+	msg := ""
 	if e.Cluster != "" {
-		return fmt.Sprintf("%s [cluster=%s]: %v", e.Op, e.Cluster, e.Err)
+		msg = fmt.Sprintf("%s [cluster=%s]: %v", e.Op, e.Cluster, e.Err)
+	} else {
+		msg = fmt.Sprintf("%s: %v", e.Op, e.Err)
 	}
-	return fmt.Sprintf("%s: %v", e.Op, e.Err)
+	if e.Hint != "" {
+		msg += " (hint: " + e.Hint + ")"
+	}
+	return msg
 }
 
 // Unwrap returns the underlying error for use with errors.Is/As.
@@ -71,5 +78,27 @@ func WrapError(op string, err error) error {
 
 // WrapClusterError wraps an error with cluster context.
 func WrapClusterError(op, cluster string, err error) error {
-	return &ProxyError{Op: op, Cluster: cluster, Err: err}
+	return &ProxyError{Op: op, Cluster: cluster, Err: err, Hint: ErrorHint(err)}
+}
+
+// ErrorHint returns an actionable remediation hint for known error types.
+func ErrorHint(err error) string {
+	switch {
+	case errors.Is(err, ErrNoHealthyUpstreams):
+		return "check endpoint health at GET /v1/clusters"
+	case errors.Is(err, ErrCircuitOpen):
+		return "circuit breaker tripped — review error rates and thresholds"
+	case errors.Is(err, ErrRateLimited):
+		return "request rate exceeded — adjust rate_limit filter config"
+	case errors.Is(err, ErrUpstreamUnavailable):
+		return "verify upstream service is running and cluster endpoints are correct"
+	case errors.Is(err, ErrTimeout):
+		return "increase request_timeout or check upstream latency"
+	case errors.Is(err, ErrTLSHandshake):
+		return "check TLS certificates and CA configuration"
+	case errors.Is(err, ErrConnectionRefused):
+		return "verify upstream is listening on the configured address:port"
+	default:
+		return ""
+	}
 }

@@ -81,13 +81,18 @@ func (f *Forwarder) ForwardRequest(req *http.Request, cl *cluster.Cluster, endpo
 	return resp, nil
 }
 
-// WriteResponse writes an http.Response to the ResponseWriter.
-func (f *Forwarder) WriteResponse(w http.ResponseWriter, resp *http.Response) {
-	for k, vv := range resp.Header {
+// copyResponseHeaders copies all response headers to the ResponseWriter.
+func copyResponseHeaders(dst http.ResponseWriter, src *http.Response) {
+	for k, vv := range src.Header {
 		for _, v := range vv {
-			w.Header().Add(k, v)
+			dst.Header().Add(k, v)
 		}
 	}
+}
+
+// WriteResponse writes an http.Response to the ResponseWriter.
+func (f *Forwarder) WriteResponse(w http.ResponseWriter, resp *http.Response) {
+	copyResponseHeaders(w, resp)
 	w.WriteHeader(resp.StatusCode)
 	if resp.Body != nil {
 		if _, err := io.Copy(w, resp.Body); err != nil {
@@ -101,12 +106,7 @@ func (f *Forwarder) WriteResponse(w http.ResponseWriter, resp *http.Response) {
 
 // CopyResponse copies the response headers and body to the ResponseWriter.
 func (f *Forwarder) CopyResponse(w http.ResponseWriter, resp *http.Response) {
-	// Copy response headers
-	for k, vv := range resp.Header {
-		for _, v := range vv {
-			w.Header().Add(k, v)
-		}
-	}
+	copyResponseHeaders(w, resp)
 	w.WriteHeader(resp.StatusCode)
 
 	// Copy response body

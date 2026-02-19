@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"sync"
@@ -54,11 +55,67 @@ func (d *Dispatcher) handleGRPCConnection(ctx context.Context, conn net.Conn) er
 	return d.handleHTTPConnection(ctx, conn)
 }
 
-// handleTCPConnection handles raw TCP connections.
+// handleTCPConnection handles raw TCP connections by proxying to an upstream.
 func (d *Dispatcher) handleTCPConnection(ctx context.Context, conn net.Conn) error {
-	// For TCP, we need to determine the upstream and proxy
-	// This is simplified; real implementation would use routing rules
-	return nil
+	defer conn.Close()
+
+	// Select upstream cluster and endpoint
+	clusterMgr := d.handler.server.clusterManager
+	clusterNames := clusterMgr.ListClusters()
+	if len(clusterNames) == 0 {
+		// No clusters configured for TCP — pass through silently
+		return nil
+	}
+
+	// Use the first available cluster for TCP passthrough
+	cl := clusterMgr.GetCluster(clusterNames[0])
+	if cl == nil {
+		return nil
+	}
+
+	endpoint, err := cl.SelectEndpoint()
+	if err != nil {
+		return fmt.Errorf("selecting TCP upstream: %w", err)
+	}
+
+	// Connect to upstream
+	upstreamConn, err := net.DialTimeout("tcp", endpoint.Addr(), 10*time.Second)
+	if err != nil {
+		endpoint.RecordFailure()
+		return fmt.Errorf("connecting to TCP upstream %s: %w", endpoint.Addr(), err)
+	}
+	defer upstreamConn.Close()
+
+	endpoint.IncrementActive()
+	defer endpoint.DecrementActive()
+
+	// Bidirectional copy
+	return proxyTCP(ctx, conn, upstreamConn)
+}
+
+// proxyTCP performs bidirectional byte forwarding between two connections.
+func proxyTCP(ctx context.Context, client, upstream net.Conn) error {
+	errCh := make(chan error, 2)
+
+	// client → upstream
+	go func() {
+		_, err := io.Copy(upstream, client)
+		errCh <- err
+	}()
+
+	// upstream → client
+	go func() {
+		_, err := io.Copy(client, upstream)
+		errCh <- err
+	}()
+
+	// Wait for either direction to finish or context to cancel
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-errCh:
+		return err
+	}
 }
 
 // singleConnListener wraps a single connection as a net.Listener.

@@ -35,6 +35,18 @@ func (h *RequestHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	// Backpressure: reject if at max concurrency
+	if h.server.maxConcurrent != nil {
+		select {
+		case h.server.maxConcurrent <- struct{}{}:
+			defer func() { <-h.server.maxConcurrent }()
+		default:
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "service overloaded", http.StatusServiceUnavailable)
+			return
+		}
+	}
+
 	startTime := time.Now()
 
 	// Create request context

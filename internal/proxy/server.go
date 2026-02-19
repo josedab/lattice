@@ -42,7 +42,8 @@ type Server struct {
 	wg              sync.WaitGroup
 	activeConns     int64 // atomic: number of active connections
 	shutdownTimeout time.Duration
-	draining        int32 // atomic: 1 if draining connections
+	draining        int32         // atomic: 1 if draining connections
+	maxConcurrent   chan struct{} // semaphore for backpressure (nil = unlimited)
 }
 
 // NewServer creates a new proxy server.
@@ -65,6 +66,11 @@ func NewServer(cfg *config.Config) (*Server, error) {
 		logger:          logger,
 		httpClients:     cluster.NewHTTPClientPool(),
 		shutdownTimeout: shutdownTimeout,
+	}
+
+	// Initialize backpressure semaphore if configured
+	if cfg.Server.MaxConcurrentRequests > 0 {
+		s.maxConcurrent = make(chan struct{}, cfg.Server.MaxConcurrentRequests)
 	}
 
 	// Create components
