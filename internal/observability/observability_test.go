@@ -425,8 +425,8 @@ func TestNewLogger(t *testing.T) {
 			if l == nil {
 				t.Fatal("expected non-nil logger")
 			}
-			if l.level != tt.level {
-				t.Errorf("expected level %d, got %d", tt.level, l.level)
+			if l.GetLevel() != tt.level {
+				t.Errorf("expected level %d, got %d", tt.level, l.GetLevel())
 			}
 		})
 	}

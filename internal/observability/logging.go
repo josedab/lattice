@@ -7,13 +7,14 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // Logger provides structured logging.
 type Logger struct {
 	output io.Writer
-	level  LogLevel
+	level  atomic.Int32
 	fields map[string]any
 	mu     sync.Mutex
 }
@@ -53,20 +54,32 @@ type LogEntry struct {
 
 // NewLogger creates a new logger.
 func NewLogger(level LogLevel) *Logger {
-	return &Logger{
+	l := &Logger{
 		output: os.Stdout,
-		level:  level,
 		fields: make(map[string]any),
 	}
+	l.level.Store(int32(level))
+	return l
+}
+
+// SetLevel dynamically changes the log level.
+func (l *Logger) SetLevel(level LogLevel) {
+	l.level.Store(int32(level))
+}
+
+// GetLevel returns the current log level.
+func (l *Logger) GetLevel() LogLevel {
+	return LogLevel(l.level.Load())
 }
 
 // WithOutput sets the output writer.
 func (l *Logger) WithOutput(w io.Writer) *Logger {
-	return &Logger{
+	nl := &Logger{
 		output: w,
-		level:  l.level,
 		fields: copyFields(l.fields),
 	}
+	nl.level.Store(l.level.Load())
+	return nl
 }
 
 // WithFields returns a logger with additional fields.
@@ -75,11 +88,12 @@ func (l *Logger) WithFields(fields map[string]any) *Logger {
 	for k, v := range fields {
 		newFields[k] = v
 	}
-	return &Logger{
+	nl := &Logger{
 		output: l.output,
-		level:  l.level,
 		fields: newFields,
 	}
+	nl.level.Store(l.level.Load())
+	return nl
 }
 
 // WithField returns a logger with an additional field.
@@ -96,7 +110,7 @@ func copyFields(fields map[string]any) map[string]any {
 }
 
 func (l *Logger) log(level LogLevel, msg string, fields map[string]any) {
-	if level < l.level {
+	if level < LogLevel(l.level.Load()) {
 		return
 	}
 
