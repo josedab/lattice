@@ -42,6 +42,8 @@ type Config struct {
 type ServerConfig struct {
 	// ShutdownTimeout is the maximum time to wait for graceful shutdown (default: 30s)
 	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
+	// MaxConcurrentRequests limits proxy-level concurrency. 0 = unlimited.
+	MaxConcurrentRequests int `yaml:"max_concurrent_requests"`
 }
 
 // NodeConfig identifies this node.
