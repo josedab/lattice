@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -326,11 +327,63 @@ func (l *StructuredAuditLogger) Log(entry *AuditEntry) {
 	l.LogStructured(structured)
 }
 
-// Query queries audit entries (implements AuditLogger interface).
+// Query queries recent audit entries from the in-memory buffer.
 func (l *StructuredAuditLogger) Query(filter *AuditFilter) []*AuditEntry {
-	// This is a simplified implementation
-	// In production, this would query from the sinks
-	return nil
+	l.bufferMu.Lock()
+	snapshot := make([]*StructuredAuditEntry, len(l.buffer))
+	copy(snapshot, l.buffer)
+	l.bufferMu.Unlock()
+
+	var results []*AuditEntry
+	for _, se := range snapshot {
+		var sourceIP, method, path, userAgent string
+		if se.Actor != nil {
+			sourceIP = se.Actor.IPAddress
+			userAgent = se.Actor.UserAgent
+		}
+		if se.Request != nil {
+			method = se.Request.Method
+			path = se.Request.Path
+		}
+
+		entry := &AuditEntry{
+			ID:        se.ID,
+			Timestamp: se.Timestamp,
+			EventType: string(se.EventType),
+			SourceIP:  sourceIP,
+			Method:    method,
+			Path:      path,
+			UserAgent: userAgent,
+			Hash:      se.Hash,
+		}
+
+		if se.Outcome != nil {
+			entry.Action = se.Outcome.Status
+			entry.Reason = se.Outcome.Reason
+		}
+
+		// Apply time filters
+		if !filter.StartTime.IsZero() && entry.Timestamp.Before(filter.StartTime) {
+			continue
+		}
+		if !filter.EndTime.IsZero() && entry.Timestamp.After(filter.EndTime) {
+			continue
+		}
+
+		results = append(results, entry)
+	}
+
+	// Apply pagination
+	if filter.Offset > 0 && filter.Offset < len(results) {
+		results = results[filter.Offset:]
+	} else if filter.Offset >= len(results) {
+		return nil
+	}
+	if filter.Limit > 0 && filter.Limit < len(results) {
+		results = results[:filter.Limit]
+	}
+
+	return results
 }
 
 // LogStructured logs a structured audit entry.
@@ -998,11 +1051,42 @@ func (s *SyslogSink) Name() string {
 	return "syslog:" + s.config.Address
 }
 
-// Write writes entries to syslog.
+// Write writes entries to syslog via network connection.
 func (s *SyslogSink) Write(entries []*StructuredAuditEntry) error {
-	// In production, this would use log/syslog
-	// Simplified implementation
+	conn, err := net.Dial(s.config.Network, s.config.Address)
+	if err != nil {
+		return fmt.Errorf("connecting to syslog: %w", err)
+	}
+	defer conn.Close()
+
+	for _, entry := range entries {
+		data, err := json.Marshal(entry)
+		if err != nil {
+			continue
+		}
+		// RFC 5424 structured data format: <priority>tag: message
+		priority := s.config.Facility*8 + syslogSeverity(entry.Severity)
+		msg := fmt.Sprintf("<%d>%s: %s\n", priority, s.config.Tag, string(data))
+		if _, err := conn.Write([]byte(msg)); err != nil {
+			return fmt.Errorf("writing to syslog: %w", err)
+		}
+	}
 	return nil
+}
+
+func syslogSeverity(severity AuditSeverity) int {
+	switch severity {
+	case SeverityCritical:
+		return 2 // critical
+	case SeverityHigh:
+		return 3 // error
+	case SeverityMedium:
+		return 4 // warning
+	case SeverityLow:
+		return 5 // notice
+	default:
+		return 6 // informational
+	}
 }
 
 // Close closes the syslog sink.

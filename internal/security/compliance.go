@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -123,8 +124,21 @@ func (pr *PolicyHotReloader) watchLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			// In production, would fetch from source (file/git/http)
-			// and compare hashes to detect changes
+			if pr.config.Source == "file" && pr.config.SourcePath != "" {
+				data, err := os.ReadFile(pr.config.SourcePath)
+				if err != nil {
+					continue
+				}
+				// Compare hash to detect changes
+				h := sha256.Sum256(data)
+				newHash := hex.EncodeToString(h[:])
+				pr.mu.RLock()
+				changed := newHash != pr.currentHash
+				pr.mu.RUnlock()
+				if changed {
+					pr.applyPolicies(data)
+				}
+			}
 		}
 	}
 }

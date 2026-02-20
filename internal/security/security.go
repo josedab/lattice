@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -1434,12 +1436,18 @@ func matchPattern(value, pattern string) bool {
 }
 
 func matchCIDR(ip, cidr string) bool {
-	// Simplified CIDR matching
 	if !strings.Contains(cidr, "/") {
 		return ip == cidr
 	}
-	// In production, use net.ParseCIDR
-	return strings.HasPrefix(ip, strings.Split(cidr, "/")[0][:strings.LastIndex(strings.Split(cidr, "/")[0], ".")])
+	_, ipNet, err := net.ParseCIDR(cidr)
+	if err != nil {
+		return false
+	}
+	parsedIP := net.ParseIP(ip)
+	if parsedIP == nil {
+		return false
+	}
+	return ipNet.Contains(parsedIP)
 }
 
 func generatePolicyID(policy *Policy) string {
@@ -1465,17 +1473,15 @@ func parseInt(s string, defaultVal int) int {
 }
 
 func base64Decode(s string) ([]byte, error) {
-	// Add padding if necessary
-	switch len(s) % 4 {
-	case 2:
-		s += "=="
-	case 3:
-		s += "="
+	// Try standard base64 first, fall back to URL-safe encoding
+	if data, err := base64.StdEncoding.DecodeString(s); err == nil {
+		return data, nil
 	}
-
-	// Standard base64 decoding (simplified)
-	// In production, use encoding/base64
-	return []byte(s), nil // Placeholder
+	// Try with raw (no padding) variants
+	if data, err := base64.RawStdEncoding.DecodeString(s); err == nil {
+		return data, nil
+	}
+	return base64.RawURLEncoding.DecodeString(s)
 }
 
 func extractToken(header string) string {

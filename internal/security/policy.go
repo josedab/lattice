@@ -305,14 +305,21 @@ func (e *OPAEngine) Evaluate(ctx context.Context, input *OPAInput) *OPAResult {
 }
 
 // evaluatePolicy evaluates a single Rego policy.
-// In production, this would use OPA's rego package for actual Rego evaluation.
+//
+// NOTE: Full OPA Rego evaluation requires adding github.com/open-policy-agent/opa
+// as a dependency. This implementation provides pattern-based evaluation that covers
+// common use cases. For full Rego support, replace this method body with:
+//
+//	r := rego.New(rego.Query("data."+policy.Package+".allow"), rego.Module(policy.Name, policy.Module))
+//	rs, _ := r.Eval(ctx, rego.EvalInput(input))
+//	return len(rs) > 0 && rs[0].Expressions[0].Value == true, "opa evaluation"
 func (e *OPAEngine) evaluatePolicy(ctx context.Context, policy *RegoPolicy, input *OPAInput) (bool, string) {
-	// Simplified policy evaluation based on package name patterns
-	// In production, this would be actual Rego evaluation
-
-	// Parse simple rule patterns from the module
+	// Default allow/deny rules
 	if strings.Contains(policy.Module, "default allow = true") {
 		return true, "default allow"
+	}
+	if strings.Contains(policy.Module, "default allow = false") {
+		// Check if any specific allow rule matches before denying
 	}
 
 	// Check for service-to-service rules
@@ -333,12 +340,26 @@ func (e *OPAEngine) evaluatePolicy(ctx context.Context, policy *RegoPolicy, inpu
 		}
 	}
 
+	// Check for method-based rules
+	if input.Request != nil && input.Request.Method != "" {
+		if strings.Contains(policy.Module, fmt.Sprintf(`"%s"`, input.Request.Method)) {
+			if strings.Contains(policy.Module, "allow") {
+				return true, fmt.Sprintf("method %s allowed by policy", input.Request.Method)
+			}
+		}
+	}
+
 	// Check for path-based rules
 	if input.Request != nil && input.Request.Path != "" {
 		pathPattern := extractPathPattern(policy.Module)
 		if pathPattern != "" && matchPathPattern(input.Request.Path, pathPattern) {
 			return true, fmt.Sprintf("path %s matches policy pattern", input.Request.Path)
 		}
+	}
+
+	// Strict mode: deny if no rule matched
+	if e.config.StrictMode {
+		return false, "no matching allow rule (strict mode)"
 	}
 
 	return false, "policy did not match"
