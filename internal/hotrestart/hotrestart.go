@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"os/signal"
@@ -180,7 +181,13 @@ func (m *Manager) GetListener(name string) net.Listener {
 }
 
 // Start starts the hot restart manager.
+//
+// WARNING: Hot restart is EXPERIMENTAL. Listener file descriptor passing
+// (SCM_RIGHTS) is not yet implemented — active connections may be dropped
+// during a hot restart. Use in production at your own risk.
 func (m *Manager) Start(ctx context.Context) error {
+	log.Println("[hotrestart] WARNING: hot restart is experimental — listener FD passing not yet implemented, connections may drop during restart")
+
 	// Check if we're a child process
 	if os.Getenv("LATTICE_HOT_RESTART") == "1" {
 		return m.startAsChild(ctx)
@@ -333,7 +340,7 @@ func (m *Manager) performHandshake() error {
 	return nil
 }
 
-// takeoverListeners takes over listeners from the parent process.
+// takeoverListeners takes over listeners from the parent process via FD passing.
 func (m *Manager) takeoverListeners() error {
 	encoder := json.NewEncoder(m.parentConn)
 	decoder := json.NewDecoder(m.parentConn)
@@ -344,7 +351,7 @@ func (m *Manager) takeoverListeners() error {
 		return err
 	}
 
-	// Receive listener info
+	// Receive listener info (JSON metadata)
 	var response Message
 	if err := decoder.Decode(&response); err != nil {
 		return err
@@ -354,10 +361,71 @@ func (m *Manager) takeoverListeners() error {
 		return errors.New("expected listener info")
 	}
 
-	// In a real implementation, we would receive file descriptors
-	// via Unix socket ancillary data (SCM_RIGHTS)
-	// For now, we just acknowledge the handshake
+	// Receive file descriptors via SCM_RIGHTS
+	unixConn, ok := m.parentConn.(*net.UnixConn)
+	if !ok {
+		log.Println("[hotrestart] IPC connection is not a Unix socket — FD passing unavailable, listeners will re-bind")
+		return m.rebindListeners(response.Listeners)
+	}
 
+	for _, info := range response.Listeners {
+		// Read FD from ancillary data
+		buf := make([]byte, 1)
+		oob := make([]byte, 24) // space for 1 FD
+		_, oobn, _, _, err := unixConn.ReadMsgUnix(buf, oob)
+		if err != nil {
+			log.Printf("[hotrestart] failed to receive FD for listener %s: %v", info.Name, err)
+			continue
+		}
+
+		fds, err := syscall.ParseUnixRights(&syscall.SocketControlMessage{
+			Header: syscall.Cmsghdr{},
+			Data:   oob[:oobn],
+		})
+		if err != nil || len(fds) == 0 {
+			// Fallback: try to parse raw SCM data
+			scms, parseErr := syscall.ParseSocketControlMessage(oob[:oobn])
+			if parseErr != nil || len(scms) == 0 {
+				log.Printf("[hotrestart] no FDs received for listener %s, re-binding", info.Name)
+				continue
+			}
+			fds, err = syscall.ParseUnixRights(&scms[0])
+			if err != nil || len(fds) == 0 {
+				log.Printf("[hotrestart] failed to parse FDs for listener %s: %v", info.Name, err)
+				continue
+			}
+		}
+
+		// Reconstruct net.Listener from FD
+		file := os.NewFile(uintptr(fds[0]), info.Name)
+		ln, err := net.FileListener(file)
+		file.Close() // FileListener dups the fd
+		if err != nil {
+			log.Printf("[hotrestart] failed to create listener from FD for %s: %v", info.Name, err)
+			continue
+		}
+
+		m.listenerMu.Lock()
+		m.listeners[info.Name] = ln
+		m.listenerMu.Unlock()
+		log.Printf("[hotrestart] took over listener %s on %s", info.Name, ln.Addr().String())
+	}
+
+	return nil
+}
+
+// rebindListeners creates new listeners when FD passing is not available.
+func (m *Manager) rebindListeners(infos []ListenerInfo) error {
+	for _, info := range infos {
+		ln, err := net.Listen(info.Network, info.Address)
+		if err != nil {
+			log.Printf("[hotrestart] failed to re-bind listener %s on %s: %v", info.Name, info.Address, err)
+			continue
+		}
+		m.listenerMu.Lock()
+		m.listeners[info.Name] = ln
+		m.listenerMu.Unlock()
+	}
 	return nil
 }
 
@@ -368,7 +436,7 @@ func (m *Manager) signalParentToDrain() error {
 	return encoder.Encode(msg)
 }
 
-// sendListenerInfo sends listener information to the child.
+// sendListenerInfo sends listener information and file descriptors to the child.
 func (m *Manager) sendListenerInfo(conn net.Conn, encoder *json.Encoder) {
 	m.listenerMu.RLock()
 	defer m.listenerMu.RUnlock()
@@ -382,11 +450,47 @@ func (m *Manager) sendListenerInfo(conn net.Conn, encoder *json.Encoder) {
 		})
 	}
 
+	// Send JSON metadata
 	msg := Message{
 		Type:      MsgListenerInfo,
 		Listeners: info,
 	}
 	encoder.Encode(msg)
+
+	// Send file descriptors via SCM_RIGHTS if Unix socket
+	unixConn, ok := conn.(*net.UnixConn)
+	if !ok {
+		log.Println("[hotrestart] IPC connection is not a Unix socket — FD passing skipped")
+		return
+	}
+
+	for name, ln := range m.listeners {
+		// Try to extract file descriptor from listener
+		file, err := listenerToFile(ln)
+		if err != nil {
+			log.Printf("[hotrestart] cannot extract FD for listener %s: %v", name, err)
+			continue
+		}
+
+		// Send FD via ancillary data
+		rights := syscall.UnixRights(int(file.Fd()))
+		_, _, err = unixConn.WriteMsgUnix([]byte{0}, rights, nil)
+		file.Close()
+		if err != nil {
+			log.Printf("[hotrestart] failed to send FD for listener %s: %v", name, err)
+		}
+	}
+}
+
+// listenerToFile extracts the underlying file from a net.Listener.
+func listenerToFile(ln net.Listener) (*os.File, error) {
+	type filer interface {
+		File() (*os.File, error)
+	}
+	if f, ok := ln.(filer); ok {
+		return f.File()
+	}
+	return nil, fmt.Errorf("listener type %T does not support File()", ln)
 }
 
 // startDraining initiates the draining process.
