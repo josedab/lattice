@@ -36,6 +36,17 @@ type SemanticCacheConfig struct {
 
 	// UseExactMatch falls back to exact hash matching if embedding fails.
 	UseExactMatch bool
+
+	// EmbeddingProvider computes embeddings for text. If nil, uses built-in
+	// n-gram hashing (fast but not semantically meaningful).
+	EmbeddingProvider EmbeddingProvider
+}
+
+// EmbeddingProvider computes vector embeddings for text.
+// Implementations may call external APIs (OpenAI, Ollama, etc.)
+// or use local models.
+type EmbeddingProvider interface {
+	Embed(text string) ([]float64, error)
 }
 
 // DefaultSemanticCacheConfig returns default cache configuration.
@@ -195,23 +206,29 @@ func (c *SemanticCache) hashRequest(req *LLMRequest) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// computeEmbedding creates a simple embedding for semantic matching.
-// In production, this would use an actual embedding model.
+// computeEmbedding creates an embedding for semantic matching.
+// Uses EmbeddingProvider if configured, otherwise falls back to n-gram hashing.
 func (c *SemanticCache) computeEmbedding(req *LLMRequest) []float64 {
-	// Build text from messages
 	var text strings.Builder
 	for _, msg := range req.Messages {
 		text.WriteString(msg.Content)
 		text.WriteString(" ")
 	}
 
-	// Simple bag-of-words based embedding
-	// In production, use a real embedding model like text-embedding-3-small
+	// Use external embedding provider if configured
+	if c.config.EmbeddingProvider != nil {
+		if embedding, err := c.config.EmbeddingProvider.Embed(text.String()); err == nil {
+			return embedding
+		}
+		// Fall through to built-in on error
+	}
+
 	return c.simpleEmbedding(text.String())
 }
 
-// simpleEmbedding creates a simple embedding using character n-grams.
-// This is a placeholder - production would use neural embeddings.
+// simpleEmbedding creates a lightweight embedding using character n-grams.
+// Used as fallback when no EmbeddingProvider is configured.
+// For semantic matching, configure an EmbeddingProvider (e.g., HTTPEmbeddingProvider).
 func (c *SemanticCache) simpleEmbedding(text string) []float64 {
 	dim := c.config.EmbeddingDimension
 	embedding := make([]float64, dim)
