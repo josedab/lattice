@@ -3,8 +3,11 @@ package retry
 
 import (
 	"context"
+	"errors"
 	"math/rand"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -208,13 +211,46 @@ func (e *RetryableError) Unwrap() error {
 	return e.Err
 }
 
-// IsRetryable checks if an error is retryable.
+// IsRetryable checks if an error is retryable using type-safe error inspection.
 func IsRetryable(err error) bool {
-	_, ok := err.(*RetryableError)
-	if ok {
+	if errors.Is(err, &RetryableError{}) {
+		return true
+	}
+	var retryErr *RetryableError
+	if errors.As(err, &retryErr) {
 		return true
 	}
 
+	// Check for network-level errors via type assertion
+	var netErr *net.OpError
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		if urlErr.Timeout() {
+			return true
+		}
+		// Unwrap and check inner error
+		if urlErr.Err != nil {
+			if errors.As(urlErr.Err, &netErr) {
+				return true
+			}
+		}
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return true
+	}
+
+	// Timeout errors via interface
+	type timeoutError interface{ Timeout() bool }
+	var tErr timeoutError
+	if errors.As(err, &tErr) && tErr.Timeout() {
+		return true
+	}
+
+	// Fall back to string matching for errors without typed wrappers
 	errStr := err.Error()
 	return strings.Contains(errStr, "connection refused") ||
 		strings.Contains(errStr, "connection reset") ||
