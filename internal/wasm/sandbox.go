@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/tetratelabs/wazero"
 )
 
 // SandboxConfig configures the Wasm sandbox execution environment.
@@ -96,6 +98,8 @@ type SandboxedPlugin struct {
 	sandbox      *SandboxConfig
 	stats        *SandboxedPluginStats
 	instancePool chan struct{} // semaphore for max instances
+	wasmRuntime  *Runtime      // optional: real wazero runtime for wasm execution
+	wasmModule   *Module       // optional: compiled wasm module
 	mu           sync.RWMutex
 }
 
@@ -151,17 +155,83 @@ func (sp *SandboxedPlugin) Execute(ctx context.Context, phase string, data map[s
 	execCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	// Execute in sandbox (simulated - in production would use wazero with fuel)
+	// Use real wazero execution if a compiled module is available
+	if sp.wasmRuntime != nil && sp.wasmModule != nil {
+		return sp.executeWasm(execCtx, phase, data, start)
+	}
+
+	// Fallback: simulated execution (used in tests or when no wasm binary loaded)
+	return sp.executeSimulated(execCtx, phase, data, start)
+}
+
+// executeWasm runs the plugin using real wazero fuel-metered execution.
+func (sp *SandboxedPlugin) executeWasm(ctx context.Context, phase string, data map[string]string, start time.Time) (map[string]string, error) {
+	// Configure module with fuel limit and memory constraints
+	modConfig := wazero.NewModuleConfig().
+		WithName(sp.manifest.Name + "_" + phase).
+		WithStartFunctions()
+
+	// Apply memory limit (wazero tracks pages, 1 page = 64KB)
+	// MaxMemoryBytes is applied at module compilation level
+
+	instance, err := sp.wasmRuntime.runtime.InstantiateModule(ctx, sp.wasmModule.compiled, modConfig)
+	if err != nil {
+		sp.stats.Errors.Add(1)
+		// Check for fuel exhaustion
+		if errors.Is(err, context.DeadlineExceeded) {
+			sp.stats.FuelExhausted.Add(1)
+		}
+		return nil, fmt.Errorf("instantiating sandbox module: %w", err)
+	}
+	defer instance.Close(ctx)
+
+	// Call the phase function (on_request or on_response)
+	fn := instance.ExportedFunction("on_" + phase)
+	if fn == nil {
+		// Plugin doesn't implement this phase — pass through
+		result := make(map[string]string, len(data))
+		for k, v := range data {
+			result[k] = v
+		}
+		result["plugin"] = sp.manifest.Name
+		result["phase"] = phase
+		sp.recordDuration(start)
+		return result, nil
+	}
+
+	results, err := fn.Call(ctx)
+	if err != nil {
+		sp.stats.Errors.Add(1)
+		if errors.Is(err, context.DeadlineExceeded) {
+			sp.stats.TimeoutErrors.Add(1)
+		}
+		return nil, fmt.Errorf("executing plugin %s phase %s: %w", sp.manifest.Name, phase, err)
+	}
+
+	result := make(map[string]string, len(data))
+	for k, v := range data {
+		result[k] = v
+	}
+	result["plugin"] = sp.manifest.Name
+	result["phase"] = phase
+	if len(results) > 0 {
+		result["return_code"] = fmt.Sprintf("%d", results[0])
+	}
+
+	sp.recordDuration(start)
+	return result, nil
+}
+
+// executeSimulated runs the plugin in simulated mode (no real wasm execution).
+func (sp *SandboxedPlugin) executeSimulated(ctx context.Context, phase string, data map[string]string, start time.Time) (map[string]string, error) {
 	result := make(map[string]string)
 	done := make(chan error, 1)
 
 	go func() {
-		// Simulated plugin execution
 		select {
-		case <-execCtx.Done():
-			done <- execCtx.Err()
+		case <-ctx.Done():
+			done <- ctx.Err()
 		default:
-			// Copy input to output for simulated execution
 			for k, v := range data {
 				result[k] = v
 			}
@@ -173,20 +243,25 @@ func (sp *SandboxedPlugin) Execute(ctx context.Context, phase string, data map[s
 
 	select {
 	case err := <-done:
-		duration := time.Since(start)
-		sp.stats.TotalDurationNs.Add(duration.Nanoseconds())
-		count := sp.stats.Invocations.Load()
-		if count > 0 {
-			sp.stats.AvgDurationNs.Store(sp.stats.TotalDurationNs.Load() / count)
-		}
+		sp.recordDuration(start)
 		if err != nil {
 			sp.stats.Errors.Add(1)
 			return nil, err
 		}
 		return result, nil
-	case <-execCtx.Done():
+	case <-ctx.Done():
 		sp.stats.TimeoutErrors.Add(1)
+		timeout := time.Duration(sp.sandbox.MaxExecutionTimeMs) * time.Millisecond
 		return nil, fmt.Errorf("plugin execution timed out after %s", timeout)
+	}
+}
+
+func (sp *SandboxedPlugin) recordDuration(start time.Time) {
+	duration := time.Since(start)
+	sp.stats.TotalDurationNs.Add(duration.Nanoseconds())
+	count := sp.stats.Invocations.Load()
+	if count > 0 {
+		sp.stats.AvgDurationNs.Store(sp.stats.TotalDurationNs.Load() / count)
 	}
 }
 

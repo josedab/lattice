@@ -166,8 +166,10 @@ func (r *Registry) Pull(name, version string) (*RegistryEntry, []byte, error) {
 		return nil, nil, fmt.Errorf("plugin %s is not verified", key)
 	}
 
-	// Increment download count
+	// Increment download count (protected by mutex to avoid race with Search)
+	r.mu.Lock()
 	entry.Downloads++
+	r.mu.Unlock()
 	r.stats.TotalDownloads.Add(1)
 
 	// Check cache
@@ -223,10 +225,13 @@ func (r *Registry) Search(query *SearchQuery) []*RegistryEntry {
 		return true
 	})
 
-	// Sort by downloads (popularity)
+	// Sort by downloads (popularity) — hold read lock during sort
+	// since Downloads may be modified by concurrent Pull calls
+	r.mu.RLock()
 	sort.Slice(results, func(i, j int) bool {
 		return results[i].Downloads > results[j].Downloads
 	})
+	r.mu.RUnlock()
 
 	if query.Limit > 0 && len(results) > query.Limit {
 		results = results[:query.Limit]
