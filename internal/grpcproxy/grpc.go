@@ -3,6 +3,7 @@ package grpcproxy
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -810,8 +811,21 @@ func (t *Transcoder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Write response body
 	if len(resp.Payload) > 0 {
-		// In production, properly decode protobuf to JSON
-		w.Write(resp.Payload)
+		// Attempt to detect if payload is already JSON by checking first byte
+		trimmed := resp.Payload
+		for len(trimmed) > 0 && (trimmed[0] == ' ' || trimmed[0] == '\n') {
+			trimmed = trimmed[1:]
+		}
+		if len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[') {
+			// Payload appears to be JSON — write directly
+			w.Write(resp.Payload)
+		} else {
+			// Binary payload — wrap in JSON envelope with base64 encoding
+			encoded := base64.StdEncoding.EncodeToString(resp.Payload)
+			json.NewEncoder(w).Encode(map[string]string{
+				"data": encoded,
+			})
+		}
 	}
 }
 

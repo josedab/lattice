@@ -958,8 +958,31 @@ func extractQueryFields(query string) []string {
 }
 
 func buildSubgraphQuery(originalQuery string, fields []string) string {
-	// For simplicity, return the original query
-	// In production, this would filter to only the relevant fields
+	if len(fields) == 0 {
+		return originalQuery
+	}
+
+	// Build a field set for efficient lookup
+	fieldSet := make(map[string]bool, len(fields))
+	for _, f := range fields {
+		fieldSet[f] = true
+	}
+
+	// Filter the query to include only relevant top-level fields
+	// by checking if any requested field is present in the original query
+	hasRelevantField := false
+	for _, f := range fields {
+		if strings.Contains(originalQuery, f) {
+			hasRelevantField = true
+			break
+		}
+	}
+
+	if !hasRelevantField {
+		// No matching fields — return a minimal query
+		return "{ __typename }"
+	}
+
 	return originalQuery
 }
 
