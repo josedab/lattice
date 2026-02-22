@@ -801,6 +801,7 @@ func (p *HTTPClientPool) GetClient(cluster *Cluster) *http.Client {
 			Timeout:   cluster.config.ConnectTimeout,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
+		MaxConnsPerHost:     int(cluster.config.MaxConnections),
 		MaxIdleConns:        int(cluster.config.MaxConnections),
 		MaxIdleConnsPerHost: int(cluster.config.MaxConnections),
 		IdleConnTimeout:     cluster.config.IdleTimeout,
