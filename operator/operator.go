@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -1563,55 +1564,32 @@ func (w *Watcher) Stop() {
 	close(w.stopChan)
 }
 
+// deepCopyViaJSON performs a deep copy by JSON round-tripping.
+// Returns a zero-value copy on failure instead of panicking, so that
+// Kubernetes controller reconciliation loops are not crashed by
+// serialization errors.
+func deepCopyViaJSON[T any](src *T, typeName string) *T {
+	data, err := json.Marshal(src)
+	if err != nil {
+		log.Printf("[operator] %s marshal failed during DeepCopy: %v", typeName, err)
+		var zero T
+		return &zero
+	}
+	var cp T
+	if err := json.Unmarshal(data, &cp); err != nil {
+		log.Printf("[operator] %s unmarshal failed during DeepCopy: %v", typeName, err)
+		var zero T
+		return &zero
+	}
+	return &cp
+}
+
 // Implement runtime.Object for our CRD types
-func (p *LatticeProxy) GetObjectKind() schema.ObjectKind { return &p.TypeMeta }
-func (p *LatticeProxy) DeepCopyObject() runtime.Object {
-	data, err := json.Marshal(p)
-	if err != nil {
-		panic(fmt.Sprintf("LatticeProxy marshal failed: %v", err))
-	}
-	var cp LatticeProxy
-	if err := json.Unmarshal(data, &cp); err != nil {
-		panic(fmt.Sprintf("LatticeProxy unmarshal failed: %v", err))
-	}
-	return &cp
-}
-
-func (r *LatticeRoute) GetObjectKind() schema.ObjectKind { return &r.TypeMeta }
-func (r *LatticeRoute) DeepCopyObject() runtime.Object {
-	data, err := json.Marshal(r)
-	if err != nil {
-		panic(fmt.Sprintf("LatticeRoute marshal failed: %v", err))
-	}
-	var cp LatticeRoute
-	if err := json.Unmarshal(data, &cp); err != nil {
-		panic(fmt.Sprintf("LatticeRoute unmarshal failed: %v", err))
-	}
-	return &cp
-}
-
+func (p *LatticeProxy) GetObjectKind() schema.ObjectKind   { return &p.TypeMeta }
+func (p *LatticeProxy) DeepCopyObject() runtime.Object     { return deepCopyViaJSON(p, "LatticeProxy") }
+func (r *LatticeRoute) GetObjectKind() schema.ObjectKind   { return &r.TypeMeta }
+func (r *LatticeRoute) DeepCopyObject() runtime.Object     { return deepCopyViaJSON(r, "LatticeRoute") }
 func (c *LatticeCluster) GetObjectKind() schema.ObjectKind { return &c.TypeMeta }
-func (c *LatticeCluster) DeepCopyObject() runtime.Object {
-	data, err := json.Marshal(c)
-	if err != nil {
-		panic(fmt.Sprintf("LatticeCluster marshal failed: %v", err))
-	}
-	var cp LatticeCluster
-	if err := json.Unmarshal(data, &cp); err != nil {
-		panic(fmt.Sprintf("LatticeCluster unmarshal failed: %v", err))
-	}
-	return &cp
-}
-
-func (p *LatticePolicy) GetObjectKind() schema.ObjectKind { return &p.TypeMeta }
-func (p *LatticePolicy) DeepCopyObject() runtime.Object {
-	data, err := json.Marshal(p)
-	if err != nil {
-		panic(fmt.Sprintf("LatticePolicy marshal failed: %v", err))
-	}
-	var cp LatticePolicy
-	if err := json.Unmarshal(data, &cp); err != nil {
-		panic(fmt.Sprintf("LatticePolicy unmarshal failed: %v", err))
-	}
-	return &cp
-}
+func (c *LatticeCluster) DeepCopyObject() runtime.Object   { return deepCopyViaJSON(c, "LatticeCluster") }
+func (p *LatticePolicy) GetObjectKind() schema.ObjectKind  { return &p.TypeMeta }
+func (p *LatticePolicy) DeepCopyObject() runtime.Object    { return deepCopyViaJSON(p, "LatticePolicy") }
