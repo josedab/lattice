@@ -364,12 +364,68 @@ func (pr *PipelineRunner) evaluateSLOGate(exec *PipelineExecution, gate *GateChe
 	for _, sloName := range gate.SLOs {
 		for _, slo := range exec.Pipeline.Spec.SLOs {
 			if slo.Name == sloName {
-				// Evaluate SLO (simulated - in production would query metrics)
+				// Query metrics from controller if available
+				var value float64
+				metricsAvailable := false
+
+				if pr.controller != nil {
+					// Use deployment stats as metrics source
+					exec.mu.Lock()
+					stageResults := exec.StageResults
+					exec.mu.Unlock()
+
+					// Derive value from pipeline execution metrics
+					switch slo.Metric {
+					case "error_rate":
+						total := len(stageResults)
+						failures := 0
+						for _, sr := range stageResults {
+							if sr.Status == PipelineStatusFailed {
+								failures++
+							}
+						}
+						if total > 0 {
+							value = float64(failures) / float64(total)
+							metricsAvailable = true
+						}
+					case "success_rate":
+						total := len(stageResults)
+						successes := 0
+						for _, sr := range stageResults {
+							if sr.Status == PipelineStatusCompleted {
+								successes++
+							}
+						}
+						if total > 0 {
+							value = float64(successes) / float64(total)
+							metricsAvailable = true
+						}
+					}
+				}
+
+				// Evaluate against threshold using operator
+				sloPass := true
+				if metricsAvailable {
+					switch slo.Operator {
+					case "lt":
+						sloPass = value < slo.Threshold
+					case "lte":
+						sloPass = value <= slo.Threshold
+					case "gt":
+						sloPass = value > slo.Threshold
+					case "gte":
+						sloPass = value >= slo.Threshold
+					default:
+						sloPass = value <= slo.Threshold
+					}
+				}
+
 				result := SLOResult{
 					SLOName:     slo.Name,
 					Metric:      slo.Metric,
+					Value:       value,
 					Threshold:   slo.Threshold,
-					Passed:      true, // Default pass; real impl queries metrics
+					Passed:      sloPass,
 					EvaluatedAt: time.Now(),
 				}
 
