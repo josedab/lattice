@@ -259,7 +259,9 @@ func tickCmd() tea.Cmd {
 
 func (d *Dashboard) fetchData() tea.Msg {
 	if d.adminClient == nil {
-		return dataMsg{data: d.generateMockData(), err: nil}
+		data := d.generateMockData()
+		data.NodeID = data.NodeID + " [DEMO]"
+		return dataMsg{data: data, err: nil}
 	}
 	data, err := d.adminClient.GetDashboardData()
 	return dataMsg{data: data, err: err}
