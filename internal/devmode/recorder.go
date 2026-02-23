@@ -31,6 +31,22 @@ const (
 	ModeMock                    // Use mock responses
 )
 
+// String returns the string representation of the mode.
+func (m Mode) String() string {
+	switch m {
+	case ModePassthrough:
+		return "passthrough"
+	case ModeRecord:
+		return "record"
+	case ModeReplay:
+		return "replay"
+	case ModeMock:
+		return "mock"
+	default:
+		return "unknown"
+	}
+}
+
 // Recorder records HTTP request/response pairs for later replay.
 type Recorder struct {
 	mode       Mode
