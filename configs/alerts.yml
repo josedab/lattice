@@ -1,0 +1,80 @@
+# Lattice Proxy - Prometheus Alerting Rules
+# Import into Prometheus via rule_files configuration.
+
+groups:
+  - name: lattice_proxy
+    rules:
+      - alert: LatticeHighErrorRate
+        expr: |
+          sum(rate(lattice_requests_total{status=~"5.."}[5m]))
+          / sum(rate(lattice_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Lattice proxy error rate above 5%"
+          description: "{{ $value | humanizePercentage }} of requests are returning 5xx errors."
+
+      - alert: LatticeHighLatency
+        expr: histogram_quantile(0.99, rate(lattice_request_duration_seconds_bucket[5m])) > 1.0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lattice P99 latency above 1 second"
+          description: "P99 request latency is {{ $value | humanizeDuration }}."
+
+      - alert: LatticeNoHealthyUpstreams
+        expr: lattice_upstream_healthy == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No healthy upstreams for cluster {{ $labels.cluster }}"
+          description: "All endpoints in cluster {{ $labels.cluster }} are unhealthy."
+
+      - alert: LatticeCircuitBreakerOpen
+        expr: lattice_circuit_breaker_state == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Circuit breaker open for cluster {{ $labels.cluster }}"
+          description: "Circuit breaker has been open for 2+ minutes."
+
+      - alert: LatticeConnectionPoolExhaustion
+        expr: |
+          lattice_connection_pool_active / lattice_connection_pool_size > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Connection pool >90% utilized for {{ $labels.cluster }}"
+          description: "{{ $value | humanizePercentage }} pool utilization."
+
+      - alert: LatticeHighRateLimiting
+        expr: rate(lattice_rate_limited_requests_total[5m]) > 100
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: "High rate limiting activity"
+          description: "{{ $value }} requests/sec being rate limited."
+
+      - alert: LatticeHighMemory
+        expr: process_resident_memory_bytes{job="lattice"} > 500 * 1024 * 1024
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lattice memory usage above 500MB"
+          description: "Current memory: {{ $value | humanize1024 }}B."
+
+      - alert: LatticeHighGoroutines
+        expr: go_goroutines{job="lattice"} > 10000
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lattice goroutine count above 10,000"
+          description: "Current goroutines: {{ $value }}. Possible goroutine leak."

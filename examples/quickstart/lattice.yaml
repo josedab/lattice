@@ -1,0 +1,27 @@
+# Lattice configuration for the quickstart demo.
+# Routes /api/ requests to the backend pool and everything else to a static server.
+
+node:
+  id: quickstart-node
+  cluster: quickstart
+
+admin:
+  address: ":15000"
+
+static_resources:
+  listeners:
+    - name: http_listener
+      address: "0.0.0.0"
+      port: 8080
+
+  clusters:
+    - name: backend_pool
+      type: STATIC
+      lb_policy: ROUND_ROBIN
+      connect_timeout: 5s
+      load_assignment:
+        endpoints:
+          - address: "backend-1"
+            port: 80
+          - address: "backend-2"
+            port: 80
