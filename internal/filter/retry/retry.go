@@ -32,6 +32,10 @@ type Config struct {
 
 	// Backoff is the backoff configuration.
 	Backoff *BackoffConfig
+
+	// BudgetEnabled enables retry budget enforcement.
+	// When true, ShouldRetry checks cluster retry budgets to prevent retry storms.
+	BudgetEnabled bool
 }
 
 // Condition defines when to retry.
@@ -104,6 +108,10 @@ func NewFromConfig(config map[string]any) (types.Filter, error) {
 		}
 	}
 
+	if budgetEnabled, ok := config["budget_enabled"].(bool); ok {
+		retryConfig.BudgetEnabled = budgetEnabled
+	}
+
 	return New(retryConfig), nil
 }
 
@@ -124,10 +132,30 @@ func (f *Filter) OnResponse(_ context.Context, _ *types.RequestContext) types.Fi
 	return types.FilterContinue
 }
 
+// RetryBudget is the interface used to check retry budget allowance.
+type RetryBudget interface {
+	AllowRetry() bool
+	RecordRetry()
+	RecordRequest()
+}
+
 // ShouldRetry determines if a request should be retried.
 func (f *Filter) ShouldRetry(resp *http.Response, err error, attempt int) bool {
+	return f.ShouldRetryWithBudget(resp, err, attempt, nil)
+}
+
+// ShouldRetryWithBudget determines if a request should be retried,
+// checking the retry budget if provided and budget enforcement is enabled.
+func (f *Filter) ShouldRetryWithBudget(resp *http.Response, err error, attempt int, budget RetryBudget) bool {
 	if attempt >= f.config.MaxRetries {
 		return false
+	}
+
+	// Check retry budget if enabled
+	if f.config.BudgetEnabled && budget != nil {
+		if !budget.AllowRetry() {
+			return false
+		}
 	}
 
 	if err != nil {

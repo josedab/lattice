@@ -320,3 +320,65 @@ func TestIsRetryable(t *testing.T) {
 		})
 	}
 }
+
+// mockBudget implements RetryBudget for testing.
+type mockBudget struct {
+	allowed bool
+}
+
+func (m *mockBudget) AllowRetry() bool { return m.allowed }
+func (m *mockBudget) RecordRetry()     {}
+func (m *mockBudget) RecordRequest()   {}
+
+func TestShouldRetryWithBudget_Denied(t *testing.T) {
+	f := New(&Config{
+		MaxRetries:    3,
+		RetryOn:       []Condition{Condition5xx},
+		BudgetEnabled: true,
+	})
+
+	resp := &http.Response{StatusCode: 500}
+
+	// Budget exhausted - should deny
+	budget := &mockBudget{allowed: false}
+	if f.ShouldRetryWithBudget(resp, nil, 0, budget) {
+		t.Error("expected retry to be denied when budget exhausted")
+	}
+
+	// Budget available - should allow
+	budget.allowed = true
+	if !f.ShouldRetryWithBudget(resp, nil, 0, budget) {
+		t.Error("expected retry to be allowed when budget available")
+	}
+}
+
+func TestShouldRetryWithBudget_DisabledIgnoresBudget(t *testing.T) {
+	f := New(&Config{
+		MaxRetries:    3,
+		RetryOn:       []Condition{Condition5xx},
+		BudgetEnabled: false,
+	})
+
+	resp := &http.Response{StatusCode: 500}
+	budget := &mockBudget{allowed: false}
+
+	// Budget disabled - should ignore budget and allow
+	if !f.ShouldRetryWithBudget(resp, nil, 0, budget) {
+		t.Error("expected retry to be allowed when budget disabled")
+	}
+}
+
+func TestShouldRetryWithBudget_NilBudget(t *testing.T) {
+	f := New(&Config{
+		MaxRetries:    3,
+		RetryOn:       []Condition{Condition5xx},
+		BudgetEnabled: true,
+	})
+
+	resp := &http.Response{StatusCode: 500}
+
+	// Nil budget with budget enabled - should still allow
+	if !f.ShouldRetryWithBudget(resp, nil, 0, nil) {
+		t.Error("expected retry to be allowed with nil budget")
+	}
+}

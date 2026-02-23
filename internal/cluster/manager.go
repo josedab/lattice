@@ -132,14 +132,16 @@ type Cluster struct {
 	endpoints    []*Endpoint
 	loadBalancer LoadBalancer
 	connPool     *ConnectionPool
+	retryBudget  *RetryBudget
 	mu           sync.RWMutex
 }
 
 // NewCluster creates a new cluster.
 func NewCluster(cfg types.ClusterConfig) (*Cluster, error) {
 	c := &Cluster{
-		config:   cfg,
-		connPool: NewConnectionPool(cfg.MaxConnections, cfg.IdleTimeout),
+		config:      cfg,
+		connPool:    NewConnectionPool(cfg.MaxConnections, cfg.IdleTimeout),
+		retryBudget: NewRetryBudget(nil),
 	}
 
 	// Create load balancer
@@ -289,6 +291,11 @@ func (c *Cluster) GetEndpoints() []*Endpoint {
 	result := make([]*Endpoint, len(c.endpoints))
 	copy(result, c.endpoints)
 	return result
+}
+
+// RetryBudget returns the cluster's retry budget tracker.
+func (c *Cluster) RetryBudget() *RetryBudget {
+	return c.retryBudget
 }
 
 // Endpoint represents a single upstream endpoint.
