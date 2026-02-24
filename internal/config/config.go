@@ -44,6 +44,8 @@ type ServerConfig struct {
 	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
 	// MaxConcurrentRequests limits proxy-level concurrency. 0 = unlimited.
 	MaxConcurrentRequests int `yaml:"max_concurrent_requests"`
+	// DefaultRequestTimeout is the maximum time to wait for a request to complete (default: 60s, 0 = unlimited).
+	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout"`
 }
 
 // NodeConfig identifies this node.
@@ -56,14 +58,81 @@ type NodeConfig struct {
 
 // AdminConfig configures the admin server.
 type AdminConfig struct {
-	Address     string `yaml:"address"`
-	EnablePprof bool   `yaml:"enable_pprof"`
+	Address     string          `yaml:"address"`
+	EnablePprof bool            `yaml:"enable_pprof"`
+	CORS        AdminCORSConfig `yaml:"cors"`
+}
+
+// AdminCORSConfig configures CORS for the admin API.
+type AdminCORSConfig struct {
+	Enabled        bool     `yaml:"enabled"`
+	AllowedOrigins []string `yaml:"allowed_origins"`
+	AllowedMethods []string `yaml:"allowed_methods"`
+	AllowedHeaders []string `yaml:"allowed_headers"`
+	MaxAge         int      `yaml:"max_age"`
 }
 
 // StaticResources contains static configuration.
 type StaticResources struct {
-	Listeners []ListenerConfig `yaml:"listeners"`
-	Clusters  []ClusterConfig  `yaml:"clusters"`
+	Listeners    []ListenerConfig    `yaml:"listeners"`
+	Clusters     []ClusterConfig     `yaml:"clusters"`
+	VirtualHosts []VirtualHostConfig `yaml:"virtual_hosts"`
+}
+
+// VirtualHostConfig configures a virtual host with routes.
+type VirtualHostConfig struct {
+	Name    string        `yaml:"name"`
+	Domains []string      `yaml:"domains"`
+	Routes  []RouteConfig `yaml:"routes"`
+}
+
+// RouteConfig configures a route.
+type RouteConfig struct {
+	Name  string            `yaml:"name"`
+	Match RouteMatchConfig  `yaml:"match"`
+	Route RouteActionConfig `yaml:"route"`
+	// FilterChain is the name of the filter chain to apply to this route.
+	// If empty, the "default" filter chain is used.
+	FilterChain string `yaml:"filter_chain"`
+	// RequestTimeout overrides the server-level request timeout for this route.
+	RequestTimeout time.Duration `yaml:"request_timeout"`
+	// RetryPolicy configures retries for this route.
+	RetryPolicy *RetryPolicyConfig `yaml:"retry_policy"`
+}
+
+// RouteMatchConfig configures route matching criteria.
+type RouteMatchConfig struct {
+	PathPrefix  string            `yaml:"prefix"`
+	PathExact   string            `yaml:"path"`
+	PathRegex   string            `yaml:"regex"`
+	Headers     map[string]string `yaml:"headers"`
+	HeaderRegex map[string]string `yaml:"header_regex"`
+	Methods     []string          `yaml:"methods"`
+	QueryParams map[string]string `yaml:"query_params"`
+}
+
+// RouteActionConfig configures the route action.
+type RouteActionConfig struct {
+	Cluster          string                  `yaml:"cluster"`
+	WeightedClusters []WeightedClusterConfig `yaml:"weighted_clusters"`
+	HostRewrite      string                  `yaml:"host_rewrite"`
+	PrefixRewrite    string                  `yaml:"prefix_rewrite"`
+	Timeout          time.Duration           `yaml:"timeout"`
+}
+
+// WeightedClusterConfig configures a weighted cluster for traffic splitting.
+type WeightedClusterConfig struct {
+	Name   string `yaml:"name"`
+	Weight uint32 `yaml:"weight"`
+}
+
+// RetryPolicyConfig configures retry behavior.
+type RetryPolicyConfig struct {
+	NumRetries    uint32        `yaml:"num_retries"`
+	RetryOn       []string      `yaml:"retry_on"`
+	PerTryTimeout time.Duration `yaml:"per_try_timeout"`
+	BackoffBase   time.Duration `yaml:"backoff_base"`
+	BackoffMax    time.Duration `yaml:"backoff_max"`
 }
 
 // DynamicResources contains dynamic configuration sources.
@@ -236,6 +305,9 @@ func (c *Config) Validate() error {
 	if c.Server.ShutdownTimeout < 0 {
 		return fmt.Errorf("server: shutdown_timeout must be non-negative")
 	}
+	if c.Server.DefaultRequestTimeout < 0 {
+		return fmt.Errorf("server: default_request_timeout must be non-negative")
+	}
 
 	// Validate listeners
 	for i, l := range c.StaticResources.Listeners {
@@ -296,6 +368,33 @@ func (c *Config) Validate() error {
 	// Validate tracing
 	if err := validateTracing(&c.Tracing); err != nil {
 		return err
+	}
+
+	// Validate virtual hosts and routes
+	clusterNames := make(map[string]bool)
+	for _, cl := range c.StaticResources.Clusters {
+		clusterNames[cl.Name] = true
+	}
+	for i, vh := range c.StaticResources.VirtualHosts {
+		if vh.Name == "" {
+			return fmt.Errorf("virtual_host %d: name required", i)
+		}
+		if len(vh.Domains) == 0 {
+			return fmt.Errorf("virtual_host %s: at least one domain required", vh.Name)
+		}
+		for j, route := range vh.Routes {
+			if route.Route.Cluster == "" && len(route.Route.WeightedClusters) == 0 {
+				return fmt.Errorf("virtual_host %s route %d: cluster or weighted_clusters required", vh.Name, j)
+			}
+			if route.Route.Cluster != "" && !clusterNames[route.Route.Cluster] {
+				return fmt.Errorf("virtual_host %s route %d: cluster %q not defined", vh.Name, j, route.Route.Cluster)
+			}
+			for _, wc := range route.Route.WeightedClusters {
+				if !clusterNames[wc.Name] {
+					return fmt.Errorf("virtual_host %s route %d: weighted cluster %q not defined", vh.Name, j, wc.Name)
+				}
+			}
+		}
 	}
 
 	// Validate dynamic resources
@@ -507,7 +606,70 @@ func (c *Config) ToClusterConfigs() []types.ClusterConfig {
 	return configs
 }
 
-// DefaultConfig returns a default configuration.
+// ToRouteConfigs converts static virtual host configuration to internal types.
+func (c *Config) ToRouteConfigs() []*types.VirtualHost {
+	vhosts := make([]*types.VirtualHost, 0, len(c.StaticResources.VirtualHosts))
+
+	for _, vhCfg := range c.StaticResources.VirtualHosts {
+		vh := &types.VirtualHost{
+			Name:    vhCfg.Name,
+			Domains: vhCfg.Domains,
+			Routes:  make([]*types.RouteConfig, 0, len(vhCfg.Routes)),
+		}
+
+		for _, rc := range vhCfg.Routes {
+			route := &types.RouteConfig{
+				Name:           rc.Name,
+				FilterChain:    rc.FilterChain,
+				RequestTimeout: rc.RequestTimeout,
+				Match: &types.RouteMatch{
+					PathPrefix:  rc.Match.PathPrefix,
+					PathExact:   rc.Match.PathExact,
+					PathRegex:   rc.Match.PathRegex,
+					Headers:     rc.Match.Headers,
+					HeaderRegex: rc.Match.HeaderRegex,
+					Methods:     rc.Match.Methods,
+					QueryParams: rc.Match.QueryParams,
+				},
+				Action: &types.RouteAction{
+					Cluster:       rc.Route.Cluster,
+					HostRewrite:   rc.Route.HostRewrite,
+					PrefixRewrite: rc.Route.PrefixRewrite,
+					Timeout:       rc.Route.Timeout,
+				},
+			}
+
+			// Convert weighted clusters
+			for _, wc := range rc.Route.WeightedClusters {
+				route.Action.WeightedClusters = append(route.Action.WeightedClusters, types.WeightedCluster{
+					Name:   wc.Name,
+					Weight: wc.Weight,
+				})
+			}
+
+			// Convert retry policy
+			if rc.RetryPolicy != nil {
+				route.RetryPolicy = &types.RetryPolicy{
+					NumRetries:    rc.RetryPolicy.NumRetries,
+					RetryOn:       rc.RetryPolicy.RetryOn,
+					PerTryTimeout: rc.RetryPolicy.PerTryTimeout,
+				}
+				if rc.RetryPolicy.BackoffBase > 0 {
+					route.RetryPolicy.RetryBackoff = &types.BackoffConfig{
+						BaseInterval: rc.RetryPolicy.BackoffBase,
+						MaxInterval:  rc.RetryPolicy.BackoffMax,
+					}
+				}
+			}
+
+			vh.Routes = append(vh.Routes, route)
+		}
+
+		vhosts = append(vhosts, vh)
+	}
+
+	return vhosts
+}
 func DefaultConfig() *Config {
 	return &Config{
 		Node: NodeConfig{
@@ -523,4 +685,88 @@ func DefaultConfig() *Config {
 			Format: "json",
 		},
 	}
+}
+
+// SafeConfigDump returns a copy of the configuration suitable for the admin API.
+// TLS file paths are included but secret references are masked.
+type SafeConfigDump struct {
+	Node            NodeConfig     `json:"node"`
+	Admin           AdminConfig    `json:"admin"`
+	Server          ServerConfig   `json:"server"`
+	StaticResources SafeStaticDump `json:"static_resources"`
+	Tracing         TracingConfig  `json:"tracing"`
+	Logging         LoggingConfig  `json:"logging"`
+}
+
+// SafeStaticDump is static resources with sensitive fields masked.
+type SafeStaticDump struct {
+	Listeners []SafeListenerDump `json:"listeners"`
+	Clusters  []ClusterConfig    `json:"clusters"`
+}
+
+// SafeListenerDump is a listener config with TLS key paths masked.
+type SafeListenerDump struct {
+	Name         string                `json:"name"`
+	Address      string                `json:"address"`
+	Port         uint16                `json:"port"`
+	FilterChains []SafeFilterChainDump `json:"filter_chains"`
+}
+
+// SafeFilterChainDump is a filter chain with TLS secrets masked.
+type SafeFilterChainDump struct {
+	Name    string         `json:"name"`
+	TLS     *SafeTLSDump   `json:"tls,omitempty"`
+	Filters []FilterConfig `json:"filters"`
+}
+
+// SafeTLSDump is TLS config with key file path masked.
+type SafeTLSDump struct {
+	CertFile          string   `json:"cert_file"`
+	KeyFile           string   `json:"key_file"`
+	CAFile            string   `json:"ca_file,omitempty"`
+	RequireClientCert bool     `json:"require_client_cert"`
+	ALPNProtocols     []string `json:"alpn_protocols,omitempty"`
+	MinVersion        string   `json:"min_version,omitempty"`
+}
+
+// ToSafeDump returns a config dump with sensitive values masked.
+func (c *Config) ToSafeDump() *SafeConfigDump {
+	dump := &SafeConfigDump{
+		Node:    c.Node,
+		Admin:   c.Admin,
+		Server:  c.Server,
+		Tracing: c.Tracing,
+		Logging: c.Logging,
+		StaticResources: SafeStaticDump{
+			Clusters: c.StaticResources.Clusters,
+		},
+	}
+
+	for _, l := range c.StaticResources.Listeners {
+		sl := SafeListenerDump{
+			Name:    l.Name,
+			Address: l.Address,
+			Port:    l.Port,
+		}
+		for _, fc := range l.FilterChains {
+			sfc := SafeFilterChainDump{
+				Name:    fc.Name,
+				Filters: fc.Filters,
+			}
+			if fc.TLS != nil {
+				sfc.TLS = &SafeTLSDump{
+					CertFile:          MaskSecrets(fc.TLS.CertFile),
+					KeyFile:           "***",
+					CAFile:            fc.TLS.CAFile,
+					RequireClientCert: fc.TLS.RequireClientCert,
+					ALPNProtocols:     fc.TLS.ALPNProtocols,
+					MinVersion:        fc.TLS.MinVersion,
+				}
+			}
+			sl.FilterChains = append(sl.FilterChains, sfc)
+		}
+		dump.StaticResources.Listeners = append(dump.StaticResources.Listeners, sl)
+	}
+
+	return dump
 }

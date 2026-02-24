@@ -400,6 +400,9 @@ type GraphQLConfig struct {
 	// Enabled enables GraphQL federation
 	Enabled bool `yaml:"enabled"`
 
+	// PathPrefix is the URL path prefix for GraphQL requests (default: /graphql)
+	PathPrefix string `yaml:"path_prefix"`
+
 	// Upstreams defines GraphQL upstream services
 	Upstreams []GraphQLUpstreamConfig `yaml:"upstreams"`
 

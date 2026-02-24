@@ -143,6 +143,19 @@ static_resources:
         endpoints:
           - address: "127.0.0.1"
             port: 9001
+
+  virtual_hosts:
+    - name: default
+      domains: ["*"]
+      routes:
+        - name: default_route
+          match:
+            prefix: /
+          route:
+            cluster: backend_service
+          retry_policy:
+            num_retries: 3
+            retry_on: ["5xx", "gateway-error"]
 ```
 
 ### Environment Variables

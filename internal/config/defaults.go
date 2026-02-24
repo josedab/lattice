@@ -8,12 +8,13 @@ import "time"
 // and configuration file generation.
 const (
 	// Server defaults
-	DefaultAdminAddress    = ":15000"
-	DefaultShutdownTimeout = 30 * time.Second
-	DefaultReadTimeout     = 60 * time.Second
-	DefaultWriteTimeout    = 60 * time.Second
-	DefaultIdleTimeout     = 120 * time.Second
-	DefaultMaxHeaderBytes  = 1 << 20 // 1 MB
+	DefaultAdminAddress         = ":15000"
+	DefaultShutdownTimeout      = 30 * time.Second
+	DefaultReadTimeout          = 60 * time.Second
+	DefaultWriteTimeout         = 60 * time.Second
+	DefaultIdleTimeout          = 120 * time.Second
+	DefaultMaxHeaderBytes       = 1 << 20 // 1 MB
+	DefaultServerRequestTimeout = 60 * time.Second
 
 	// Connection pool defaults
 	DefaultMaxConnections     = 1000

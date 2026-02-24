@@ -46,6 +46,27 @@ static_resources:
               - h2
               - http/1.1
 
+  virtual_hosts:
+    - name: default
+      domains: ["*"]
+      routes:
+        - name: api_route
+          match:
+            prefix: /api/
+          route:
+            cluster: api_service
+          request_timeout: 30s
+          retry_policy:
+            num_retries: 3
+            retry_on: ["5xx", "gateway-error"]
+            backoff_base: 25ms
+            backoff_max: 250ms
+        - name: default_route
+          match:
+            prefix: /
+          route:
+            cluster: backend_service
+
   clusters:
     - name: backend_service
       type: STATIC

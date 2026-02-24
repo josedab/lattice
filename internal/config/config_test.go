@@ -1289,6 +1289,432 @@ tracing:
 	}
 }
 
+func TestValidateNegativeDefaultRequestTimeout(t *testing.T) {
+	yaml := `
+node:
+  id: test-node
+server:
+  default_request_timeout: -5s
+`
+	_, err := Parse([]byte(yaml))
+	if err == nil {
+		t.Error("expected error for negative default_request_timeout")
+	}
+}
+
+func TestParseDefaultRequestTimeout(t *testing.T) {
+	yaml := `
+node:
+  id: test-node
+server:
+  default_request_timeout: 45s
+`
+	cfg, err := Parse([]byte(yaml))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Server.DefaultRequestTimeout != 45*time.Second {
+		t.Errorf("expected 45s, got %v", cfg.Server.DefaultRequestTimeout)
+	}
+}
+
+func TestToRouteConfigs(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "default",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "api_route",
+							Match: RouteMatchConfig{
+								PathPrefix: "/api/",
+								Methods:    []string{"GET", "POST"},
+								Headers:    map[string]string{"x-env": "prod"},
+							},
+							Route: RouteActionConfig{
+								Cluster:     "api_service",
+								HostRewrite: "api.internal",
+								Timeout:     10 * time.Second,
+							},
+							RequestTimeout: 30 * time.Second,
+							RetryPolicy: &RetryPolicyConfig{
+								NumRetries:    3,
+								RetryOn:       []string{"5xx", "gateway-error"},
+								PerTryTimeout: 5 * time.Second,
+								BackoffBase:   100 * time.Millisecond,
+								BackoffMax:    1 * time.Second,
+							},
+						},
+						{
+							Name: "weighted_route",
+							Match: RouteMatchConfig{
+								PathExact: "/canary",
+							},
+							Route: RouteActionConfig{
+								WeightedClusters: []WeightedClusterConfig{
+									{Name: "v1", Weight: 90},
+									{Name: "v2", Weight: 10},
+								},
+							},
+						},
+					},
+				},
+				{
+					Name:    "example_host",
+					Domains: []string{"example.com", "www.example.com"},
+					Routes: []RouteConfig{
+						{
+							Name: "root",
+							Match: RouteMatchConfig{
+								PathPrefix: "/",
+							},
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	vhosts := cfg.ToRouteConfigs()
+
+	if len(vhosts) != 2 {
+		t.Fatalf("expected 2 virtual hosts, got %d", len(vhosts))
+	}
+
+	// Check first virtual host
+	vh := vhosts[0]
+	if vh.Name != "default" {
+		t.Errorf("expected name 'default', got %q", vh.Name)
+	}
+	if len(vh.Domains) != 1 || vh.Domains[0] != "*" {
+		t.Errorf("unexpected domains: %v", vh.Domains)
+	}
+	if len(vh.Routes) != 2 {
+		t.Fatalf("expected 2 routes, got %d", len(vh.Routes))
+	}
+
+	// Check api_route
+	r := vh.Routes[0]
+	if r.Name != "api_route" {
+		t.Errorf("expected route name 'api_route', got %q", r.Name)
+	}
+	if r.Match.PathPrefix != "/api/" {
+		t.Errorf("expected path prefix '/api/', got %q", r.Match.PathPrefix)
+	}
+	if len(r.Match.Methods) != 2 {
+		t.Errorf("expected 2 methods, got %d", len(r.Match.Methods))
+	}
+	if r.Match.Headers["x-env"] != "prod" {
+		t.Errorf("expected header x-env=prod")
+	}
+	if r.Action.Cluster != "api_service" {
+		t.Errorf("expected cluster 'api_service', got %q", r.Action.Cluster)
+	}
+	if r.Action.HostRewrite != "api.internal" {
+		t.Errorf("expected host rewrite 'api.internal', got %q", r.Action.HostRewrite)
+	}
+	if r.Action.Timeout != 10*time.Second {
+		t.Errorf("expected action timeout 10s, got %v", r.Action.Timeout)
+	}
+	if r.RequestTimeout != 30*time.Second {
+		t.Errorf("expected request timeout 30s, got %v", r.RequestTimeout)
+	}
+
+	// Check retry policy conversion
+	if r.RetryPolicy == nil {
+		t.Fatal("expected retry policy")
+	}
+	if r.RetryPolicy.NumRetries != 3 {
+		t.Errorf("expected 3 retries, got %d", r.RetryPolicy.NumRetries)
+	}
+	if len(r.RetryPolicy.RetryOn) != 2 {
+		t.Errorf("expected 2 retry conditions, got %d", len(r.RetryPolicy.RetryOn))
+	}
+	if r.RetryPolicy.PerTryTimeout != 5*time.Second {
+		t.Errorf("expected per-try timeout 5s, got %v", r.RetryPolicy.PerTryTimeout)
+	}
+	if r.RetryPolicy.RetryBackoff == nil {
+		t.Fatal("expected retry backoff")
+	}
+	if r.RetryPolicy.RetryBackoff.BaseInterval != 100*time.Millisecond {
+		t.Errorf("expected base interval 100ms, got %v", r.RetryPolicy.RetryBackoff.BaseInterval)
+	}
+	if r.RetryPolicy.RetryBackoff.MaxInterval != 1*time.Second {
+		t.Errorf("expected max interval 1s, got %v", r.RetryPolicy.RetryBackoff.MaxInterval)
+	}
+
+	// Check weighted_route
+	wr := vh.Routes[1]
+	if wr.Action.Cluster != "" {
+		t.Errorf("expected empty cluster for weighted route, got %q", wr.Action.Cluster)
+	}
+	if len(wr.Action.WeightedClusters) != 2 {
+		t.Fatalf("expected 2 weighted clusters, got %d", len(wr.Action.WeightedClusters))
+	}
+	if wr.Action.WeightedClusters[0].Name != "v1" || wr.Action.WeightedClusters[0].Weight != 90 {
+		t.Errorf("unexpected weighted cluster 0: %+v", wr.Action.WeightedClusters[0])
+	}
+	if wr.Action.WeightedClusters[1].Name != "v2" || wr.Action.WeightedClusters[1].Weight != 10 {
+		t.Errorf("unexpected weighted cluster 1: %+v", wr.Action.WeightedClusters[1])
+	}
+
+	// Check second virtual host
+	vh2 := vhosts[1]
+	if vh2.Name != "example_host" {
+		t.Errorf("expected name 'example_host', got %q", vh2.Name)
+	}
+	if len(vh2.Domains) != 2 {
+		t.Errorf("expected 2 domains, got %d", len(vh2.Domains))
+	}
+}
+
+func TestToRouteConfigs_Empty(t *testing.T) {
+	cfg := &Config{}
+	vhosts := cfg.ToRouteConfigs()
+	if len(vhosts) != 0 {
+		t.Errorf("expected 0 virtual hosts, got %d", len(vhosts))
+	}
+}
+
+func TestToRouteConfigs_NoRetryPolicy(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name:  "simple",
+							Match: RouteMatchConfig{PathPrefix: "/"},
+							Route: RouteActionConfig{Cluster: "backend"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	vhosts := cfg.ToRouteConfigs()
+	if len(vhosts) != 1 {
+		t.Fatalf("expected 1 virtual host, got %d", len(vhosts))
+	}
+	if vhosts[0].Routes[0].RetryPolicy != nil {
+		t.Error("expected nil retry policy for route without retry config")
+	}
+}
+
+func TestValidateVirtualHosts(t *testing.T) {
+	tests := []struct {
+		name    string
+		cfg     Config
+		wantErr string
+	}{
+		{
+			name: "missing virtual host name",
+			cfg: Config{
+				StaticResources: StaticResources{
+					VirtualHosts: []VirtualHostConfig{
+						{Domains: []string{"*"}, Routes: []RouteConfig{{Route: RouteActionConfig{Cluster: "x"}}}},
+					},
+					Clusters: []ClusterConfig{{Name: "x"}},
+				},
+			},
+			wantErr: "name required",
+		},
+		{
+			name: "missing domains",
+			cfg: Config{
+				StaticResources: StaticResources{
+					VirtualHosts: []VirtualHostConfig{
+						{Name: "test", Routes: []RouteConfig{{Route: RouteActionConfig{Cluster: "x"}}}},
+					},
+					Clusters: []ClusterConfig{{Name: "x"}},
+				},
+			},
+			wantErr: "at least one domain required",
+		},
+		{
+			name: "route missing cluster",
+			cfg: Config{
+				StaticResources: StaticResources{
+					VirtualHosts: []VirtualHostConfig{
+						{Name: "test", Domains: []string{"*"}, Routes: []RouteConfig{{Route: RouteActionConfig{}}}},
+					},
+				},
+			},
+			wantErr: "cluster or weighted_clusters required",
+		},
+		{
+			name: "route references undefined cluster",
+			cfg: Config{
+				StaticResources: StaticResources{
+					VirtualHosts: []VirtualHostConfig{
+						{Name: "test", Domains: []string{"*"}, Routes: []RouteConfig{{Route: RouteActionConfig{Cluster: "missing"}}}},
+					},
+					Clusters: []ClusterConfig{{Name: "existing"}},
+				},
+			},
+			wantErr: `cluster "missing" not defined`,
+		},
+		{
+			name: "weighted cluster references undefined cluster",
+			cfg: Config{
+				StaticResources: StaticResources{
+					VirtualHosts: []VirtualHostConfig{
+						{
+							Name:    "test",
+							Domains: []string{"*"},
+							Routes: []RouteConfig{
+								{Route: RouteActionConfig{WeightedClusters: []WeightedClusterConfig{{Name: "nope", Weight: 100}}}},
+							},
+						},
+					},
+					Clusters: []ClusterConfig{{Name: "existing"}},
+				},
+			},
+			wantErr: `weighted cluster "nope" not defined`,
+		},
+		{
+			name: "valid route with cluster",
+			cfg: Config{
+				StaticResources: StaticResources{
+					VirtualHosts: []VirtualHostConfig{
+						{Name: "test", Domains: []string{"*"}, Routes: []RouteConfig{{Route: RouteActionConfig{Cluster: "backend"}}}},
+					},
+					Clusters: []ClusterConfig{{Name: "backend"}},
+				},
+			},
+			wantErr: "",
+		},
+		{
+			name: "valid route with weighted clusters",
+			cfg: Config{
+				StaticResources: StaticResources{
+					VirtualHosts: []VirtualHostConfig{
+						{
+							Name:    "test",
+							Domains: []string{"*"},
+							Routes: []RouteConfig{
+								{Route: RouteActionConfig{WeightedClusters: []WeightedClusterConfig{
+									{Name: "v1", Weight: 90},
+									{Name: "v2", Weight: 10},
+								}}},
+							},
+						},
+					},
+					Clusters: []ClusterConfig{{Name: "v1"}, {Name: "v2"}},
+				},
+			},
+			wantErr: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.cfg.Validate()
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("unexpected error: %v", err)
+				}
+			} else {
+				if err == nil {
+					t.Fatal("expected error, got nil")
+				}
+				if !contains(err.Error(), tt.wantErr) {
+					t.Errorf("expected error containing %q, got %q", tt.wantErr, err.Error())
+				}
+			}
+		})
+	}
+}
+
+func TestParseVirtualHostsFromYAML(t *testing.T) {
+	yaml := `
+node:
+  id: test
+  cluster: test
+static_resources:
+  clusters:
+    - name: backend
+      type: STATIC
+      load_assignment:
+        endpoints:
+          - address: "127.0.0.1"
+            port: 8080
+  virtual_hosts:
+    - name: default
+      domains: ["*"]
+      routes:
+        - name: catch_all
+          match:
+            prefix: /
+          route:
+            cluster: backend
+          request_timeout: 15s
+          retry_policy:
+            num_retries: 2
+            retry_on: ["5xx"]
+            per_try_timeout: 3s
+            backoff_base: 50ms
+            backoff_max: 500ms
+`
+	cfg, err := Parse([]byte(yaml))
+	if err != nil {
+		t.Fatalf("failed to parse: %v", err)
+	}
+
+	if len(cfg.StaticResources.VirtualHosts) != 1 {
+		t.Fatalf("expected 1 virtual host, got %d", len(cfg.StaticResources.VirtualHosts))
+	}
+
+	vh := cfg.StaticResources.VirtualHosts[0]
+	if vh.Name != "default" {
+		t.Errorf("expected name 'default', got %q", vh.Name)
+	}
+	if len(vh.Routes) != 1 {
+		t.Fatalf("expected 1 route, got %d", len(vh.Routes))
+	}
+
+	r := vh.Routes[0]
+	if r.Match.PathPrefix != "/" {
+		t.Errorf("expected prefix '/', got %q", r.Match.PathPrefix)
+	}
+	if r.Route.Cluster != "backend" {
+		t.Errorf("expected cluster 'backend', got %q", r.Route.Cluster)
+	}
+	if r.RequestTimeout != 15*time.Second {
+		t.Errorf("expected request timeout 15s, got %v", r.RequestTimeout)
+	}
+	if r.RetryPolicy == nil {
+		t.Fatal("expected retry policy")
+	}
+	if r.RetryPolicy.NumRetries != 2 {
+		t.Errorf("expected 2 retries, got %d", r.RetryPolicy.NumRetries)
+	}
+	if r.RetryPolicy.BackoffBase != 50*time.Millisecond {
+		t.Errorf("expected backoff base 50ms, got %v", r.RetryPolicy.BackoffBase)
+	}
+
+	// Verify ToRouteConfigs round-trip
+	vhosts := cfg.ToRouteConfigs()
+	if len(vhosts) != 1 {
+		t.Fatalf("expected 1 converted vhost, got %d", len(vhosts))
+	}
+	converted := vhosts[0].Routes[0]
+	if converted.RequestTimeout != 15*time.Second {
+		t.Errorf("converted timeout mismatch: %v", converted.RequestTimeout)
+	}
+	if converted.RetryPolicy.RetryBackoff.BaseInterval != 50*time.Millisecond {
+		t.Errorf("converted backoff base mismatch: %v", converted.RetryPolicy.RetryBackoff.BaseInterval)
+	}
+}
+
 // Helper function
 func contains(s, substr string) bool {
 	return len(s) >= len(substr) && (s == substr || len(s) > 0 && containsImpl(s, substr))

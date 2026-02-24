@@ -16,6 +16,8 @@ const (
 	ProtocolHTTP2
 	ProtocolGRPC
 	ProtocolTCP
+	ProtocolHTTP3
+	ProtocolWebSocket
 )
 
 func (p Protocol) String() string {
@@ -28,6 +30,10 @@ func (p Protocol) String() string {
 		return "gRPC"
 	case ProtocolTCP:
 		return "TCP"
+	case ProtocolHTTP3:
+		return "HTTP/3"
+	case ProtocolWebSocket:
+		return "WebSocket"
 	default:
 		return "Unknown"
 	}
@@ -70,6 +76,7 @@ type RouteConfig struct {
 	Match          *RouteMatch
 	Action         *RouteAction
 	Filters        []string
+	FilterChain    string // named filter chain to apply; empty means "default"
 	RequestTimeout time.Duration
 	IdleTimeout    time.Duration
 	RetryPolicy    *RetryPolicy
@@ -186,6 +193,22 @@ const (
 	ClusterTypeLogicalDNS
 	ClusterTypeEDS
 )
+
+// String returns the string representation of the cluster type.
+func (t ClusterType) String() string {
+	switch t {
+	case ClusterTypeStatic:
+		return "STATIC"
+	case ClusterTypeStrictDNS:
+		return "STRICT_DNS"
+	case ClusterTypeLogicalDNS:
+		return "LOGICAL_DNS"
+	case ClusterTypeEDS:
+		return "EDS"
+	default:
+		return "UNKNOWN"
+	}
+}
 
 // LoadBalancerType defines the load balancing algorithm.
 type LoadBalancerType int

@@ -23,6 +23,8 @@ func TestProtocol_String(t *testing.T) {
 		{ProtocolHTTP2, "HTTP/2"},
 		{ProtocolGRPC, "gRPC"},
 		{ProtocolTCP, "TCP"},
+		{ProtocolHTTP3, "HTTP/3"},
+		{ProtocolWebSocket, "WebSocket"},
 		{Protocol(999), "Unknown"},
 	}
 
@@ -52,6 +54,27 @@ func TestLoadBalancerType_String(t *testing.T) {
 		t.Run(tt.want, func(t *testing.T) {
 			if got := tt.lb.String(); got != tt.want {
 				t.Errorf("LoadBalancerType(%d).String() = %q, want %q", tt.lb, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestClusterType_String(t *testing.T) {
+	tests := []struct {
+		ct   ClusterType
+		want string
+	}{
+		{ClusterTypeStatic, "STATIC"},
+		{ClusterTypeStrictDNS, "STRICT_DNS"},
+		{ClusterTypeLogicalDNS, "LOGICAL_DNS"},
+		{ClusterTypeEDS, "EDS"},
+		{ClusterType(999), "UNKNOWN"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			if got := tt.ct.String(); got != tt.want {
+				t.Errorf("ClusterType(%d).String() = %q, want %q", tt.ct, got, tt.want)
 			}
 		})
 	}
