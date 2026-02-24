@@ -3,6 +3,7 @@ package nextgen
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"time"
@@ -23,6 +24,14 @@ type Logger interface {
 	Debug(msg string, fields ...map[string]any)
 }
 
+// ProxyServer defines the interface for wiring next-gen components into the proxy.
+// This avoids circular imports between nextgen and proxy packages.
+type ProxyServer interface {
+	SetEdgeCacheMiddleware(middleware func(http.Handler) http.Handler)
+	SetGraphQLHandler(handler http.Handler, pathPrefix string)
+	SetGRPCWebHandler(handler http.Handler)
+}
+
 // Components holds references to next-gen feature components.
 type Components struct {
 	EdgeCache        *edge.Cache
@@ -32,6 +41,16 @@ type Components struct {
 	ProtocolDetector *protocol.Detector
 	GitOpsController *gitops.GitOpsController
 	GraphQLGateway   *graphql.Gateway
+}
+
+// Stop gracefully shuts down all next-gen components.
+func (c *Components) Stop() {
+	if c == nil {
+		return
+	}
+	if c.GitOpsController != nil {
+		_ = c.GitOpsController.Stop()
+	}
 }
 
 // HealthStatus represents the health status of next-gen components.
@@ -192,11 +211,40 @@ func InitComponents(ctx context.Context, cfg *config.Config, logger Logger) *Com
 	return components
 }
 
+// WireProxyComponents connects next-gen components to the proxy request flow.
+func WireProxyComponents(server ProxyServer, components *Components, cfg *config.Config) {
+	if components == nil {
+		return
+	}
+
+	// Wire edge cache as middleware around the proxy handler
+	if components.EdgeCache != nil {
+		server.SetEdgeCacheMiddleware(components.EdgeCache.Middleware)
+	}
+
+	// Wire GraphQL gateway to handle requests at the configured path prefix
+	if components.GraphQLGateway != nil {
+		pathPrefix := cfg.NextGen.GraphQL.PathPrefix
+		if pathPrefix == "" {
+			pathPrefix = "/graphql"
+		}
+		server.SetGraphQLHandler(components.GraphQLGateway, pathPrefix)
+	}
+
+	// Wire gRPC-Web gateway to handle gRPC-Web requests
+	if components.GRPCWebGateway != nil {
+		server.SetGRPCWebHandler(components.GRPCWebGateway)
+	}
+}
+
 // RegisterAdminEndpoints registers admin API endpoints for next-gen components.
 func RegisterAdminEndpoints(adminServer *admin.Server, components *Components) {
 	if components == nil {
 		return
 	}
+
+	// Register component health checks for the main /health?verbose=true endpoint
+	RegisterHealthChecks(adminServer, components)
 
 	adminServer.HandleFunc("/v1/nextgen/health", func(w http.ResponseWriter, r *http.Request) {
 		health := GetHealth(components)
@@ -471,4 +519,82 @@ func checkGraphQLHealth(gateway *graphql.Gateway) *ComponentHealth {
 		return &ComponentHealth{Healthy: false, Status: "not_initialized", Message: "gateway not initialized"}
 	}
 	return &ComponentHealth{Healthy: true, Status: "healthy"}
+}
+
+// RegisterHealthChecks registers each enabled next-gen component as a named health
+// check on the admin server, making them visible via /health?verbose=true.
+func RegisterHealthChecks(adminServer *admin.Server, components *Components) {
+	if components == nil {
+		return
+	}
+
+	if components.EdgeCache != nil {
+		adminServer.AddHealthCheck("nextgen.edge_cache", func() error {
+			ch := checkEdgeCacheHealth(components.EdgeCache)
+			if !ch.Healthy {
+				return fmt.Errorf("%s: %s", ch.Status, ch.Message)
+			}
+			return nil
+		})
+	}
+
+	if components.GeoRouter != nil {
+		adminServer.AddHealthCheck("nextgen.geo_router", func() error {
+			ch := checkGeoRouterHealth(components.GeoRouter)
+			if !ch.Healthy {
+				return fmt.Errorf("%s: %s", ch.Status, ch.Message)
+			}
+			return nil
+		})
+	}
+
+	if components.FunctionRuntime != nil {
+		adminServer.AddHealthCheck("nextgen.function_runtime", func() error {
+			ch := checkFunctionRuntimeHealth(components.FunctionRuntime)
+			if !ch.Healthy {
+				return fmt.Errorf("%s: %s", ch.Status, ch.Message)
+			}
+			return nil
+		})
+	}
+
+	if components.GRPCWebGateway != nil {
+		adminServer.AddHealthCheck("nextgen.grpcweb", func() error {
+			ch := checkGRPCWebHealth(components.GRPCWebGateway)
+			if !ch.Healthy {
+				return fmt.Errorf("%s: %s", ch.Status, ch.Message)
+			}
+			return nil
+		})
+	}
+
+	if components.ProtocolDetector != nil {
+		adminServer.AddHealthCheck("nextgen.protocol_detector", func() error {
+			ch := checkProtocolDetectorHealth(components.ProtocolDetector)
+			if !ch.Healthy {
+				return fmt.Errorf("%s: %s", ch.Status, ch.Message)
+			}
+			return nil
+		})
+	}
+
+	if components.GitOpsController != nil {
+		adminServer.AddHealthCheck("nextgen.gitops", func() error {
+			ch := checkGitOpsHealth(components.GitOpsController)
+			if !ch.Healthy {
+				return fmt.Errorf("%s: %s", ch.Status, ch.Message)
+			}
+			return nil
+		})
+	}
+
+	if components.GraphQLGateway != nil {
+		adminServer.AddHealthCheck("nextgen.graphql", func() error {
+			ch := checkGraphQLHealth(components.GraphQLGateway)
+			if !ch.Healthy {
+				return fmt.Errorf("%s: %s", ch.Status, ch.Message)
+			}
+			return nil
+		})
+	}
 }
