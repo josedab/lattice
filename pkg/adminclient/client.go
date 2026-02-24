@@ -79,6 +79,7 @@ type NodeInfo struct {
 type ClusterInfo struct {
 	Name             string         `json:"name"`
 	Type             string         `json:"type"`
+	LBPolicy         string         `json:"lb_policy"`
 	HealthyEndpoints int            `json:"healthy_endpoints"`
 	TotalEndpoints   int            `json:"total_endpoints"`
 	Endpoints        []EndpointInfo `json:"endpoints"`
