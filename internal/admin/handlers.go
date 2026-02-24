@@ -13,26 +13,103 @@ import (
 )
 
 // handleHealth handles health check requests.
+// When ?verbose=true is specified, returns per-component health details.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
-	s.writeJSON(w, http.StatusOK, map[string]string{
-		"status": "healthy",
+	verbose := r.URL.Query().Get("verbose") == "true"
+
+	if !verbose {
+		s.writeJSON(w, http.StatusOK, map[string]string{
+			"status": "healthy",
+		})
+		return
+	}
+
+	s.healthMu.RLock()
+	checks := make(map[string]func() error, len(s.healthChecks))
+	for name, check := range s.healthChecks {
+		checks[name] = check
+	}
+	s.healthMu.RUnlock()
+
+	components := make(map[string]string, len(checks))
+	allHealthy := true
+	for name, check := range checks {
+		if err := check(); err != nil {
+			components[name] = err.Error()
+			allHealthy = false
+		} else {
+			components[name] = "healthy"
+		}
+	}
+
+	status := "healthy"
+	httpStatus := http.StatusOK
+	if !allHealthy {
+		status = "degraded"
+		httpStatus = http.StatusOK // degraded is still 200; not fully down
+	}
+
+	s.writeJSON(w, httpStatus, map[string]any{
+		"status":     status,
+		"components": components,
 	})
 }
 
 // handleReady handles readiness check requests.
 func (s *Server) handleReady(w http.ResponseWriter, r *http.Request) {
-	// Check if we're ready to serve traffic
-	ready := true // Add actual readiness checks here
+	reasons := s.checkReadiness()
 
-	if ready {
+	if len(reasons) == 0 {
 		s.writeJSON(w, http.StatusOK, map[string]string{
 			"status": "ready",
 		})
 	} else {
-		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"status": "not ready",
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+			"status":  "not ready",
+			"reasons": reasons,
 		})
 	}
+}
+
+// checkReadiness returns a list of reasons the proxy is not ready.
+// An empty slice means the proxy is ready.
+func (s *Server) checkReadiness() []string {
+	var reasons []string
+
+	// Check that cluster manager is available and has at least one cluster with healthy endpoints
+	if s.clusters != nil {
+		clusterNames := s.clusters.ListClusters()
+		if len(clusterNames) > 0 {
+			allUnhealthy := true
+			for _, name := range clusterNames {
+				cl := s.clusters.GetCluster(name)
+				if cl == nil {
+					continue
+				}
+				for _, ep := range cl.GetEndpoints() {
+					if ep.IsHealthy() {
+						allUnhealthy = false
+						break
+					}
+				}
+				if !allUnhealthy {
+					break
+				}
+			}
+			if allUnhealthy {
+				reasons = append(reasons, "no healthy endpoints in any cluster")
+			}
+		}
+	}
+
+	// Check custom readiness checks
+	for _, check := range s.readinessChecks {
+		if err := check(); err != nil {
+			reasons = append(reasons, err.Error())
+		}
+	}
+
+	return reasons
 }
 
 // handleServerInfo returns server information.
@@ -51,10 +128,28 @@ func (s *Server) handleServerInfo(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, info)
 }
 
+// handleVersion returns lightweight version information.
+func (s *Server) handleVersion(w http.ResponseWriter, r *http.Request) {
+	s.writeJSON(w, http.StatusOK, VersionInfo{
+		Version:   Version,
+		GitCommit: GitCommit,
+		BuildDate: BuildDate,
+		GoVersion: runtime.Version(),
+	})
+}
+
 // handleConfigDump returns the full configuration.
 func (s *Server) handleConfigDump(w http.ResponseWriter, r *http.Request) {
 	dump := ConfigDump{
 		Configs: []ConfigEntry{},
+	}
+
+	// Add raw configuration (with secrets masked)
+	if s.configProvider != nil {
+		dump.Configs = append(dump.Configs, ConfigEntry{
+			Type:   "bootstrap",
+			Config: s.configProvider(),
+		})
 	}
 
 	// Add listener info
@@ -81,7 +176,9 @@ func (s *Server) handleConfigDump(w http.ResponseWriter, r *http.Request) {
 			cl := s.clusters.GetCluster(name)
 			if cl != nil {
 				info := ClusterInfo{
-					Name: name,
+					Name:     name,
+					Type:     cl.Config().Type.String(),
+					LBPolicy: cl.Config().LoadBalancer.String(),
 				}
 				endpoints := cl.GetEndpoints()
 				info.TotalEndpoints = len(endpoints)
@@ -155,6 +252,31 @@ func (s *Server) handleClusters(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 
+			// Apply health filter if specified
+			if healthFilter, ok := params.Filters["health"]; ok {
+				endpoints := cl.GetEndpoints()
+				healthyCount := 0
+				for _, ep := range endpoints {
+					if ep.IsHealthy() {
+						healthyCount++
+					}
+				}
+				switch healthFilter {
+				case "healthy":
+					if healthyCount == 0 {
+						continue
+					}
+				case "unhealthy":
+					if healthyCount == len(endpoints) {
+						continue
+					}
+				case "degraded":
+					if healthyCount == 0 || healthyCount == len(endpoints) {
+						continue
+					}
+				}
+			}
+
 			endpoints := cl.GetEndpoints()
 			healthyCount := 0
 			endpointInfos := make([]EndpointInfo, 0, len(endpoints))
@@ -174,7 +296,8 @@ func (s *Server) handleClusters(w http.ResponseWriter, r *http.Request) {
 
 			clusters = append(clusters, ClusterInfo{
 				Name:             name,
-				Type:             cl.Config().LoadBalancer.String(),
+				Type:             cl.Config().Type.String(),
+				LBPolicy:         cl.Config().LoadBalancer.String(),
 				HealthyEndpoints: healthyCount,
 				TotalEndpoints:   len(endpoints),
 				Endpoints:        endpointInfos,
@@ -299,5 +422,26 @@ func (s *Server) handleLogging(w http.ResponseWriter, r *http.Request) {
 
 	s.writeJSON(w, http.StatusOK, map[string]string{
 		"level": s.logger.GetLevel().String(),
+	})
+}
+
+// handleFilters returns active filter chain information.
+func (s *Server) handleFilters(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		s.writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed,
+			"Only GET method is allowed")
+		return
+	}
+
+	var chains []FilterChainInfo
+	if s.filterProvider != nil {
+		chains = s.filterProvider()
+	}
+	if chains == nil {
+		chains = []FilterChainInfo{}
+	}
+
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"filter_chains": chains,
 	})
 }

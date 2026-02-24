@@ -4,6 +4,7 @@ package admin
 import (
 	"context"
 	"crypto/subtle"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/pprof"
@@ -27,6 +28,11 @@ type Server struct {
 	authRateLimiter  *ipRateLimiter
 	routeProvider    func() []RouteInfo
 	listenerProvider func() []ListenerInfo
+	readinessChecks  []func() error
+	configProvider   func() any
+	filterProvider   func() []FilterChainInfo
+	healthChecks     map[string]func() error
+	healthMu         sync.RWMutex
 }
 
 // Config configures the admin server.
@@ -36,6 +42,7 @@ type Config struct {
 	WriteTimeout time.Duration
 	EnablePprof  bool
 	Auth         AuthConfig
+	CORS         CORSConfig
 }
 
 // AuthConfig configures admin API authentication.
@@ -47,6 +54,20 @@ type AuthConfig struct {
 	// AllowedIPs is a list of IP addresses or CIDR ranges allowed to access the admin API.
 	// Empty list means all IPs are allowed (when auth is enabled, API key is still required).
 	AllowedIPs []string
+}
+
+// CORSConfig configures CORS for the admin API.
+type CORSConfig struct {
+	// Enabled enables CORS headers on admin API responses.
+	Enabled bool
+	// AllowedOrigins is the list of allowed origins. Use ["*"] to allow all.
+	AllowedOrigins []string
+	// AllowedMethods is the list of allowed HTTP methods.
+	AllowedMethods []string
+	// AllowedHeaders is the list of allowed request headers.
+	AllowedHeaders []string
+	// MaxAge is the preflight cache duration in seconds.
+	MaxAge int
 }
 
 // DefaultConfig returns default admin server configuration.
@@ -74,6 +95,7 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 		metrics:         metrics,
 		logger:          logger,
 		customHandlers:  make(map[string]http.HandlerFunc),
+		healthChecks:    make(map[string]func() error),
 		authRateLimiter: newIPRateLimiter(10, time.Minute), // 10 auth attempts per minute per IP
 	}
 
@@ -81,7 +103,7 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 
 	s.server = &http.Server{
 		Addr:         cfg.Address,
-		Handler:      s.hstsMiddleware(mux),
+		Handler:      s.corsMiddleware(s.hstsMiddleware(mux)),
 		ReadTimeout:  cfg.ReadTimeout,
 		WriteTimeout: cfg.WriteTimeout,
 	}
@@ -93,6 +115,66 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 func (s *Server) hstsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// corsMiddleware adds CORS headers when CORS is enabled.
+func (s *Server) corsMiddleware(next http.Handler) http.Handler {
+	if !s.config.CORS.Enabled {
+		return next
+	}
+
+	allowedOrigins := s.config.CORS.AllowedOrigins
+	allowedMethods := s.config.CORS.AllowedMethods
+	if len(allowedMethods) == 0 {
+		allowedMethods = []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"}
+	}
+	allowedHeaders := s.config.CORS.AllowedHeaders
+	if len(allowedHeaders) == 0 {
+		allowedHeaders = []string{"Content-Type", "X-API-Key", "Authorization"}
+	}
+	maxAge := s.config.CORS.MaxAge
+	if maxAge <= 0 {
+		maxAge = 86400
+	}
+
+	methodsStr := strings.Join(allowedMethods, ", ")
+	headersStr := strings.Join(allowedHeaders, ", ")
+	maxAgeStr := fmt.Sprintf("%d", maxAge)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		// Check if origin is allowed
+		allowed := false
+		for _, o := range allowedOrigins {
+			if o == "*" || o == origin {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			next.ServeHTTP(w, r)
+			return
+		}
+
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Methods", methodsStr)
+		w.Header().Set("Access-Control-Allow-Headers", headersStr)
+		w.Header().Set("Access-Control-Max-Age", maxAgeStr)
+		w.Header().Set("Vary", "Origin")
+
+		// Handle preflight
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+
 		next.ServeHTTP(w, r)
 	})
 }
@@ -120,6 +202,31 @@ func (s *Server) SetListenerProvider(fn func() []ListenerInfo) {
 	s.listenerProvider = fn
 }
 
+// AddReadinessCheck registers a function that is called during readiness checks.
+// If the function returns an error, the proxy reports as not ready.
+func (s *Server) AddReadinessCheck(check func() error) {
+	s.readinessChecks = append(s.readinessChecks, check)
+}
+
+// SetConfigProvider sets a callback that provides the raw configuration for /config_dump.
+// The provider should return a config that has secrets already masked.
+func (s *Server) SetConfigProvider(fn func() any) {
+	s.configProvider = fn
+}
+
+// SetFilterProvider sets a callback that provides filter chain information for /filters.
+func (s *Server) SetFilterProvider(fn func() []FilterChainInfo) {
+	s.filterProvider = fn
+}
+
+// AddHealthCheck registers a named component health check for the /health endpoint.
+// When verbose mode is requested (?verbose=true), individual component statuses are returned.
+func (s *Server) AddHealthCheck(name string, check func() error) {
+	s.healthMu.Lock()
+	defer s.healthMu.Unlock()
+	s.healthChecks[name] = check
+}
+
 // registerHandlers registers all admin handlers.
 func (s *Server) registerHandlers(mux *http.ServeMux) {
 	// Health and ready endpoints - NO authentication (required for k8s probes)
@@ -128,6 +235,10 @@ func (s *Server) registerHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("/ready", s.handleReady)
 	mux.HandleFunc("/v1/health", s.handleHealth)
 	mux.HandleFunc("/v1/ready", s.handleReady)
+
+	// Version endpoint - NO authentication (commonly needed by monitoring)
+	mux.HandleFunc("/v1/version", s.handleVersion)
+	mux.HandleFunc("/version", s.handleVersion)
 
 	// Versioned API endpoints (v1)
 	mux.HandleFunc("/v1/server_info", s.authMiddleware(s.handleServerInfo))
@@ -139,6 +250,7 @@ func (s *Server) registerHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/stats/prometheus", s.authMiddleware(s.handlePrometheusStats))
 	mux.HandleFunc("/v1/runtime", s.authMiddleware(s.handleRuntime))
 	mux.HandleFunc("/v1/logging", s.authMiddleware(s.handleLogging))
+	mux.HandleFunc("/v1/filters", s.authMiddleware(s.handleFilters))
 
 	// Legacy endpoints (redirect to v1 for backward compatibility)
 	mux.HandleFunc("/server_info", s.authMiddleware(s.handleServerInfo))
@@ -150,6 +262,7 @@ func (s *Server) registerHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("/stats/prometheus", s.authMiddleware(s.handlePrometheusStats))
 	mux.HandleFunc("/runtime", s.authMiddleware(s.handleRuntime))
 	mux.HandleFunc("/logging", s.authMiddleware(s.handleLogging))
+	mux.HandleFunc("/filters", s.authMiddleware(s.handleFilters))
 
 	// Metrics endpoint - authenticated
 	if s.metrics != nil {
@@ -309,6 +422,7 @@ func (s *Server) Start() error {
 
 // Shutdown gracefully shuts down the server.
 func (s *Server) Shutdown(ctx context.Context) error {
+	s.authRateLimiter.stop()
 	return s.server.Shutdown(ctx)
 }
 
@@ -318,6 +432,7 @@ type ipRateLimiter struct {
 	clients  map[string]*clientWindow
 	maxCount int
 	window   time.Duration
+	stopCh   chan struct{}
 }
 
 type clientWindow struct {
@@ -326,11 +441,40 @@ type clientWindow struct {
 }
 
 func newIPRateLimiter(maxCount int, window time.Duration) *ipRateLimiter {
-	return &ipRateLimiter{
+	rl := &ipRateLimiter{
 		clients:  make(map[string]*clientWindow),
 		maxCount: maxCount,
 		window:   window,
+		stopCh:   make(chan struct{}),
 	}
+	go rl.cleanupLoop()
+	return rl
+}
+
+// cleanupLoop periodically removes expired entries from the rate limiter.
+func (rl *ipRateLimiter) cleanupLoop() {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			rl.mu.Lock()
+			now := time.Now()
+			for ip, cw := range rl.clients {
+				if now.After(cw.resetAt) {
+					delete(rl.clients, ip)
+				}
+			}
+			rl.mu.Unlock()
+		case <-rl.stopCh:
+			return
+		}
+	}
+}
+
+// stop stops the cleanup goroutine.
+func (rl *ipRateLimiter) stop() {
+	close(rl.stopCh)
 }
 
 func (rl *ipRateLimiter) allow(ip string) bool {
@@ -354,6 +498,8 @@ func (rl *ipRateLimiter) allow(ip string) bool {
 // Package-level variables
 var (
 	Version     = "0.1.0"
+	GitCommit   = "unknown"
+	BuildDate   = "unknown"
 	startTime   = time.Now()
 	nodeID      = "lattice-node"
 	clusterName = "lattice-cluster"
@@ -363,4 +509,17 @@ var (
 func SetNodeInfo(id, cluster string) {
 	nodeID = id
 	clusterName = cluster
+}
+
+// SetBuildInfo sets build metadata for version reporting.
+func SetBuildInfo(version, commit, date string) {
+	if version != "" {
+		Version = version
+	}
+	if commit != "" {
+		GitCommit = commit
+	}
+	if date != "" {
+		BuildDate = date
+	}
 }

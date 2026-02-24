@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/lattice-proxy/lattice/internal/cluster"
 	"github.com/lattice-proxy/lattice/internal/observability"
+	"github.com/lattice-proxy/lattice/pkg/types"
 )
 
 func TestDefaultConfig(t *testing.T) {
@@ -726,5 +728,399 @@ func TestIsIPAllowed(t *testing.T) {
 				t.Errorf("isIPAllowed(%q) = %v, want %v", tt.clientIP, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestHandleReady_WithHealthyClusters(t *testing.T) {
+	logger := observability.NewLogger(observability.LevelInfo)
+	metrics := observability.NewMetrics("test")
+	clusterMgr := cluster.NewManager()
+
+	// Add a cluster with a healthy endpoint
+	clusterMgr.AddCluster(types.ClusterConfig{
+		Name:         "backend",
+		Type:         types.ClusterTypeStatic,
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		Endpoints: []types.EndpointConfig{
+			{Address: "127.0.0.1", Port: 9001, Weight: 100},
+		},
+	})
+
+	server := NewServer(nil, clusterMgr, metrics, logger)
+
+	req := httptest.NewRequest("GET", "/ready", nil)
+	w := httptest.NewRecorder()
+	server.handleReady(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200 with healthy endpoints, got %d", resp.StatusCode)
+	}
+
+	var body map[string]string
+	json.NewDecoder(resp.Body).Decode(&body)
+	if body["status"] != "ready" {
+		t.Errorf("expected ready, got %s", body["status"])
+	}
+}
+
+func TestHandleReady_AllEndpointsUnhealthy(t *testing.T) {
+	logger := observability.NewLogger(observability.LevelInfo)
+	metrics := observability.NewMetrics("test")
+	clusterMgr := cluster.NewManager()
+
+	// Add a cluster with endpoints
+	clusterMgr.AddCluster(types.ClusterConfig{
+		Name:         "backend",
+		Type:         types.ClusterTypeStatic,
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		Endpoints: []types.EndpointConfig{
+			{Address: "127.0.0.1", Port: 9001, Weight: 100},
+		},
+	})
+
+	// Mark all endpoints as unhealthy
+	cl := clusterMgr.GetCluster("backend")
+	for _, ep := range cl.GetEndpoints() {
+		ep.SetHealthy(false)
+	}
+
+	server := NewServer(nil, clusterMgr, metrics, logger)
+
+	req := httptest.NewRequest("GET", "/ready", nil)
+	w := httptest.NewRecorder()
+	server.handleReady(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("expected status 503 with all unhealthy endpoints, got %d", resp.StatusCode)
+	}
+}
+
+func TestHandleReady_NoClusters(t *testing.T) {
+	// With no clusters configured (e.g., xDS-only), should be ready
+	server := createTestServer(t)
+
+	req := httptest.NewRequest("GET", "/ready", nil)
+	w := httptest.NewRecorder()
+	server.handleReady(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200 with no clusters, got %d", resp.StatusCode)
+	}
+}
+
+func TestHandleReady_CustomReadinessCheck(t *testing.T) {
+	server := createTestServer(t)
+
+	// Add a failing readiness check
+	server.AddReadinessCheck(func() error {
+		return fmt.Errorf("database not connected")
+	})
+
+	req := httptest.NewRequest("GET", "/ready", nil)
+	w := httptest.NewRecorder()
+	server.handleReady(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("expected status 503 with failing readiness check, got %d", resp.StatusCode)
+	}
+
+	var body map[string]any
+	json.NewDecoder(resp.Body).Decode(&body)
+	reasons, ok := body["reasons"].([]any)
+	if !ok || len(reasons) == 0 {
+		t.Error("expected reasons in not-ready response")
+	}
+}
+
+func TestHandleReady_CustomReadinessCheckPassing(t *testing.T) {
+	server := createTestServer(t)
+
+	// Add a passing readiness check
+	server.AddReadinessCheck(func() error {
+		return nil
+	})
+
+	req := httptest.NewRequest("GET", "/ready", nil)
+	w := httptest.NewRecorder()
+	server.handleReady(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200 with passing readiness check, got %d", resp.StatusCode)
+	}
+}
+
+func TestHandleConfigDump_WithConfigProvider(t *testing.T) {
+	server := createTestServer(t)
+
+	mockConfig := map[string]string{"node_id": "test-node"}
+	server.SetConfigProvider(func() any {
+		return mockConfig
+	})
+
+	req := httptest.NewRequest("GET", "/config_dump", nil)
+	w := httptest.NewRecorder()
+	server.handleConfigDump(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	var dump ConfigDump
+	json.NewDecoder(resp.Body).Decode(&dump)
+
+	// Should have bootstrap entry
+	found := false
+	for _, c := range dump.Configs {
+		if c.Type == "bootstrap" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected bootstrap config entry in dump")
+	}
+}
+
+func TestVersionEndpoint(t *testing.T) {
+	logger := observability.NewLogger(observability.LevelInfo)
+	metrics := observability.NewMetrics("test")
+	clusterMgr := cluster.NewManager()
+
+	// Set known build info
+	SetBuildInfo("1.2.3", "abc123", "2026-01-01T00:00:00Z")
+
+	server := NewServer(DefaultConfig(), clusterMgr, metrics, logger)
+
+	req := httptest.NewRequest("GET", "/v1/version", nil)
+	w := httptest.NewRecorder()
+	server.mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", w.Code)
+	}
+
+	var info VersionInfo
+	if err := json.NewDecoder(w.Body).Decode(&info); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+
+	if info.Version != "1.2.3" {
+		t.Errorf("expected version 1.2.3, got %s", info.Version)
+	}
+	if info.GitCommit != "abc123" {
+		t.Errorf("expected commit abc123, got %s", info.GitCommit)
+	}
+	if info.BuildDate != "2026-01-01T00:00:00Z" {
+		t.Errorf("expected build date 2026-01-01T00:00:00Z, got %s", info.BuildDate)
+	}
+	if info.GoVersion == "" {
+		t.Error("expected non-empty Go version")
+	}
+}
+
+func TestCORSMiddleware_Disabled(t *testing.T) {
+	logger := observability.NewLogger(observability.LevelInfo)
+	metrics := observability.NewMetrics("test")
+	clusterMgr := cluster.NewManager()
+
+	server := NewServer(&Config{
+		Address: ":0",
+		CORS:    CORSConfig{Enabled: false},
+	}, clusterMgr, metrics, logger)
+
+	req := httptest.NewRequest("GET", "/v1/health", nil)
+	req.Header.Set("Origin", "http://example.com")
+	w := httptest.NewRecorder()
+	server.server.Handler.ServeHTTP(w, req)
+
+	if w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Error("expected no CORS headers when disabled")
+	}
+}
+
+func TestCORSMiddleware_Enabled(t *testing.T) {
+	logger := observability.NewLogger(observability.LevelInfo)
+	metrics := observability.NewMetrics("test")
+	clusterMgr := cluster.NewManager()
+
+	server := NewServer(&Config{
+		Address: ":0",
+		CORS: CORSConfig{
+			Enabled:        true,
+			AllowedOrigins: []string{"http://dashboard.example.com"},
+			AllowedMethods: []string{"GET", "POST"},
+			AllowedHeaders: []string{"Content-Type", "X-API-Key"},
+			MaxAge:         3600,
+		},
+	}, clusterMgr, metrics, logger)
+
+	// Test: allowed origin
+	req := httptest.NewRequest("GET", "/v1/health", nil)
+	req.Header.Set("Origin", "http://dashboard.example.com")
+	w := httptest.NewRecorder()
+	server.server.Handler.ServeHTTP(w, req)
+
+	if w.Header().Get("Access-Control-Allow-Origin") != "http://dashboard.example.com" {
+		t.Errorf("expected allowed origin, got %q", w.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d", w.Code)
+	}
+
+	// Test: disallowed origin
+	req2 := httptest.NewRequest("GET", "/v1/health", nil)
+	req2.Header.Set("Origin", "http://evil.com")
+	w2 := httptest.NewRecorder()
+	server.server.Handler.ServeHTTP(w2, req2)
+
+	if w2.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Error("expected no CORS headers for disallowed origin")
+	}
+
+	// Test: preflight OPTIONS request
+	req3 := httptest.NewRequest("OPTIONS", "/v1/clusters", nil)
+	req3.Header.Set("Origin", "http://dashboard.example.com")
+	w3 := httptest.NewRecorder()
+	server.server.Handler.ServeHTTP(w3, req3)
+
+	if w3.Code != http.StatusNoContent {
+		t.Errorf("expected 204 for preflight, got %d", w3.Code)
+	}
+	if w3.Header().Get("Access-Control-Allow-Methods") != "GET, POST" {
+		t.Errorf("expected allowed methods, got %q", w3.Header().Get("Access-Control-Allow-Methods"))
+	}
+	if w3.Header().Get("Access-Control-Max-Age") != "3600" {
+		t.Errorf("expected max age 3600, got %q", w3.Header().Get("Access-Control-Max-Age"))
+	}
+}
+
+func TestCORSMiddleware_Wildcard(t *testing.T) {
+	logger := observability.NewLogger(observability.LevelInfo)
+	metrics := observability.NewMetrics("test")
+	clusterMgr := cluster.NewManager()
+
+	server := NewServer(&Config{
+		Address: ":0",
+		CORS: CORSConfig{
+			Enabled:        true,
+			AllowedOrigins: []string{"*"},
+		},
+	}, clusterMgr, metrics, logger)
+
+	req := httptest.NewRequest("GET", "/v1/health", nil)
+	req.Header.Set("Origin", "http://any-origin.com")
+	w := httptest.NewRecorder()
+	server.server.Handler.ServeHTTP(w, req)
+
+	if w.Header().Get("Access-Control-Allow-Origin") != "http://any-origin.com" {
+		t.Errorf("expected wildcard to match any origin, got %q", w.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
+func TestHandleFilters(t *testing.T) {
+	server := createTestServer(t)
+
+	// Without provider: should return empty list
+	req := httptest.NewRequest("GET", "/v1/filters", nil)
+	w := httptest.NewRecorder()
+	server.handleFilters(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	var body map[string]any
+	json.NewDecoder(resp.Body).Decode(&body)
+	chains, ok := body["filter_chains"].([]any)
+	if !ok || len(chains) != 0 {
+		t.Errorf("expected empty filter_chains array, got %v", body["filter_chains"])
+	}
+
+	// With provider
+	server.SetFilterProvider(func() []FilterChainInfo {
+		return []FilterChainInfo{
+			{Name: "default", Filters: []FilterInfo{{Name: "rate_limit"}, {Name: "auth"}}},
+		}
+	})
+
+	req = httptest.NewRequest("GET", "/v1/filters", nil)
+	w = httptest.NewRecorder()
+	server.handleFilters(w, req)
+
+	resp = w.Result()
+	json.NewDecoder(resp.Body).Decode(&body)
+	chains, _ = body["filter_chains"].([]any)
+	if len(chains) != 1 {
+		t.Errorf("expected 1 filter chain, got %d", len(chains))
+	}
+}
+
+func TestHandleFilters_MethodNotAllowed(t *testing.T) {
+	server := createTestServer(t)
+
+	req := httptest.NewRequest("POST", "/v1/filters", nil)
+	w := httptest.NewRecorder()
+	server.handleFilters(w, req)
+
+	if w.Result().StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("expected 405, got %d", w.Result().StatusCode)
+	}
+}
+
+func TestHandleHealth_Verbose(t *testing.T) {
+	server := createTestServer(t)
+
+	// Add a healthy component
+	server.AddHealthCheck("database", func() error { return nil })
+	// Add an unhealthy component
+	server.AddHealthCheck("cache", func() error { return fmt.Errorf("connection refused") })
+
+	req := httptest.NewRequest("GET", "/health?verbose=true", nil)
+	w := httptest.NewRecorder()
+	server.handleHealth(w, req)
+
+	resp := w.Result()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("expected status 200, got %d", resp.StatusCode)
+	}
+
+	var body map[string]any
+	json.NewDecoder(resp.Body).Decode(&body)
+
+	if body["status"] != "degraded" {
+		t.Errorf("expected status degraded, got %v", body["status"])
+	}
+
+	components, ok := body["components"].(map[string]any)
+	if !ok {
+		t.Fatal("expected components map")
+	}
+	if components["database"] != "healthy" {
+		t.Errorf("expected database healthy, got %v", components["database"])
+	}
+	if components["cache"] != "connection refused" {
+		t.Errorf("expected cache error, got %v", components["cache"])
+	}
+}
+
+func TestHandleHealth_VerboseAllHealthy(t *testing.T) {
+	server := createTestServer(t)
+	server.AddHealthCheck("database", func() error { return nil })
+
+	req := httptest.NewRequest("GET", "/health?verbose=true", nil)
+	w := httptest.NewRecorder()
+	server.handleHealth(w, req)
+
+	var body map[string]any
+	json.NewDecoder(w.Result().Body).Decode(&body)
+
+	if body["status"] != "healthy" {
+		t.Errorf("expected status healthy, got %v", body["status"])
 	}
 }

@@ -215,6 +215,7 @@ type ListenerInfo struct {
 type ClusterInfo struct {
 	Name                string         `json:"name"`
 	Type                string         `json:"type"`
+	LBPolicy            string         `json:"lb_policy"`
 	HealthyEndpoints    int            `json:"healthy_endpoints"`
 	TotalEndpoints      int            `json:"total_endpoints"`
 	CircuitBreakerState string         `json:"circuit_breaker_state"`
@@ -266,4 +267,23 @@ type RuntimeInfo struct {
 	NumCPU       int    `json:"num_cpu"`
 	NumGoroutine int    `json:"num_goroutine"`
 	GoVersion    string `json:"go_version"`
+}
+
+// VersionInfo contains version information.
+type VersionInfo struct {
+	Version   string `json:"version"`
+	GitCommit string `json:"git_commit"`
+	BuildDate string `json:"build_date"`
+	GoVersion string `json:"go_version"`
+}
+
+// FilterChainInfo contains filter chain information.
+type FilterChainInfo struct {
+	Name    string       `json:"name"`
+	Filters []FilterInfo `json:"filters"`
+}
+
+// FilterInfo contains individual filter information.
+type FilterInfo struct {
+	Name string `json:"name"`
 }
