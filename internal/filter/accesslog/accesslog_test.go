@@ -765,3 +765,55 @@ func BenchmarkFilter_OnResponse(b *testing.B) {
 		filter.OnResponse(ctx, reqCtx)
 	}
 }
+
+func TestBuildEntry_RequestIDFromMetadata(t *testing.T) {
+	var buf bytes.Buffer
+	filter := &Filter{
+		config: &Config{Format: "json"},
+		writer: &buf,
+	}
+
+	// Test 1: Request ID from header
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("X-Request-Id", "header-id-123")
+	reqCtx := &types.RequestContext{
+		Request:  req,
+		Metadata: map[string]any{"access_log_start": time.Now()},
+	}
+
+	entry := filter.buildEntry(reqCtx, 200, time.Millisecond)
+	if entry.RequestID != "header-id-123" {
+		t.Errorf("expected request ID from header, got %q", entry.RequestID)
+	}
+
+	// Test 2: Request ID from metadata when header is absent
+	req2 := httptest.NewRequest("GET", "/test", nil)
+	reqCtx2 := &types.RequestContext{
+		Request: req2,
+		Metadata: map[string]any{
+			"access_log_start": time.Now(),
+			"request_id":       "metadata-id-456",
+		},
+	}
+
+	entry2 := filter.buildEntry(reqCtx2, 200, time.Millisecond)
+	if entry2.RequestID != "metadata-id-456" {
+		t.Errorf("expected request ID from metadata, got %q", entry2.RequestID)
+	}
+
+	// Test 3: Header takes precedence over metadata
+	req3 := httptest.NewRequest("GET", "/test", nil)
+	req3.Header.Set("X-Request-Id", "header-wins")
+	reqCtx3 := &types.RequestContext{
+		Request: req3,
+		Metadata: map[string]any{
+			"access_log_start": time.Now(),
+			"request_id":       "metadata-loses",
+		},
+	}
+
+	entry3 := filter.buildEntry(reqCtx3, 200, time.Millisecond)
+	if entry3.RequestID != "header-wins" {
+		t.Errorf("expected header to take precedence, got %q", entry3.RequestID)
+	}
+}

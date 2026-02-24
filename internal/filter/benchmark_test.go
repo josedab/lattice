@@ -399,6 +399,98 @@ func BenchmarkManager_CreateChain(b *testing.B) {
 	}
 }
 
+// BenchmarkChain_Len benchmarks filter chain length introspection.
+func BenchmarkChain_Len(b *testing.B) {
+	chain := &Chain{
+		filters: []types.Filter{
+			&noopFilter{},
+			&noopFilter{},
+			&noopFilter{},
+			&noopFilter{},
+			&noopFilter{},
+		},
+	}
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		chain.Len()
+	}
+}
+
+// BenchmarkChain_Filters benchmarks filter name listing.
+func BenchmarkChain_Filters(b *testing.B) {
+	chain := &Chain{
+		filters: []types.Filter{
+			&mockFilter{name: "rate_limit"},
+			&mockFilter{name: "auth"},
+			&mockFilter{name: "timeout"},
+			&mockFilter{name: "header"},
+			&mockFilter{name: "cors"},
+		},
+	}
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		chain.Filters()
+	}
+}
+
+// BenchmarkChain_Filters_Parallel benchmarks concurrent filter name listing.
+func BenchmarkChain_Filters_Parallel(b *testing.B) {
+	chain := &Chain{
+		filters: []types.Filter{
+			&mockFilter{name: "rate_limit"},
+			&mockFilter{name: "auth"},
+			&mockFilter{name: "timeout"},
+			&mockFilter{name: "header"},
+			&mockFilter{name: "cors"},
+		},
+	}
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			chain.Filters()
+		}
+	})
+}
+
+// BenchmarkManager_ListChains benchmarks listing all chain names.
+func BenchmarkManager_ListChains(b *testing.B) {
+	manager := NewManager()
+	configs := []FilterConfig{
+		{Type: "timeout", Config: map[string]any{"timeout": "5s"}},
+	}
+	for _, name := range []string{"default", "api", "admin", "internal", "public"} {
+		manager.CreateChain(name, configs)
+	}
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		manager.ListChains()
+	}
+}
+
+// BenchmarkManager_ListFactories benchmarks listing registered factory names.
+func BenchmarkManager_ListFactories(b *testing.B) {
+	manager := NewManager()
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		manager.ListFactories()
+	}
+}
+
 // noopFilter is a filter that does nothing (for baseline measurements).
 type noopFilter struct {
 	BaseFilter

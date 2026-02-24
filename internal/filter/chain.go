@@ -70,6 +70,24 @@ func (c *Chain) Remove(name string) bool {
 	return false
 }
 
+// Len returns the number of filters in the chain.
+func (c *Chain) Len() int {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return len(c.filters)
+}
+
+// Filters returns the names of all filters in the chain.
+func (c *Chain) Filters() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	names := make([]string, len(c.filters))
+	for i, f := range c.filters {
+		names[i] = f.Name()
+	}
+	return names
+}
+
 // ProcessRequest runs all filters on a request.
 func (c *Chain) ProcessRequest(ctx context.Context, reqCtx *types.RequestContext) types.FilterStatus {
 	c.mu.RLock()
@@ -176,6 +194,28 @@ func (m *Manager) GetChain(name string) *Chain {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.chains[name]
+}
+
+// ListChains returns the names of all registered filter chains.
+func (m *Manager) ListChains() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	names := make([]string, 0, len(m.chains))
+	for name := range m.chains {
+		names = append(names, name)
+	}
+	return names
+}
+
+// ListFactories returns the names of all registered filter factories.
+func (m *Manager) ListFactories() []string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	names := make([]string, 0, len(m.factories))
+	for name := range m.factories {
+		names = append(names, name)
+	}
+	return names
 }
 
 // FilterConfig defines filter configuration.

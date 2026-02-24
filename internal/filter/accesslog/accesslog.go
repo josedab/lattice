@@ -251,7 +251,9 @@ func (f *Filter) buildEntry(ctx *types.RequestContext, statusCode int, duration 
 		entry.Query = ctx.Request.URL.RawQuery
 	}
 
-	if id := ctx.Request.Header.Get("X-Request-ID"); id != "" {
+	if id := ctx.Request.Header.Get("X-Request-Id"); id != "" {
+		entry.RequestID = id
+	} else if id, ok := ctx.Metadata["request_id"].(string); ok {
 		entry.RequestID = id
 	}
 

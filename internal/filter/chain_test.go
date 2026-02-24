@@ -437,3 +437,52 @@ func TestFilterManager(t *testing.T) {
 		t.Error("expected to retrieve chain")
 	}
 }
+
+func TestChain_LenAndFilters(t *testing.T) {
+	chain := NewChain(
+		&mockFilter{name: "alpha"},
+		&mockFilter{name: "beta"},
+		&mockFilter{name: "gamma"},
+	)
+
+	if got := chain.Len(); got != 3 {
+		t.Errorf("Len() = %d, want 3", got)
+	}
+
+	names := chain.Filters()
+	want := []string{"alpha", "beta", "gamma"}
+	if len(names) != len(want) {
+		t.Fatalf("Filters() returned %d items, want %d", len(names), len(want))
+	}
+	for i, n := range names {
+		if n != want[i] {
+			t.Errorf("Filters()[%d] = %q, want %q", i, n, want[i])
+		}
+	}
+}
+
+func TestManager_ListChainsAndFactories(t *testing.T) {
+	manager := NewManager()
+
+	configs := []FilterConfig{
+		{Type: "timeout", Config: map[string]any{"timeout": "5s"}},
+	}
+	_, err := manager.CreateChain("chain-a", configs)
+	if err != nil {
+		t.Fatalf("CreateChain failed: %v", err)
+	}
+	_, err = manager.CreateChain("chain-b", configs)
+	if err != nil {
+		t.Fatalf("CreateChain failed: %v", err)
+	}
+
+	chains := manager.ListChains()
+	if len(chains) != 2 {
+		t.Errorf("ListChains() returned %d chains, want 2", len(chains))
+	}
+
+	factories := manager.ListFactories()
+	if len(factories) == 0 {
+		t.Error("ListFactories() returned no factories, want built-in factories")
+	}
+}
