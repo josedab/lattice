@@ -36,6 +36,12 @@ type Server struct {
 	forwarder  *Forwarder
 	dispatcher *Dispatcher
 
+	// Next-gen component handlers (set via SetNextGenComponents)
+	edgeCacheHandler  http.Handler // edge cache middleware wrapping proxy
+	graphqlHandler    http.Handler // GraphQL gateway handler
+	grpcWebHandler    http.Handler // gRPC-Web gateway handler
+	graphqlPathPrefix string       // path prefix for GraphQL requests
+
 	mu              sync.RWMutex
 	ctx             context.Context
 	cancel          context.CancelFunc
@@ -68,13 +74,34 @@ func NewServer(cfg *config.Config) (*Server, error) {
 		shutdownTimeout: shutdownTimeout,
 	}
 
+	// Initialize tracer if tracing is configured
+	if cfg.Tracing.Endpoint != "" {
+		tracer, err := observability.NewTracer(&observability.TracerConfig{
+			ServiceName:    cfg.Tracing.ServiceName,
+			ServiceVersion: "0.1.0",
+			Endpoint:       cfg.Tracing.Endpoint,
+			SampleRate:     cfg.Tracing.SampleRate,
+		})
+		if err != nil {
+			logger.Error("failed to initialize tracer, continuing without tracing", map[string]any{
+				"error": err.Error(),
+			})
+		} else {
+			s.tracer = tracer
+			logger.Info("tracing initialized", map[string]any{
+				"endpoint":    cfg.Tracing.Endpoint,
+				"sample_rate": cfg.Tracing.SampleRate,
+			})
+		}
+	}
+
 	// Initialize backpressure semaphore if configured
 	if cfg.Server.MaxConcurrentRequests > 0 {
 		s.maxConcurrent = make(chan struct{}, cfg.Server.MaxConcurrentRequests)
 	}
 
 	// Create components
-	s.forwarder = NewForwarder(s.httpClients, s.logger)
+	s.forwarder = NewForwarder(s.httpClients, s.logger, s.tracer)
 	s.handler = NewRequestHandler(s)
 	s.dispatcher = NewDispatcher(s.handler)
 
@@ -208,17 +235,154 @@ func (s *Server) loadStaticConfig() error {
 		})
 	}
 
+	// Load routes from virtual hosts
+	vhosts := s.config.ToRouteConfigs()
+	if len(vhosts) > 0 {
+		if err := s.router.Update(vhosts); err != nil {
+			return fmt.Errorf("loading routes: %w", err)
+		}
+		s.logger.Info("loaded routes", map[string]any{
+			"virtual_hosts": len(vhosts),
+		})
+	}
+
+	// Load filter chains from listener configuration
+	s.loadFilterChains()
+
 	return nil
 }
 
-// HandleConnection handles an incoming connection (implements ConnectionHandler).
+// loadFilterChains creates filter chains from listener filter configuration.
+func (s *Server) loadFilterChains() {
+	for _, listener := range s.config.StaticResources.Listeners {
+		for _, fc := range listener.FilterChains {
+			if len(fc.Filters) == 0 {
+				continue
+			}
+			filterConfigs := make([]filter.FilterConfig, 0, len(fc.Filters))
+			for _, f := range fc.Filters {
+				// Skip the "router" pseudo-filter — it's not a real filter
+				if f.Type == "router" {
+					continue
+				}
+				filterConfigs = append(filterConfigs, filter.FilterConfig{
+					Type:   f.Type,
+					Name:   f.Name,
+					Config: f.Config,
+				})
+			}
+			if len(filterConfigs) > 0 {
+				chainName := "default"
+				if fc.Name != "" {
+					chainName = fc.Name
+				}
+				if _, err := s.filterManager.CreateChain(chainName, filterConfigs); err != nil {
+					s.logger.Error("failed to create filter chain", map[string]any{
+						"chain":    chainName,
+						"listener": listener.Name,
+						"error":    err.Error(),
+					})
+				} else {
+					s.logger.Info("created filter chain", map[string]any{
+						"chain":    chainName,
+						"listener": listener.Name,
+						"filters":  len(filterConfigs),
+					})
+				}
+			}
+		}
+	}
+}
+
+// ReloadConfig reloads clusters from a new configuration.
+// Listeners are not reloaded to avoid disrupting active connections.
+func (s *Server) ReloadConfig(newCfg *config.Config) error {
+	s.logger.Info("reloading configuration")
+	start := time.Now()
+
+	// Update clusters: add new, update existing
+	newClusters := newCfg.ToClusterConfigs()
+	existingNames := make(map[string]bool)
+
+	for _, cc := range newClusters {
+		existingNames[cc.Name] = true
+		existing := s.clusterManager.GetCluster(cc.Name)
+		if existing != nil {
+			if err := s.clusterManager.UpdateCluster(cc); err != nil {
+				s.logger.Error("failed to update cluster", map[string]any{
+					"cluster": cc.Name,
+					"error":   err.Error(),
+				})
+				continue
+			}
+			s.logger.Info("updated cluster", map[string]any{
+				"name":      cc.Name,
+				"endpoints": len(cc.Endpoints),
+			})
+		} else {
+			if err := s.clusterManager.AddCluster(cc); err != nil {
+				s.logger.Error("failed to add cluster", map[string]any{
+					"cluster": cc.Name,
+					"error":   err.Error(),
+				})
+				continue
+			}
+			s.logger.Info("added cluster", map[string]any{
+				"name":      cc.Name,
+				"endpoints": len(cc.Endpoints),
+			})
+		}
+	}
+
+	// Remove clusters that are no longer in config
+	for _, name := range s.clusterManager.ListClusters() {
+		if !existingNames[name] {
+			if err := s.clusterManager.RemoveCluster(name); err != nil {
+				s.logger.Error("failed to remove cluster", map[string]any{
+					"cluster": name,
+					"error":   err.Error(),
+				})
+			} else {
+				s.logger.Info("removed cluster", map[string]any{"name": name})
+			}
+		}
+	}
+
+	// Update stored config reference
+	s.mu.Lock()
+	s.config = newCfg
+	s.mu.Unlock()
+
+	// Reload routes from new config
+	vhosts := newCfg.ToRouteConfigs()
+	if len(vhosts) > 0 {
+		if err := s.router.Update(vhosts); err != nil {
+			s.logger.Error("failed to reload routes", map[string]any{"error": err.Error()})
+		} else {
+			s.logger.Info("reloaded routes", map[string]any{"virtual_hosts": len(vhosts)})
+		}
+	}
+
+	// Reload filter chains from new config
+	s.loadFilterChains()
+
+	s.metrics.RecordConfigReload(true, time.Since(start))
+	s.logger.Info("configuration reloaded successfully")
+	return nil
+}
+
 // This delegates to the dispatcher for protocol-specific handling.
 func (s *Server) HandleConnection(ctx context.Context, conn net.Conn, protocol types.Protocol) error {
 	return s.dispatcher.HandleConnection(ctx, conn, protocol)
 }
 
 // ServeHTTP implements http.Handler for direct HTTP server usage.
+// If an edge cache middleware is configured, it wraps the handler.
 func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if s.edgeCacheHandler != nil {
+		s.edgeCacheHandler.ServeHTTP(w, req)
+		return
+	}
 	s.handler.ServeHTTP(w, req)
 }
 
@@ -235,4 +399,35 @@ func (s *Server) GetLogger() *observability.Logger {
 // GetClusterManager returns the cluster manager.
 func (s *Server) GetClusterManager() *cluster.Manager {
 	return s.clusterManager
+}
+
+// GetRouter returns the route table.
+func (s *Server) GetRouter() *router.RouteTable {
+	return s.router
+}
+
+// GetFilterManager returns the filter manager.
+func (s *Server) GetFilterManager() *filter.Manager {
+	return s.filterManager
+}
+
+// SetEdgeCacheMiddleware sets the edge cache middleware handler.
+// The middleware wraps the request handler for both ServeHTTP and dispatcher paths.
+func (s *Server) SetEdgeCacheMiddleware(middleware func(http.Handler) http.Handler) {
+	s.edgeCacheHandler = middleware(s.handler)
+	s.dispatcher.SetHTTPHandler(s.edgeCacheHandler)
+}
+
+// SetGraphQLHandler sets the GraphQL gateway handler and path prefix.
+func (s *Server) SetGraphQLHandler(handler http.Handler, pathPrefix string) {
+	s.graphqlHandler = handler
+	s.graphqlPathPrefix = pathPrefix
+	if s.graphqlPathPrefix == "" {
+		s.graphqlPathPrefix = "/graphql"
+	}
+}
+
+// SetGRPCWebHandler sets the gRPC-Web gateway handler.
+func (s *Server) SetGRPCWebHandler(handler http.Handler) {
+	s.grpcWebHandler = handler
 }

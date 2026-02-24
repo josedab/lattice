@@ -1,17 +1,20 @@
 package proxy
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 
 	"github.com/lattice-proxy/lattice/internal/cluster"
+	"github.com/lattice-proxy/lattice/internal/observability"
 )
 
 // Forwarder handles forwarding requests to upstream servers.
 type Forwarder struct {
 	httpClients *cluster.HTTPClientPool
 	logger      Logger
+	tracer      *observability.Tracer
 }
 
 // Logger interface for logging operations.
@@ -20,10 +23,11 @@ type Logger interface {
 }
 
 // NewForwarder creates a new forwarder.
-func NewForwarder(clients *cluster.HTTPClientPool, logger Logger) *Forwarder {
+func NewForwarder(clients *cluster.HTTPClientPool, logger Logger, tracer *observability.Tracer) *Forwarder {
 	return &Forwarder{
 		httpClients: clients,
 		logger:      logger,
+		tracer:      tracer,
 	}
 }
 
@@ -63,6 +67,14 @@ func (f *Forwarder) ForwardRequest(req *http.Request, cl *cluster.Cluster, endpo
 	upstreamReq.Header.Set("X-Forwarded-For", req.RemoteAddr)
 	upstreamReq.Header.Set("X-Forwarded-Host", req.Host)
 	upstreamReq.Header.Set("X-Forwarded-Proto", incomingProto)
+
+	// Start upstream tracing span and inject trace context into outgoing headers
+	if f.tracer != nil {
+		var upstreamSpanCtx context.Context
+		upstreamSpanCtx, upstreamSpan := f.tracer.TraceUpstreamRequest(req.Context(), cl.Config().Name, endpoint.Addr(), upstreamReq)
+		upstreamReq = upstreamReq.WithContext(upstreamSpanCtx)
+		defer upstreamSpan.End()
+	}
 
 	// Track active request
 	endpoint.IncrementActive()

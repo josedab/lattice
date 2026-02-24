@@ -338,3 +338,121 @@ func makeTestConnPair() (net.Conn, net.Conn) {
 
 	return conn1, conn2
 }
+
+func TestServer_ReloadConfig(t *testing.T) {
+	cfg := &config.Config{
+		Node: config.NodeConfig{ID: "test-node"},
+	}
+
+	server, err := NewServer(cfg)
+	if err != nil {
+		t.Fatalf("failed to create server: %v", err)
+	}
+
+	// Add initial cluster
+	err = server.clusterManager.AddCluster(types.ClusterConfig{
+		Name:         "original-cluster",
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		Endpoints: []types.EndpointConfig{
+			{Address: "127.0.0.1", Port: 8080},
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to add cluster: %v", err)
+	}
+
+	// Reload with new config that has a different cluster
+	newCfg := &config.Config{
+		Node: config.NodeConfig{ID: "test-node"},
+		StaticResources: config.StaticResources{
+			Clusters: []config.ClusterConfig{
+				{
+					Name:     "new-cluster",
+					Type:     "STATIC",
+					LBPolicy: "ROUND_ROBIN",
+					LoadAssignment: &config.LoadAssignmentConfig{
+						Endpoints: []config.EndpointConfig{
+							{Address: "10.0.0.1", Port: 9090},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	err = server.ReloadConfig(newCfg)
+	if err != nil {
+		t.Fatalf("reload failed: %v", err)
+	}
+
+	// Original cluster should be removed
+	if server.clusterManager.GetCluster("original-cluster") != nil {
+		t.Error("expected original-cluster to be removed after reload")
+	}
+
+	// New cluster should exist
+	if server.clusterManager.GetCluster("new-cluster") == nil {
+		t.Error("expected new-cluster to exist after reload")
+	}
+}
+
+func TestServer_ReloadConfig_UpdateExisting(t *testing.T) {
+	cfg := &config.Config{
+		Node: config.NodeConfig{ID: "test-node"},
+		StaticResources: config.StaticResources{
+			Clusters: []config.ClusterConfig{
+				{
+					Name:     "my-cluster",
+					Type:     "STATIC",
+					LBPolicy: "ROUND_ROBIN",
+					LoadAssignment: &config.LoadAssignmentConfig{
+						Endpoints: []config.EndpointConfig{
+							{Address: "127.0.0.1", Port: 8080},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	server, err := NewServer(cfg)
+	if err != nil {
+		t.Fatalf("failed to create server: %v", err)
+	}
+	server.loadStaticConfig()
+
+	// Reload with updated endpoints
+	newCfg := &config.Config{
+		Node: config.NodeConfig{ID: "test-node"},
+		StaticResources: config.StaticResources{
+			Clusters: []config.ClusterConfig{
+				{
+					Name:     "my-cluster",
+					Type:     "STATIC",
+					LBPolicy: "ROUND_ROBIN",
+					LoadAssignment: &config.LoadAssignmentConfig{
+						Endpoints: []config.EndpointConfig{
+							{Address: "10.0.0.1", Port: 9090},
+							{Address: "10.0.0.2", Port: 9090},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	err = server.ReloadConfig(newCfg)
+	if err != nil {
+		t.Fatalf("reload failed: %v", err)
+	}
+
+	cl := server.clusterManager.GetCluster("my-cluster")
+	if cl == nil {
+		t.Fatal("expected my-cluster to exist after reload")
+	}
+
+	endpoints := cl.GetEndpoints()
+	if len(endpoints) != 2 {
+		t.Errorf("expected 2 endpoints after reload, got %d", len(endpoints))
+	}
+}

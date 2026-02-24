@@ -24,7 +24,7 @@ func TestNewForwarder(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
 
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	if forwarder == nil {
 		t.Fatal("expected forwarder to be created")
@@ -56,7 +56,7 @@ func TestForwarder_ForwardRequest_Success(t *testing.T) {
 
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	// Create cluster and endpoint
 	host, port := parseHostPort(backend.Listener.Addr().String())
@@ -118,7 +118,7 @@ func TestForwarder_ForwardRequest_WithQueryString(t *testing.T) {
 
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	host, port := parseHostPort(backend.Listener.Addr().String())
 	cl, _ := cluster.NewCluster(types.ClusterConfig{
@@ -152,7 +152,7 @@ func TestForwarder_ForwardRequest_XForwardedHeaders(t *testing.T) {
 
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	host, port := parseHostPort(backend.Listener.Addr().String())
 	cl, _ := cluster.NewCluster(types.ClusterConfig{
@@ -196,7 +196,7 @@ func TestForwarder_ForwardRequest_TracksActiveRequests(t *testing.T) {
 
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	host, port := parseHostPort(backend.Listener.Addr().String())
 	cl, _ := cluster.NewCluster(types.ClusterConfig{
@@ -223,7 +223,7 @@ func TestForwarder_ForwardRequest_TracksActiveRequests(t *testing.T) {
 func TestForwarder_WriteResponse(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	resp := &http.Response{
 		StatusCode: http.StatusCreated,
@@ -258,7 +258,7 @@ func TestForwarder_WriteResponse(t *testing.T) {
 func TestForwarder_WriteResponse_NilBody(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	resp := &http.Response{
 		StatusCode: http.StatusNoContent,
@@ -277,7 +277,7 @@ func TestForwarder_WriteResponse_NilBody(t *testing.T) {
 func TestForwarder_CopyResponse(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
@@ -317,7 +317,7 @@ func TestForwarder_CopyResponse(t *testing.T) {
 func TestForwarder_CopyResponse_EmptyBody(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
@@ -344,7 +344,7 @@ func TestForwarder_ForwardRequest_TLSCluster(t *testing.T) {
 
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	// Create a cluster with TLS config (MinVersion signals TLS is enabled)
 	cl, err := cluster.NewCluster(types.ClusterConfig{
@@ -369,7 +369,7 @@ func TestForwarder_ForwardRequest_TLSCluster(t *testing.T) {
 func TestForwarder_ForwardRequest_RecordsFailure(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger)
+	forwarder := NewForwarder(pool, logger, nil)
 
 	// Create cluster pointing to a non-existent endpoint
 	cl, _ := cluster.NewCluster(types.ClusterConfig{

@@ -14,12 +14,19 @@ import (
 
 // Dispatcher handles connection dispatching based on protocol.
 type Dispatcher struct {
-	handler *RequestHandler
+	handler     *RequestHandler
+	httpHandler http.Handler // may wrap handler with edge cache middleware
 }
 
 // NewDispatcher creates a new connection dispatcher.
 func NewDispatcher(handler *RequestHandler) *Dispatcher {
-	return &Dispatcher{handler: handler}
+	return &Dispatcher{handler: handler, httpHandler: handler}
+}
+
+// SetHTTPHandler overrides the HTTP handler used for HTTP/gRPC connections.
+// This allows middleware (e.g., edge cache) to wrap the base handler.
+func (d *Dispatcher) SetHTTPHandler(h http.Handler) {
+	d.httpHandler = h
 }
 
 // HandleConnection handles an incoming connection based on protocol.
@@ -40,7 +47,7 @@ func (d *Dispatcher) HandleConnection(ctx context.Context, conn net.Conn, protoc
 func (d *Dispatcher) handleHTTPConnection(ctx context.Context, conn net.Conn) error {
 	// Create HTTP server for this connection
 	server := &http.Server{
-		Handler:      d.handler,
+		Handler:      d.httpHandler,
 		ReadTimeout:  30 * time.Second,
 		WriteTimeout: 30 * time.Second,
 	}
