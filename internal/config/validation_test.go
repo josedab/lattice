@@ -1,0 +1,524 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestValidateNextGen_GRPCWebRequiresBackendAddr(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			GRPCWeb: GRPCWebConfig{
+				Enabled: true,
+				// BackendAddr intentionally empty
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "backend_addr is required") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about missing backend_addr when grpc_web is enabled")
+	}
+}
+
+func TestValidateNextGen_GRPCWebDisabledSkipsValidation(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			GRPCWeb: GRPCWebConfig{
+				Enabled: false,
+			},
+		},
+	}
+	result := Validate(cfg)
+	for _, e := range result.Errors {
+		if strings.Contains(e, "grpc_web") {
+			t.Errorf("unexpected grpc_web error when disabled: %s", e)
+		}
+	}
+}
+
+func TestValidateNextGen_GRPCWebCORSWarning(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			GRPCWeb: GRPCWebConfig{
+				Enabled:     true,
+				BackendAddr: "localhost:9090",
+				// No allowed origins, not allow all
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "CORS") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected CORS warning when no allowed_origins configured")
+	}
+}
+
+func TestValidateNextGen_GraphQLRequiresUpstreams(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			GraphQL: GraphQLConfig{
+				Enabled: true,
+				// No upstreams
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "at least one upstream") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about missing upstreams when graphql is enabled")
+	}
+}
+
+func TestValidateNextGen_GraphQLUpstreamRequiresURL(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			GraphQL: GraphQLConfig{
+				Enabled: true,
+				Upstreams: []GraphQLUpstreamConfig{
+					{Name: "users", URL: ""},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "empty URL") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about empty upstream URL")
+	}
+}
+
+func TestValidateNextGen_GitOpsRequiresSourcePath(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			GitOps: GitOpsConfigSchema{
+				Enabled: true,
+				Syncer: SyncerConfigSchema{
+					SourcePath: "", // empty
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "source_path is required") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about missing source_path when gitops is enabled")
+	}
+}
+
+func TestValidateNextGen_GitOpsDriftThreshold(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			GitOps: GitOpsConfigSchema{
+				Enabled: true,
+				Syncer: SyncerConfigSchema{
+					SourcePath: "/config",
+				},
+				DriftDetection: DriftDetectionConfig{
+					Enabled:        true,
+					AlertThreshold: 1.5, // out of range
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "alert_threshold must be between") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about alert_threshold out of range")
+	}
+}
+
+func TestValidateNextGen_ProtocolInvalidDefault(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			Protocol: ProtocolConfig{
+				Enabled:         true,
+				DefaultProtocol: "invalid-proto",
+				MaxPeekBytes:    1024,
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "invalid default_protocol") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about invalid default_protocol")
+	}
+}
+
+func TestValidateNextGen_ProtocolValidDefaults(t *testing.T) {
+	for _, proto := range []string{"http/1.1", "http/2", "grpc", "tcp"} {
+		cfg := &Config{
+			NextGen: NextGenConfig{
+				Protocol: ProtocolConfig{
+					Enabled:         true,
+					DefaultProtocol: proto,
+					MaxPeekBytes:    1024,
+				},
+			},
+		}
+		result := Validate(cfg)
+		for _, e := range result.Errors {
+			if strings.Contains(e, "default_protocol") {
+				t.Errorf("unexpected error for valid protocol %q: %s", proto, e)
+			}
+		}
+	}
+}
+
+func TestValidateNextGen_EdgeGeoRoutingWarning(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			Edge: EdgeConfig{
+				Enabled: true,
+				GeoRouting: GeoRoutingConfig{
+					Enabled:  true,
+					Provider: "maxmind",
+					// DatabasePath intentionally empty
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "database_path is empty") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected warning about missing geo database_path")
+	}
+}
+
+func TestValidateNextGen_AllDisabledNoErrors(t *testing.T) {
+	cfg := &Config{
+		NextGen: *DefaultNextGenConfig(),
+	}
+	result := Validate(cfg)
+	for _, e := range result.Errors {
+		if strings.Contains(e, "nextgen") {
+			t.Errorf("unexpected nextgen error with all disabled: %s", e)
+		}
+	}
+}
+
+func TestValidateRouteClusterRefs(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			Listeners: []ListenerConfig{
+				{
+					Name: "http",
+					Port: 8080,
+					FilterChains: []FilterChainConfig{
+						{
+							Filters: []FilterConfig{
+								{
+									Name: "http_connection_manager",
+									Config: map[string]interface{}{
+										"route_config": map[string]interface{}{
+											"virtual_hosts": []interface{}{
+												map[string]interface{}{
+													"name":    "default",
+													"domains": []interface{}{"*"},
+													"routes": []interface{}{
+														map[string]interface{}{
+															"match": map[string]interface{}{"prefix": "/"},
+															"route": map[string]interface{}{
+																"cluster": "nonexistent",
+															},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "unknown cluster") && strings.Contains(e, "nonexistent") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about unknown cluster reference")
+	}
+}
+
+func TestValidateRouteClusterRefs_ValidCluster(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			Listeners: []ListenerConfig{
+				{
+					Name: "http",
+					Port: 8080,
+					FilterChains: []FilterChainConfig{
+						{
+							Filters: []FilterConfig{
+								{
+									Name: "http_connection_manager",
+									Config: map[string]interface{}{
+										"route_config": map[string]interface{}{
+											"virtual_hosts": []interface{}{
+												map[string]interface{}{
+													"name":    "default",
+													"domains": []interface{}{"*"},
+													"routes": []interface{}{
+														map[string]interface{}{
+															"match": map[string]interface{}{"prefix": "/"},
+															"route": map[string]interface{}{
+																"cluster": "backend",
+															},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	for _, e := range result.Errors {
+		if strings.Contains(e, "unknown cluster") {
+			t.Errorf("unexpected error for valid cluster reference: %s", e)
+		}
+	}
+}
+
+func TestValidateRouteClusterRefs_WeightedClusters(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "v1", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			Listeners: []ListenerConfig{
+				{
+					Name: "http",
+					Port: 8080,
+					FilterChains: []FilterChainConfig{
+						{
+							Filters: []FilterConfig{
+								{
+									Name: "http_connection_manager",
+									Config: map[string]interface{}{
+										"route_config": map[string]interface{}{
+											"virtual_hosts": []interface{}{
+												map[string]interface{}{
+													"name":    "default",
+													"domains": []interface{}{"*"},
+													"routes": []interface{}{
+														map[string]interface{}{
+															"match": map[string]interface{}{"prefix": "/"},
+															"route": map[string]interface{}{
+																"weighted_clusters": []interface{}{
+																	map[string]interface{}{"name": "v1", "weight": 80},
+																	map[string]interface{}{"name": "v2-missing", "weight": 20},
+																},
+															},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "v2-missing") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about unknown weighted cluster v2-missing")
+	}
+}
+
+func TestToSafeDump_MasksKeyFile(t *testing.T) {
+	cfg := &Config{
+		Node:  NodeConfig{ID: "node-1", Cluster: "test"},
+		Admin: AdminConfig{Address: ":15000"},
+		StaticResources: StaticResources{
+			Listeners: []ListenerConfig{
+				{
+					Name:    "https",
+					Address: "0.0.0.0",
+					Port:    443,
+					FilterChains: []FilterChainConfig{
+						{
+							Name: "tls",
+							TLS: &TLSConfig{
+								CertFile:          "/certs/server.crt",
+								KeyFile:           "/certs/server.key",
+								CAFile:            "/certs/ca.crt",
+								RequireClientCert: true,
+								MinVersion:        "1.2",
+							},
+						},
+					},
+				},
+			},
+			Clusters: []ClusterConfig{
+				{Name: "backend"},
+			},
+		},
+	}
+
+	dump := cfg.ToSafeDump()
+
+	if dump.Node.ID != "node-1" {
+		t.Errorf("expected node ID node-1, got %s", dump.Node.ID)
+	}
+
+	if len(dump.StaticResources.Listeners) != 1 {
+		t.Fatalf("expected 1 listener, got %d", len(dump.StaticResources.Listeners))
+	}
+
+	listener := dump.StaticResources.Listeners[0]
+	if listener.Port != 443 {
+		t.Errorf("expected port 443, got %d", listener.Port)
+	}
+
+	if len(listener.FilterChains) != 1 {
+		t.Fatalf("expected 1 filter chain, got %d", len(listener.FilterChains))
+	}
+
+	tls := listener.FilterChains[0].TLS
+	if tls == nil {
+		t.Fatal("expected TLS config in dump")
+	}
+
+	// Key file should be masked
+	if tls.KeyFile != "***" {
+		t.Errorf("expected KeyFile to be masked, got %s", tls.KeyFile)
+	}
+
+	// Cert file path should be kept (not a secret)
+	if tls.CertFile != "/certs/server.crt" {
+		t.Errorf("expected CertFile to be preserved, got %s", tls.CertFile)
+	}
+
+	// CA file should be preserved
+	if tls.CAFile != "/certs/ca.crt" {
+		t.Errorf("expected CAFile to be preserved, got %s", tls.CAFile)
+	}
+}
+
+func TestToSafeDump_MasksSecretReferences(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Listeners: []ListenerConfig{
+				{
+					Name: "https",
+					Port: 443,
+					FilterChains: []FilterChainConfig{
+						{
+							TLS: &TLSConfig{
+								CertFile: "${SECRET:CERT_PATH}",
+								KeyFile:  "${SECRET:KEY_PATH}",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	dump := cfg.ToSafeDump()
+	tls := dump.StaticResources.Listeners[0].FilterChains[0].TLS
+
+	if tls.CertFile != "${SECRET:***}" {
+		t.Errorf("expected cert secret reference to be masked, got %s", tls.CertFile)
+	}
+	if tls.KeyFile != "***" {
+		t.Errorf("expected key file to be masked, got %s", tls.KeyFile)
+	}
+}
+
+func TestToSafeDump_NoTLS(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Listeners: []ListenerConfig{
+				{
+					Name: "http",
+					Port: 8080,
+					FilterChains: []FilterChainConfig{
+						{Name: "plain"},
+					},
+				},
+			},
+		},
+	}
+
+	dump := cfg.ToSafeDump()
+	if dump.StaticResources.Listeners[0].FilterChains[0].TLS != nil {
+		t.Error("expected nil TLS for plain listener")
+	}
+}
