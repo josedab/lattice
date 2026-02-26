@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math/rand"
 	"net"
 	"net/http"
 	"sync"
@@ -159,7 +160,22 @@ func (c *Checker) checkCluster(ctx context.Context, name string, cl *cluster.Clu
 	// Get actual endpoints from the cluster
 	endpoints := cl.GetEndpoints()
 
+	// Calculate jitter window: 25% of the check interval
+	jitterMax := c.config.Interval / 4
+
 	for _, ep := range endpoints {
+		// Apply per-endpoint jitter to prevent thundering herd
+		if jitterMax > 0 {
+			jitter := time.Duration(rand.Int63n(int64(jitterMax)))
+			select {
+			case <-time.After(jitter):
+			case <-ctx.Done():
+				return
+			case <-c.stop:
+				return
+			}
+		}
+
 		// Acquire worker slot (blocks if pool is full)
 		select {
 		case c.workerPool <- struct{}{}:

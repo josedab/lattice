@@ -258,9 +258,9 @@ func LogFromRequest(req *http.Request, statusCode int, bytesSent int64, duration
 // ResponseFlags constants for common response conditions.
 const (
 	ResponseFlagUpstreamConnectionFailure      = "UF"
-	ResponseFlagUpstreamConnectionTerminated   = "UT"
+	ResponseFlagUpstreamConnectionTerminated   = "UC"
 	ResponseFlagUpstreamOverflow               = "UO"
-	ResponseFlagNoHealthyUpstream              = "NR"
+	ResponseFlagNoHealthyUpstream              = "UH"
 	ResponseFlagRateLimited                    = "RL"
 	ResponseFlagDownstreamConnectionTerminated = "DC"
 	ResponseFlagUpstreamRequestTimeout         = "UT"

@@ -1224,3 +1224,23 @@ func TestSplitString(t *testing.T) {
 		}
 	}
 }
+
+func TestMetrics_RecordConfigReload(t *testing.T) {
+	m := NewMetrics("test")
+
+	m.RecordConfigReload(true, 50*time.Millisecond)
+	m.RecordConfigReload(false, 100*time.Millisecond)
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_config_reloads_total") {
+		t.Error("expected test_config_reloads_total metric")
+	}
+	if !strings.Contains(body, "test_config_reload_duration_seconds") {
+		t.Error("expected test_config_reload_duration_seconds metric")
+	}
+}

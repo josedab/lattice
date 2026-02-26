@@ -781,3 +781,13 @@ func (m *Metrics) RecordHealthCheck(cluster, endpoint, checkType string, success
 	m.HealthCheckTotal.WithLabelValues(cluster, endpoint, checkType, result).Inc()
 	m.HealthCheckDuration.WithLabelValues(cluster, endpoint, checkType).Observe(duration.Seconds())
 }
+
+// RecordConfigReload records a configuration reload attempt.
+func (m *Metrics) RecordConfigReload(success bool, duration time.Duration) {
+	status := "success"
+	if !success {
+		status = "failure"
+	}
+	m.ConfigReloads.WithLabelValues(status).Inc()
+	m.ConfigReloadDuration.WithLabelValues().Observe(duration.Seconds())
+}
