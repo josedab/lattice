@@ -9,7 +9,6 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -21,12 +20,26 @@ import (
 	"github.com/lattice-proxy/lattice/internal/observability"
 )
 
+// Logger defines the structured logging interface for the gRPC-Web gateway.
+type Logger interface {
+	Info(msg string, fields ...map[string]any)
+	Warn(msg string, fields ...map[string]any)
+	Error(msg string, fields ...map[string]any)
+}
+
+type noopLogger struct{}
+
+func (noopLogger) Info(_ string, _ ...map[string]any)  {}
+func (noopLogger) Warn(_ string, _ ...map[string]any)  {}
+func (noopLogger) Error(_ string, _ ...map[string]any) {}
+
 // Gateway provides gRPC-Web to gRPC translation.
 type Gateway struct {
 	config      *GatewayConfig
 	backend     BackendDialer
 	stats       *GatewayStats
 	promMetrics *observability.NextGenMetrics
+	logger      Logger
 	mu          sync.RWMutex
 }
 
@@ -136,6 +149,14 @@ func NewGateway(config *GatewayConfig) *Gateway {
 	return &Gateway{
 		config: config,
 		stats:  &GatewayStats{},
+		logger: noopLogger{},
+	}
+}
+
+// SetLogger sets the structured logger for the gateway.
+func (g *Gateway) SetLogger(l Logger) {
+	if l != nil {
+		g.logger = l
 	}
 }
 
@@ -441,7 +462,7 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := streamHandler.Open(ctx); err != nil {
-		log.Printf("[grpcweb] failed to open backend stream: %v", err)
+		g.logger.Error("failed to open backend stream", map[string]any{"error": err.Error()})
 		http.Error(w, "failed to connect to backend", http.StatusBadGateway)
 		return
 	}
@@ -456,7 +477,7 @@ func (g *Gateway) handleWebSocket(w http.ResponseWriter, r *http.Request) {
 
 	conn, bufrw, err := hijacker.Hijack()
 	if err != nil {
-		log.Printf("[grpcweb] hijack failed: %v", err)
+		g.logger.Error("websocket hijack failed", map[string]any{"error": err.Error()})
 		http.Error(w, "WebSocket upgrade failed", http.StatusInternalServerError)
 		return
 	}

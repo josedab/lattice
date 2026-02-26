@@ -923,6 +923,62 @@ func TestVersionEndpoint(t *testing.T) {
 	}
 }
 
+func TestLegacyEndpoints_DeprecationHeaders(t *testing.T) {
+	logger := observability.NewLogger(observability.LevelInfo)
+	metrics := observability.NewMetrics("test")
+	clusterMgr := cluster.NewManager()
+
+	server := NewServer(DefaultConfig(), clusterMgr, metrics, logger)
+
+	legacyPaths := []struct {
+		legacy     string
+		versioned  string
+	}{
+		{"/server_info", "/v1/server_info"},
+		{"/clusters", "/v1/clusters"},
+		{"/routes", "/v1/routes"},
+		{"/stats", "/v1/stats"},
+		{"/runtime", "/v1/runtime"},
+		{"/logging", "/v1/logging"},
+		{"/filters", "/v1/filters"},
+	}
+
+	for _, tc := range legacyPaths {
+		t.Run(tc.legacy, func(t *testing.T) {
+			req := httptest.NewRequest("GET", tc.legacy, nil)
+			w := httptest.NewRecorder()
+			server.mux.ServeHTTP(w, req)
+
+			if dep := w.Header().Get("Deprecation"); dep != "true" {
+				t.Errorf("expected Deprecation: true header, got %q", dep)
+			}
+			link := w.Header().Get("Link")
+			if link == "" {
+				t.Error("expected Link header with successor-version")
+			}
+			if !strings.Contains(link, tc.versioned) {
+				t.Errorf("expected Link to contain %q, got %q", tc.versioned, link)
+			}
+		})
+	}
+}
+
+func TestVersionedEndpoints_NoDeprecationHeaders(t *testing.T) {
+	logger := observability.NewLogger(observability.LevelInfo)
+	metrics := observability.NewMetrics("test")
+	clusterMgr := cluster.NewManager()
+
+	server := NewServer(DefaultConfig(), clusterMgr, metrics, logger)
+
+	req := httptest.NewRequest("GET", "/v1/clusters", nil)
+	w := httptest.NewRecorder()
+	server.mux.ServeHTTP(w, req)
+
+	if dep := w.Header().Get("Deprecation"); dep != "" {
+		t.Errorf("versioned endpoint should not have Deprecation header, got %q", dep)
+	}
+}
+
 func TestCORSMiddleware_Disabled(t *testing.T) {
 	logger := observability.NewLogger(observability.LevelInfo)
 	metrics := observability.NewMetrics("test")

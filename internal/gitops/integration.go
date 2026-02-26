@@ -5,11 +5,23 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"sync"
 	"time"
 )
+
+// Logger defines the structured logging interface for the GitOps package.
+type Logger interface {
+	Info(msg string, fields ...map[string]any)
+	Warn(msg string, fields ...map[string]any)
+	Error(msg string, fields ...map[string]any)
+}
+
+type noopGitOpsLogger struct{}
+
+func (noopGitOpsLogger) Info(_ string, _ ...map[string]any)  {}
+func (noopGitOpsLogger) Warn(_ string, _ ...map[string]any)  {}
+func (noopGitOpsLogger) Error(_ string, _ ...map[string]any) {}
 
 // GitOpsController provides a unified interface for GitOps tools (Flux, ArgoCD).
 type GitOpsController struct {
@@ -20,6 +32,7 @@ type GitOpsController struct {
 	webhookServer   *WebhookServer
 	metricsExporter *MetricsExporter
 	statusReporter  *StatusReporter
+	logger          Logger
 	mu              sync.RWMutex
 }
 
@@ -73,6 +86,7 @@ func NewGitOpsController(config *GitOpsConfig) (*GitOpsController, error) {
 		syncer:        syncer,
 		driftDetector: NewDriftDetector(config.DriftConfig),
 		healthChecker: NewHealthChecker(config.HealthCheckInterval),
+		logger:        noopGitOpsLogger{},
 	}
 
 	// Initialize webhook server
@@ -530,7 +544,7 @@ func (ws *WebhookServer) handleSync(w http.ResponseWriter, r *http.Request) {
 
 	err := ws.controller.syncer.ForceSync(r.Context())
 	if err != nil {
-		log.Printf("gitops sync error: %v", err)
+		ws.controller.logger.Error("sync failed", map[string]any{"error": err.Error()})
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]string{"error": "sync failed"})
 		return

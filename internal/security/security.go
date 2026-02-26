@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"regexp"
@@ -18,6 +17,19 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+// Logger defines the structured logging interface for the security package.
+type Logger interface {
+	Info(msg string, fields ...map[string]any)
+	Warn(msg string, fields ...map[string]any)
+	Error(msg string, fields ...map[string]any)
+}
+
+type noopSecurityLogger struct{}
+
+func (noopSecurityLogger) Info(_ string, _ ...map[string]any)  {}
+func (noopSecurityLogger) Warn(_ string, _ ...map[string]any)  {}
+func (noopSecurityLogger) Error(_ string, _ ...map[string]any) {}
 
 // Identity represents a workload identity (SPIFFE-compatible).
 type Identity struct {
@@ -962,6 +974,7 @@ type SecurityFilter struct {
 	audit    AuditLogger
 	config   *SecurityFilterConfig
 	stats    *SecurityFilterStats
+	logger   Logger
 }
 
 // SecurityFilterConfig configures the security filter.
@@ -1017,6 +1030,14 @@ func NewSecurityFilter(
 		audit:    audit,
 		config:   config,
 		stats:    &SecurityFilterStats{},
+		logger:   noopSecurityLogger{},
+	}
+}
+
+// SetLogger sets the structured logger for the security filter.
+func (f *SecurityFilter) SetLogger(l Logger) {
+	if l != nil {
+		f.logger = l
 	}
 }
 
@@ -1051,7 +1072,7 @@ func (f *SecurityFilter) OnRequest(ctx context.Context, req *http.Request) (*htt
 			if err != nil {
 				f.stats.JWTFailures.Add(1)
 				f.stats.Denied.Add(1)
-				log.Printf("[security] JWT validation failed: %v", err)
+				f.logger.Warn("JWT validation failed", map[string]any{"error": err.Error()})
 				return createErrorResponse(http.StatusUnauthorized, "Invalid token"), nil
 			}
 			jwtClaims = claims.Claims

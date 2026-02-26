@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"regexp"
@@ -1280,6 +1279,7 @@ type ZeroTrustEngine struct {
 	audit  AuditLogger
 	config *ZeroTrustConfig
 	stats  *ZeroTrustStats
+	logger Logger
 }
 
 // ZeroTrustConfig configures the zero-trust engine.
@@ -1357,6 +1357,14 @@ func NewZeroTrustEngine(config *ZeroTrustConfig) *ZeroTrustEngine {
 	return &ZeroTrustEngine{
 		config: config,
 		stats:  &ZeroTrustStats{},
+		logger: noopSecurityLogger{},
+	}
+}
+
+// SetLogger sets the structured logger for the zero-trust engine.
+func (e *ZeroTrustEngine) SetLogger(l Logger) {
+	if l != nil {
+		e.logger = l
 	}
 }
 
@@ -1440,7 +1448,7 @@ func (e *ZeroTrustEngine) Evaluate(ctx context.Context, req *ZeroTrustRequest) *
 				result.Allowed = false
 				result.Reason = "JWT validation failed"
 				result.Component = "jwt"
-				log.Printf("[security] JWT validation failed: %v", err)
+				e.logger.Warn("JWT validation failed", map[string]any{"error": err.Error()})
 				e.stats.JWTFailed.Add(1)
 				e.stats.Denied.Add(1)
 				e.auditDecision(req, result)

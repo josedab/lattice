@@ -10,7 +10,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"sync"
 	"time"
 
@@ -19,6 +18,27 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
+
+// Logger defines the structured logging interface for the operator.
+type Logger interface {
+	Warn(msg string, fields ...map[string]any)
+	Error(msg string, fields ...map[string]any)
+}
+
+type noopOperatorLogger struct{}
+
+func (noopOperatorLogger) Warn(_ string, _ ...map[string]any)  {}
+func (noopOperatorLogger) Error(_ string, _ ...map[string]any) {}
+
+// pkgLogger is the package-level logger, used by standalone helpers like deepCopyViaJSON.
+var pkgLogger Logger = noopOperatorLogger{}
+
+// SetLogger sets the package-level logger for the operator.
+func SetLogger(l Logger) {
+	if l != nil {
+		pkgLogger = l
+	}
+}
 
 // API Group and versions
 const (
@@ -1571,13 +1591,13 @@ func (w *Watcher) Stop() {
 func deepCopyViaJSON[T any](src *T, typeName string) *T {
 	data, err := json.Marshal(src)
 	if err != nil {
-		log.Printf("[operator] %s marshal failed during DeepCopy: %v", typeName, err)
+		pkgLogger.Error("deep copy marshal failed", map[string]any{"type": typeName, "error": err.Error()})
 		var zero T
 		return &zero
 	}
 	var cp T
 	if err := json.Unmarshal(data, &cp); err != nil {
-		log.Printf("[operator] %s unmarshal failed during DeepCopy: %v", typeName, err)
+		pkgLogger.Error("deep copy unmarshal failed", map[string]any{"type": typeName, "error": err.Error()})
 		var zero T
 		return &zero
 	}

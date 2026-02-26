@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -18,6 +17,19 @@ import (
 
 	"github.com/lattice-proxy/lattice/internal/observability"
 )
+
+// Logger defines the structured logging interface for the GraphQL gateway.
+type Logger interface {
+	Info(msg string, fields ...map[string]any)
+	Warn(msg string, fields ...map[string]any)
+	Error(msg string, fields ...map[string]any)
+}
+
+type noopLogger struct{}
+
+func (noopLogger) Info(_ string, _ ...map[string]any)  {}
+func (noopLogger) Warn(_ string, _ ...map[string]any)  {}
+func (noopLogger) Error(_ string, _ ...map[string]any) {}
 
 // Gateway is a GraphQL gateway that routes queries to upstream services.
 type Gateway struct {
@@ -29,6 +41,7 @@ type Gateway struct {
 	persisted   *PersistedQueries
 	stats       *GatewayStats
 	promMetrics *observability.NextGenMetrics
+	logger      Logger
 	mu          sync.RWMutex
 }
 
@@ -177,6 +190,7 @@ func NewGateway(config *GatewayConfig) (*Gateway, error) {
 		config:    config,
 		upstreams: make(map[string]*Upstream),
 		stats:     &GatewayStats{},
+		logger:    noopLogger{},
 	}
 
 	// Initialize upstreams
@@ -210,6 +224,13 @@ func NewGateway(config *GatewayConfig) (*Gateway, error) {
 	}
 
 	return g, nil
+}
+
+// SetLogger sets the structured logger for the gateway.
+func (g *Gateway) SetLogger(l Logger) {
+	if l != nil {
+		g.logger = l
+	}
 }
 
 // ServeHTTP handles GraphQL requests.
@@ -278,7 +299,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.stats.ValidationErrors.Add(1)
 		g.recordRequestMetrics(operationType, req.OperationName, "error", time.Since(start))
 		g.recordErrorMetric(operationType, "validation")
-		log.Printf("graphql validation error: %v", err)
+		g.logger.Error("query validation failed", map[string]any{"error": err.Error()})
 		g.writeError(w, "Query validation failed", http.StatusBadRequest)
 		return
 	}
@@ -310,7 +331,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.stats.UpstreamErrors.Add(1)
 		g.recordRequestMetrics(operationType, req.OperationName, "error", time.Since(start))
 		g.recordErrorMetric(operationType, "upstream")
-		log.Printf("graphql upstream error: %v", err)
+		g.logger.Error("upstream query failed", map[string]any{"error": err.Error()})
 		g.writeError(w, "Query execution failed", http.StatusBadGateway)
 		return
 	}

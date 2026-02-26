@@ -252,17 +252,17 @@ func (s *Server) registerHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/logging", s.authMiddleware(s.handleLogging))
 	mux.HandleFunc("/v1/filters", s.authMiddleware(s.handleFilters))
 
-	// Legacy endpoints (redirect to v1 for backward compatibility)
-	mux.HandleFunc("/server_info", s.authMiddleware(s.handleServerInfo))
-	mux.HandleFunc("/config_dump", s.authMiddleware(s.handleConfigDump))
-	mux.HandleFunc("/listeners", s.authMiddleware(s.handleListeners))
-	mux.HandleFunc("/clusters", s.authMiddleware(s.handleClusters))
-	mux.HandleFunc("/routes", s.authMiddleware(s.handleRoutes))
-	mux.HandleFunc("/stats", s.authMiddleware(s.handleStats))
-	mux.HandleFunc("/stats/prometheus", s.authMiddleware(s.handlePrometheusStats))
-	mux.HandleFunc("/runtime", s.authMiddleware(s.handleRuntime))
-	mux.HandleFunc("/logging", s.authMiddleware(s.handleLogging))
-	mux.HandleFunc("/filters", s.authMiddleware(s.handleFilters))
+	// Legacy endpoints (deprecated — use /v1/ prefix)
+	mux.HandleFunc("/server_info", s.deprecatedMiddleware("/v1/server_info", s.authMiddleware(s.handleServerInfo)))
+	mux.HandleFunc("/config_dump", s.deprecatedMiddleware("/v1/config_dump", s.authMiddleware(s.handleConfigDump)))
+	mux.HandleFunc("/listeners", s.deprecatedMiddleware("/v1/listeners", s.authMiddleware(s.handleListeners)))
+	mux.HandleFunc("/clusters", s.deprecatedMiddleware("/v1/clusters", s.authMiddleware(s.handleClusters)))
+	mux.HandleFunc("/routes", s.deprecatedMiddleware("/v1/routes", s.authMiddleware(s.handleRoutes)))
+	mux.HandleFunc("/stats", s.deprecatedMiddleware("/v1/stats", s.authMiddleware(s.handleStats)))
+	mux.HandleFunc("/stats/prometheus", s.deprecatedMiddleware("/v1/stats/prometheus", s.authMiddleware(s.handlePrometheusStats)))
+	mux.HandleFunc("/runtime", s.deprecatedMiddleware("/v1/runtime", s.authMiddleware(s.handleRuntime)))
+	mux.HandleFunc("/logging", s.deprecatedMiddleware("/v1/logging", s.authMiddleware(s.handleLogging)))
+	mux.HandleFunc("/filters", s.deprecatedMiddleware("/v1/filters", s.authMiddleware(s.handleFilters)))
 
 	// Metrics endpoint - authenticated
 	if s.metrics != nil {
@@ -293,6 +293,16 @@ func (s *Server) authHandler(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 		})(w, r)
 	})
+}
+
+// deprecatedMiddleware wraps a handler to add RFC 8594 deprecation headers,
+// signaling that the un-prefixed path is deprecated in favor of the /v1/ path.
+func (s *Server) deprecatedMiddleware(replacement string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Deprecation", "true")
+		w.Header().Set("Link", `<`+replacement+`>; rel="successor-version"`)
+		next(w, r)
+	}
 }
 
 // authMiddleware wraps handlers with authentication checks.

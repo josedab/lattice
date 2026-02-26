@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"regexp"
 	"sort"
@@ -27,6 +26,7 @@ type FederatedGateway struct {
 	executor    *QueryExecutor
 	stats       *FederationStats
 	promMetrics *observability.NextGenMetrics
+	logger      Logger
 	mu          sync.RWMutex
 }
 
@@ -214,6 +214,7 @@ func NewFederatedGateway(config *FederationConfig) *FederatedGateway {
 	gw := &FederatedGateway{
 		config: config,
 		stats:  &FederationStats{},
+		logger: noopLogger{},
 	}
 
 	gw.planner = NewQueryPlanner(gw)
@@ -551,7 +552,7 @@ func (gw *FederatedGateway) Execute(ctx context.Context, req *GraphQLRequest) *G
 	// Create query plan
 	plan, err := gw.planner.Plan(ctx, req, schema)
 	if err != nil {
-		log.Printf("graphql query planning error: %v", err)
+		gw.logger.Error("query planning failed", map[string]any{"error": err.Error()})
 		return &GraphQLResponse{
 			Errors: []GraphQLError{{Message: "Query planning failed"}},
 		}
@@ -560,7 +561,7 @@ func (gw *FederatedGateway) Execute(ctx context.Context, req *GraphQLRequest) *G
 	// Execute query plan
 	result, err := gw.executor.Execute(ctx, plan, req.Variables)
 	if err != nil {
-		log.Printf("graphql query execution error: %v", err)
+		gw.logger.Error("query execution failed", map[string]any{"error": err.Error()})
 		return &GraphQLResponse{
 			Errors: []GraphQLError{{Message: "Query execution failed"}},
 		}
