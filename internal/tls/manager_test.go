@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -814,9 +815,9 @@ func TestCertificateManager_StartRotation(t *testing.T) {
 		t.Fatalf("failed to create certificate manager: %v", err)
 	}
 
-	rotationCount := 0
+	var rotationCount atomic.Int32
 	cm.OnRotation(func(newCert *tls.Certificate) {
-		rotationCount++
+		rotationCount.Add(1)
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -829,8 +830,8 @@ func TestCertificateManager_StartRotation(t *testing.T) {
 	<-ctx.Done()
 
 	// Should have rotated at least once
-	if rotationCount < 1 {
-		t.Errorf("expected at least 1 rotation, got %d", rotationCount)
+	if rotationCount.Load() < 1 {
+		t.Errorf("expected at least 1 rotation, got %d", rotationCount.Load())
 	}
 }
 

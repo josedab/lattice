@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -496,14 +497,14 @@ func TestManager_StartDraining(t *testing.T) {
 		ShutdownTimeout: 100 * time.Millisecond,
 	})
 
-	var drainCalled bool
+	var drainCalled atomic.Bool
 	m.OnDrain(func() {
-		drainCalled = true
+		drainCalled.Store(true)
 	})
 
-	var shutdownCalled bool
+	var shutdownCalled atomic.Bool
 	m.OnShutdown(func() {
-		shutdownCalled = true
+		shutdownCalled.Store(true)
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -515,10 +516,10 @@ func TestManager_StartDraining(t *testing.T) {
 	// Wait for callbacks
 	time.Sleep(150 * time.Millisecond)
 
-	if !drainCalled {
+	if !drainCalled.Load() {
 		t.Error("drain callback should have been called")
 	}
-	if !shutdownCalled {
+	if !shutdownCalled.Load() {
 		t.Error("shutdown callback should have been called after drain")
 	}
 	if m.State() != StateShuttingDown {
