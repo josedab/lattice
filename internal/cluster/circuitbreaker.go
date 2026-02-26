@@ -1,10 +1,11 @@
 package cluster
 
 import (
-	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/lattice-proxy/lattice/internal/resilience"
 )
 
 // CircuitState represents the circuit breaker state.
@@ -33,21 +34,42 @@ func (s CircuitState) String() string {
 }
 
 // ErrCircuitOpen is returned when the circuit is open.
-var ErrCircuitOpen = errors.New("circuit breaker is open")
+// This is the same error as resilience.ErrCircuitOpen.
+var ErrCircuitOpen = resilience.ErrCircuitOpen
 
-// CircuitBreaker implements the circuit breaker pattern.
+// toResilienceState converts a cluster CircuitState to resilience.State.
+func toResilienceState(s CircuitState) resilience.State {
+	switch s {
+	case CircuitClosed:
+		return resilience.StateClosed
+	case CircuitOpen:
+		return resilience.StateOpen
+	case CircuitHalfOpen:
+		return resilience.StateHalfOpen
+	default:
+		return resilience.StateClosed
+	}
+}
+
+// fromResilienceState converts a resilience.State to cluster CircuitState.
+func fromResilienceState(s resilience.State) CircuitState {
+	switch s {
+	case resilience.StateClosed:
+		return CircuitClosed
+	case resilience.StateOpen:
+		return CircuitOpen
+	case resilience.StateHalfOpen:
+		return CircuitHalfOpen
+	default:
+		return CircuitClosed
+	}
+}
+
+// CircuitBreaker implements the circuit breaker pattern by delegating
+// to the resilience.CircuitBreaker implementation.
 type CircuitBreaker struct {
-	state            int32 // atomic CircuitState
-	failures         uint64
-	successes        uint64
-	consecutiveFails uint32
-	lastFailure      time.Time
-	lastStateChange  time.Time
-	config           *CircuitBreakerConfig
-	mu               sync.RWMutex
-
-	// Callbacks
-	onStateChange func(from, to CircuitState)
+	inner  *resilience.CircuitBreaker
+	config *CircuitBreakerConfig
 }
 
 // CircuitBreakerConfig configures the circuit breaker.
@@ -79,6 +101,20 @@ func DefaultCircuitBreakerConfig() *CircuitBreakerConfig {
 	}
 }
 
+// toResilienceConfig converts cluster config to resilience config.
+func (cfg *CircuitBreakerConfig) toResilienceConfig() *resilience.CircuitBreakerConfig {
+	return &resilience.CircuitBreakerConfig{
+		Name:                 "cluster",
+		FailureThreshold:     int(cfg.FailureThreshold),
+		SuccessThreshold:     int(cfg.SuccessThreshold),
+		OpenTimeout:          cfg.Timeout,
+		HalfOpenMaxCalls:     int(cfg.HalfOpenMaxRequests),
+		WindowSize:           cfg.FailureWindow,
+		FailureRateThreshold: 1.0, // Only trip on consecutive failure threshold
+		MinimumRequests:      int(cfg.FailureThreshold),
+	}
+}
+
 // NewCircuitBreaker creates a new circuit breaker.
 func NewCircuitBreaker(cfg *CircuitBreakerConfig) *CircuitBreaker {
 	if cfg == nil {
@@ -86,127 +122,60 @@ func NewCircuitBreaker(cfg *CircuitBreakerConfig) *CircuitBreaker {
 	}
 
 	return &CircuitBreaker{
-		state:  int32(CircuitClosed),
+		inner:  resilience.NewCircuitBreaker(cfg.toResilienceConfig()),
 		config: cfg,
 	}
 }
 
 // State returns the current circuit state.
 func (cb *CircuitBreaker) State() CircuitState {
-	return CircuitState(atomic.LoadInt32(&cb.state))
+	return fromResilienceState(cb.inner.GetState())
 }
 
 // Allow checks if a request is allowed.
 func (cb *CircuitBreaker) Allow() error {
-	state := cb.State()
-
-	switch state {
-	case CircuitClosed:
-		return nil
-
-	case CircuitOpen:
-		cb.mu.RLock()
-		timeout := time.Since(cb.lastFailure) > cb.config.Timeout
-		cb.mu.RUnlock()
-
-		if timeout {
-			cb.transitionTo(CircuitHalfOpen)
-			return nil
-		}
-		return ErrCircuitOpen
-
-	case CircuitHalfOpen:
-		return nil
-	}
-
-	return nil
+	return cb.inner.Allow()
 }
 
 // RecordSuccess records a successful request.
 func (cb *CircuitBreaker) RecordSuccess() {
-	atomic.AddUint64(&cb.successes, 1)
-
-	state := cb.State()
-	if state == CircuitHalfOpen {
-		cb.mu.Lock()
-		cb.consecutiveFails = 0
-		successes := atomic.LoadUint64(&cb.successes)
-		if uint32(successes) >= cb.config.SuccessThreshold {
-			cb.mu.Unlock()
-			cb.transitionTo(CircuitClosed)
-			return
-		}
-		cb.mu.Unlock()
-	} else if state == CircuitClosed {
-		cb.mu.Lock()
-		cb.consecutiveFails = 0
-		cb.mu.Unlock()
-	}
+	cb.inner.RecordSuccess()
 }
 
 // RecordFailure records a failed request.
 func (cb *CircuitBreaker) RecordFailure() {
-	atomic.AddUint64(&cb.failures, 1)
-
-	cb.mu.Lock()
-	cb.consecutiveFails++
-	cb.lastFailure = time.Now()
-	consecutiveFails := cb.consecutiveFails
-	cb.mu.Unlock()
-
-	state := cb.State()
-
-	switch state {
-	case CircuitClosed:
-		if consecutiveFails >= cb.config.FailureThreshold {
-			cb.transitionTo(CircuitOpen)
-		}
-
-	case CircuitHalfOpen:
-		// Any failure in half-open immediately opens the circuit
-		cb.transitionTo(CircuitOpen)
-	}
-}
-
-// transitionTo transitions to a new state.
-func (cb *CircuitBreaker) transitionTo(newState CircuitState) {
-	oldState := CircuitState(atomic.SwapInt32(&cb.state, int32(newState)))
-
-	if oldState != newState {
-		cb.mu.Lock()
-		cb.lastStateChange = time.Now()
-		if newState == CircuitClosed {
-			cb.consecutiveFails = 0
-			atomic.StoreUint64(&cb.failures, 0)
-			atomic.StoreUint64(&cb.successes, 0)
-		} else if newState == CircuitHalfOpen {
-			atomic.StoreUint64(&cb.successes, 0)
-		}
-		cb.mu.Unlock()
-
-		if cb.onStateChange != nil {
-			cb.onStateChange(oldState, newState)
-		}
-	}
+	cb.inner.RecordFailure()
 }
 
 // OnStateChange sets a callback for state changes.
 func (cb *CircuitBreaker) OnStateChange(fn func(from, to CircuitState)) {
-	cb.onStateChange = fn
+	cb.inner.AddStateListener(func(from, to resilience.State) {
+		fn(fromResilienceState(from), fromResilienceState(to))
+	})
 }
 
 // Stats returns circuit breaker statistics.
 func (cb *CircuitBreaker) Stats() CircuitBreakerStats {
-	cb.mu.RLock()
-	defer cb.mu.RUnlock()
+	statsMap := cb.inner.GetStats()
+
+	var failures, successes uint64
+	var consecutiveFails uint32
+
+	if v, ok := statsMap["failed_requests"].(int64); ok {
+		failures = uint64(v)
+	}
+	if v, ok := statsMap["successful_requests"].(int64); ok {
+		successes = uint64(v)
+	}
+	if v, ok := statsMap["consecutive_failures"].(int64); ok {
+		consecutiveFails = uint32(v)
+	}
 
 	return CircuitBreakerStats{
 		State:            cb.State(),
-		Failures:         atomic.LoadUint64(&cb.failures),
-		Successes:        atomic.LoadUint64(&cb.successes),
-		ConsecutiveFails: cb.consecutiveFails,
-		LastFailure:      cb.lastFailure,
-		LastStateChange:  cb.lastStateChange,
+		Failures:         failures,
+		Successes:        successes,
+		ConsecutiveFails: consecutiveFails,
 	}
 }
 
@@ -222,7 +191,7 @@ type CircuitBreakerStats struct {
 
 // Reset resets the circuit breaker to closed state.
 func (cb *CircuitBreaker) Reset() {
-	cb.transitionTo(CircuitClosed)
+	cb.inner.Reset()
 }
 
 // CircuitBreakerManager manages circuit breakers per endpoint.

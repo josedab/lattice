@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"os"
 	"os/signal"
@@ -13,6 +12,20 @@ import (
 	"syscall"
 	"time"
 )
+
+// Logger defines the structured logging interface for hot restart.
+type Logger interface {
+	Info(msg string, fields ...map[string]any)
+	Warn(msg string, fields ...map[string]any)
+	Error(msg string, fields ...map[string]any)
+}
+
+// noopLogger discards all log messages.
+type noopLogger struct{}
+
+func (noopLogger) Info(_ string, _ ...map[string]any)  {}
+func (noopLogger) Warn(_ string, _ ...map[string]any)  {}
+func (noopLogger) Error(_ string, _ ...map[string]any) {}
 
 // ErrShutdownTimeout is returned when graceful shutdown times out.
 var ErrShutdownTimeout = errors.New("shutdown timeout exceeded")
@@ -82,6 +95,7 @@ type Manager struct {
 	listeners  map[string]net.Listener
 	stateMu    sync.RWMutex
 	listenerMu sync.RWMutex
+	logger     Logger
 
 	// Callbacks
 	onDrain     func()
@@ -116,6 +130,14 @@ func NewManager(config *Config) *Manager {
 		state:      StateRunning,
 		generation: getGeneration(),
 		listeners:  make(map[string]net.Listener),
+		logger:     noopLogger{},
+	}
+}
+
+// SetLogger sets the structured logger for the manager.
+func (m *Manager) SetLogger(l Logger) {
+	if l != nil {
+		m.logger = l
 	}
 }
 
@@ -186,7 +208,7 @@ func (m *Manager) GetListener(name string) net.Listener {
 // (SCM_RIGHTS) is not yet implemented — active connections may be dropped
 // during a hot restart. Use in production at your own risk.
 func (m *Manager) Start(ctx context.Context) error {
-	log.Println("[hotrestart] WARNING: hot restart is experimental — listener FD passing not yet implemented, connections may drop during restart")
+	m.logger.Warn("hot restart is experimental — listener FD passing not yet implemented, connections may drop during restart")
 
 	// Check if we're a child process
 	if os.Getenv("LATTICE_HOT_RESTART") == "1" {
@@ -364,7 +386,7 @@ func (m *Manager) takeoverListeners() error {
 	// Receive file descriptors via SCM_RIGHTS
 	unixConn, ok := m.parentConn.(*net.UnixConn)
 	if !ok {
-		log.Println("[hotrestart] IPC connection is not a Unix socket — FD passing unavailable, listeners will re-bind")
+		m.logger.Warn("IPC connection is not a Unix socket — FD passing unavailable, listeners will re-bind")
 		return m.rebindListeners(response.Listeners)
 	}
 
@@ -374,7 +396,7 @@ func (m *Manager) takeoverListeners() error {
 		oob := make([]byte, 24) // space for 1 FD
 		_, oobn, _, _, err := unixConn.ReadMsgUnix(buf, oob)
 		if err != nil {
-			log.Printf("[hotrestart] failed to receive FD for listener %s: %v", info.Name, err)
+			m.logger.Error("failed to receive FD for listener", map[string]any{"listener": info.Name, "error": err.Error()})
 			continue
 		}
 
@@ -386,12 +408,12 @@ func (m *Manager) takeoverListeners() error {
 			// Fallback: try to parse raw SCM data
 			scms, parseErr := syscall.ParseSocketControlMessage(oob[:oobn])
 			if parseErr != nil || len(scms) == 0 {
-				log.Printf("[hotrestart] no FDs received for listener %s, re-binding", info.Name)
+				m.logger.Warn("no FDs received for listener, re-binding", map[string]any{"listener": info.Name})
 				continue
 			}
 			fds, err = syscall.ParseUnixRights(&scms[0])
 			if err != nil || len(fds) == 0 {
-				log.Printf("[hotrestart] failed to parse FDs for listener %s: %v", info.Name, err)
+				m.logger.Error("failed to parse FDs for listener", map[string]any{"listener": info.Name, "error": err.Error()})
 				continue
 			}
 		}
@@ -401,14 +423,14 @@ func (m *Manager) takeoverListeners() error {
 		ln, err := net.FileListener(file)
 		file.Close() // FileListener dups the fd
 		if err != nil {
-			log.Printf("[hotrestart] failed to create listener from FD for %s: %v", info.Name, err)
+			m.logger.Error("failed to create listener from FD", map[string]any{"listener": info.Name, "error": err.Error()})
 			continue
 		}
 
 		m.listenerMu.Lock()
 		m.listeners[info.Name] = ln
 		m.listenerMu.Unlock()
-		log.Printf("[hotrestart] took over listener %s on %s", info.Name, ln.Addr().String())
+		m.logger.Info("took over listener", map[string]any{"listener": info.Name, "address": ln.Addr().String()})
 	}
 
 	return nil
@@ -419,7 +441,7 @@ func (m *Manager) rebindListeners(infos []ListenerInfo) error {
 	for _, info := range infos {
 		ln, err := net.Listen(info.Network, info.Address)
 		if err != nil {
-			log.Printf("[hotrestart] failed to re-bind listener %s on %s: %v", info.Name, info.Address, err)
+			m.logger.Error("failed to re-bind listener", map[string]any{"listener": info.Name, "address": info.Address, "error": err.Error()})
 			continue
 		}
 		m.listenerMu.Lock()
@@ -460,7 +482,7 @@ func (m *Manager) sendListenerInfo(conn net.Conn, encoder *json.Encoder) {
 	// Send file descriptors via SCM_RIGHTS if Unix socket
 	unixConn, ok := conn.(*net.UnixConn)
 	if !ok {
-		log.Println("[hotrestart] IPC connection is not a Unix socket — FD passing skipped")
+		m.logger.Warn("IPC connection is not a Unix socket — FD passing skipped")
 		return
 	}
 
@@ -468,7 +490,7 @@ func (m *Manager) sendListenerInfo(conn net.Conn, encoder *json.Encoder) {
 		// Try to extract file descriptor from listener
 		file, err := listenerToFile(ln)
 		if err != nil {
-			log.Printf("[hotrestart] cannot extract FD for listener %s: %v", name, err)
+			m.logger.Error("cannot extract FD for listener", map[string]any{"listener": name, "error": err.Error()})
 			continue
 		}
 
@@ -477,7 +499,7 @@ func (m *Manager) sendListenerInfo(conn net.Conn, encoder *json.Encoder) {
 		_, _, err = unixConn.WriteMsgUnix([]byte{0}, rights, nil)
 		file.Close()
 		if err != nil {
-			log.Printf("[hotrestart] failed to send FD for listener %s: %v", name, err)
+			m.logger.Error("failed to send FD for listener", map[string]any{"listener": name, "error": err.Error()})
 		}
 	}
 }

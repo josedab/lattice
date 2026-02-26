@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"time"
 
@@ -41,6 +40,7 @@ type Components struct {
 	ProtocolDetector *protocol.Detector
 	GitOpsController *gitops.GitOpsController
 	GraphQLGateway   *graphql.Gateway
+	logger           Logger
 }
 
 // Stop gracefully shuts down all next-gen components.
@@ -68,7 +68,7 @@ type ComponentHealth struct {
 
 // InitComponents initializes next-generation components based on configuration.
 func InitComponents(ctx context.Context, cfg *config.Config, logger Logger) *Components {
-	components := &Components{}
+	components := &Components{logger: logger}
 
 	// Initialize Edge Cache
 	if cfg.NextGen.Edge.Cache.Enabled {
@@ -368,7 +368,6 @@ func RegisterAdminEndpoints(adminServer *admin.Server, components *Components) {
 func writeJSON(w http.ResponseWriter, data interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(data); err != nil {
-		log.Printf("[nextgen] failed to encode JSON response: %v", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 	}
 }

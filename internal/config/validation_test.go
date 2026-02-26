@@ -5,6 +5,341 @@ import (
 	"testing"
 )
 
+func TestValidateServerConfig_NegativeMaxConcurrentRequests(t *testing.T) {
+	cfg := &Config{
+		Server: ServerConfig{MaxConcurrentRequests: -1},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "max_concurrent_requests must be non-negative") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about negative max_concurrent_requests")
+	}
+}
+
+func TestValidateServerConfig_NegativeDefaultRequestTimeout(t *testing.T) {
+	cfg := &Config{
+		Server: ServerConfig{DefaultRequestTimeout: -1},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "default_request_timeout must be non-negative") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about negative default_request_timeout")
+	}
+}
+
+func TestValidateServerConfig_NegativeShutdownTimeout(t *testing.T) {
+	cfg := &Config{
+		Server: ServerConfig{ShutdownTimeout: -1},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "shutdown_timeout must be non-negative") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about negative shutdown_timeout")
+	}
+}
+
+func TestValidateServerConfig_ValidZeroValues(t *testing.T) {
+	cfg := &Config{
+		Server: ServerConfig{
+			MaxConcurrentRequests: 0,
+			DefaultRequestTimeout: 0,
+			ShutdownTimeout:       0,
+		},
+	}
+	result := Validate(cfg)
+	for _, e := range result.Errors {
+		if strings.Contains(e, "server.") {
+			t.Errorf("unexpected server config error for zero values: %s", e)
+		}
+	}
+}
+
+func TestValidate_DuplicateClusterNames(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+				{Name: "backend", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8081}},
+				}},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "duplicate cluster name") && strings.Contains(e, "backend") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about duplicate cluster name")
+	}
+}
+
+func TestValidate_UniqueClusterNamesNoError(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend-v1", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+				{Name: "backend-v2", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8081}},
+				}},
+			},
+		},
+	}
+	result := Validate(cfg)
+	for _, e := range result.Errors {
+		if strings.Contains(e, "duplicate cluster name") {
+			t.Errorf("unexpected duplicate cluster name error: %s", e)
+		}
+	}
+}
+
+func TestValidate_DuplicateListenerNames(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Listeners: []ListenerConfig{
+				{Name: "http", Port: 8080},
+				{Name: "http", Port: 8081},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "duplicate listener name") && strings.Contains(e, "http") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about duplicate listener name")
+	}
+}
+
+func TestValidate_UniqueListenerNamesNoError(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Listeners: []ListenerConfig{
+				{Name: "http", Port: 8080},
+				{Name: "https", Port: 8443},
+			},
+		},
+	}
+	result := Validate(cfg)
+	for _, e := range result.Errors {
+		if strings.Contains(e, "duplicate listener name") {
+			t.Errorf("unexpected duplicate listener name error: %s", e)
+		}
+	}
+}
+
+func TestValidate_EndpointPortZeroWarning(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 0}},
+				}},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "has port 0") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected warning about endpoint port 0")
+	}
+}
+
+func TestValidate_InvalidLBPolicy(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "INVALID_POLICY", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "invalid lb_policy") && strings.Contains(e, "INVALID_POLICY") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about invalid lb_policy")
+	}
+}
+
+func TestValidate_ValidLBPolicies(t *testing.T) {
+	policies := []string{"", "ROUND_ROBIN", "LEAST_REQUEST", "RANDOM", "WEIGHTED_ROUND_ROBIN"}
+	for _, policy := range policies {
+		cfg := &Config{
+			StaticResources: StaticResources{
+				Clusters: []ClusterConfig{
+					{Name: "backend", LBPolicy: policy, LoadAssignment: &LoadAssignmentConfig{
+						Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+					}},
+				},
+			},
+		}
+		result := Validate(cfg)
+		for _, e := range result.Errors {
+			if strings.Contains(e, "lb_policy") {
+				t.Errorf("unexpected lb_policy error for valid policy %q: %s", policy, e)
+			}
+		}
+	}
+}
+
+func TestValidate_WeightedClustersZeroTotalWeight(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "v1", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+				{Name: "v2", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8081}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "default",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name:  "split",
+							Match: RouteMatchConfig{PathPrefix: "/"},
+							Route: RouteActionConfig{
+								WeightedClusters: []WeightedClusterConfig{
+									{Name: "v1", Weight: 0},
+									{Name: "v2", Weight: 0},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "zero total weight") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about zero total weight for weighted clusters")
+	}
+}
+
+func TestValidate_WeightedClustersValidWeights(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "v1", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+				{Name: "v2", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8081}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "default",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name:  "split",
+							Match: RouteMatchConfig{PathPrefix: "/"},
+							Route: RouteActionConfig{
+								WeightedClusters: []WeightedClusterConfig{
+									{Name: "v1", Weight: 80},
+									{Name: "v2", Weight: 20},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	for _, e := range result.Errors {
+		if strings.Contains(e, "weight") {
+			t.Errorf("unexpected weight error for valid config: %s", e)
+		}
+	}
+}
+
+func TestValidate_WeightedClustersUnknownCluster(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "v1", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "default",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name:  "split",
+							Match: RouteMatchConfig{PathPrefix: "/"},
+							Route: RouteActionConfig{
+								WeightedClusters: []WeightedClusterConfig{
+									{Name: "v1", Weight: 80},
+									{Name: "v2-missing", Weight: 20},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "v2-missing") && strings.Contains(e, "unknown cluster") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("expected error about unknown weighted cluster v2-missing")
+	}
+}
+
 func TestValidateNextGen_GRPCWebRequiresBackendAddr(t *testing.T) {
 	cfg := &Config{
 		NextGen: NextGenConfig{

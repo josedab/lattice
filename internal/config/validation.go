@@ -17,40 +17,28 @@ func (r *ValidationResult) IsValid() bool {
 	return len(r.Errors) == 0
 }
 
+// validLBPolicies defines the set of recognized load balancer policies.
+var validLBPolicies = map[string]bool{
+	"":                     true, // empty defaults to ROUND_ROBIN
+	"ROUND_ROBIN":          true,
+	"LEAST_REQUEST":        true,
+	"RANDOM":               true,
+	"WEIGHTED_ROUND_ROBIN": true,
+}
+
 // Validate performs semantic validation on the configuration.
 // It checks for logical consistency beyond YAML structure.
 func Validate(cfg *Config) *ValidationResult {
 	result := &ValidationResult{}
 
-	// Check clusters have endpoints
-	for _, c := range cfg.StaticResources.Clusters {
-		if c.LoadAssignment == nil || len(c.LoadAssignment.Endpoints) == 0 {
-			result.Warnings = append(result.Warnings,
-				fmt.Sprintf("cluster %q has no endpoints configured", c.Name))
-		} else {
-			for i, ep := range c.LoadAssignment.Endpoints {
-				if ep.Address == "" {
-					result.Errors = append(result.Errors,
-						fmt.Sprintf("cluster %q endpoint[%d] has empty address", c.Name, i))
-				}
-			}
-		}
-	}
+	// Validate server config bounds
+	validateServerConfig(&cfg.Server, result)
 
-	// Check listener port conflicts
-	ports := make(map[uint16]string)
-	for _, l := range cfg.StaticResources.Listeners {
-		if l.Port == 0 {
-			result.Errors = append(result.Errors,
-				fmt.Sprintf("listener %q has port 0", l.Name))
-			continue
-		}
-		if existing, ok := ports[l.Port]; ok {
-			result.Errors = append(result.Errors,
-				fmt.Sprintf("port %d conflict between listeners %q and %q", l.Port, existing, l.Name))
-		}
-		ports[l.Port] = l.Name
-	}
+	// Check cluster name uniqueness and validate cluster configs
+	validateClusters(cfg.StaticResources.Clusters, result)
+
+	// Check listener name uniqueness and port conflicts
+	validateListeners(cfg.StaticResources.Listeners, result)
 
 	// Check TLS cert files exist
 	for _, l := range cfg.StaticResources.Listeners {
@@ -70,13 +58,142 @@ func Validate(cfg *Config) *ValidationResult {
 		result.Warnings = append(result.Warnings, "admin address is empty — admin API will not be available")
 	}
 
-	// Validate route-to-cluster references
+	// Validate route-to-cluster references and weighted cluster weights
 	validateRouteClusterRefs(cfg, result)
+
+	// Validate static virtual host routes
+	validateVirtualHostRoutes(cfg, result)
 
 	// Validate NextGen config
 	validateNextGen(&cfg.NextGen, result)
 
 	return result
+}
+
+// validateServerConfig validates server-level numeric configuration.
+func validateServerConfig(sc *ServerConfig, result *ValidationResult) {
+	if sc.MaxConcurrentRequests < 0 {
+		result.Errors = append(result.Errors,
+			fmt.Sprintf("server.max_concurrent_requests must be non-negative, got %d", sc.MaxConcurrentRequests))
+	}
+	if sc.DefaultRequestTimeout < 0 {
+		result.Errors = append(result.Errors,
+			"server.default_request_timeout must be non-negative")
+	}
+	if sc.ShutdownTimeout < 0 {
+		result.Errors = append(result.Errors,
+			"server.shutdown_timeout must be non-negative")
+	}
+}
+
+// validateClusters checks cluster name uniqueness, endpoints, LB policy, and port ranges.
+func validateClusters(clusters []ClusterConfig, result *ValidationResult) {
+	clusterNames := make(map[string]int) // name -> first occurrence index
+
+	for i, c := range clusters {
+		// Check cluster name uniqueness
+		if c.Name != "" {
+			if firstIdx, exists := clusterNames[c.Name]; exists {
+				result.Errors = append(result.Errors,
+					fmt.Sprintf("duplicate cluster name %q (clusters[%d] and clusters[%d])", c.Name, firstIdx, i))
+			} else {
+				clusterNames[c.Name] = i
+			}
+		}
+
+		// Validate LB policy
+		if !validLBPolicies[c.LBPolicy] {
+			result.Errors = append(result.Errors,
+				fmt.Sprintf("cluster %q has invalid lb_policy %q — must be one of: ROUND_ROBIN, LEAST_REQUEST, RANDOM, WEIGHTED_ROUND_ROBIN", c.Name, c.LBPolicy))
+		}
+
+		// Check endpoints
+		if c.LoadAssignment == nil || len(c.LoadAssignment.Endpoints) == 0 {
+			result.Warnings = append(result.Warnings,
+				fmt.Sprintf("cluster %q has no endpoints configured", c.Name))
+		} else {
+			for j, ep := range c.LoadAssignment.Endpoints {
+				if ep.Address == "" {
+					result.Errors = append(result.Errors,
+						fmt.Sprintf("cluster %q endpoint[%d] has empty address", c.Name, j))
+				}
+				if ep.Port == 0 {
+					result.Warnings = append(result.Warnings,
+						fmt.Sprintf("cluster %q endpoint[%d] has port 0", c.Name, j))
+				}
+			}
+		}
+	}
+}
+
+// validateListeners checks listener name uniqueness and port conflicts.
+func validateListeners(listeners []ListenerConfig, result *ValidationResult) {
+	ports := make(map[uint16]string)
+	listenerNames := make(map[string]int) // name -> first occurrence index
+
+	for i, l := range listeners {
+		// Check listener name uniqueness
+		if l.Name != "" {
+			if firstIdx, exists := listenerNames[l.Name]; exists {
+				result.Errors = append(result.Errors,
+					fmt.Sprintf("duplicate listener name %q (listeners[%d] and listeners[%d])", l.Name, firstIdx, i))
+			} else {
+				listenerNames[l.Name] = i
+			}
+		}
+
+		// Check port conflicts
+		if l.Port == 0 {
+			result.Errors = append(result.Errors,
+				fmt.Sprintf("listener %q has port 0", l.Name))
+			continue
+		}
+		if existing, ok := ports[l.Port]; ok {
+			result.Errors = append(result.Errors,
+				fmt.Sprintf("port %d conflict between listeners %q and %q", l.Port, existing, l.Name))
+		}
+		ports[l.Port] = l.Name
+	}
+}
+
+// validateVirtualHostRoutes validates routes defined in static virtual hosts,
+// including weighted cluster weight sums.
+func validateVirtualHostRoutes(cfg *Config, result *ValidationResult) {
+	clusterNames := make(map[string]bool)
+	for _, c := range cfg.StaticResources.Clusters {
+		clusterNames[c.Name] = true
+	}
+
+	for _, vh := range cfg.StaticResources.VirtualHosts {
+		for j, r := range vh.Routes {
+			// Validate weighted cluster weights
+			if len(r.Route.WeightedClusters) > 0 {
+				var totalWeight uint32
+				for _, wc := range r.Route.WeightedClusters {
+					if wc.Weight == 0 {
+						result.Warnings = append(result.Warnings,
+							fmt.Sprintf("virtual_host %q route[%d]: weighted cluster %q has zero weight", vh.Name, j, wc.Name))
+					}
+					totalWeight += wc.Weight
+
+					if !clusterNames[wc.Name] {
+						result.Errors = append(result.Errors,
+							fmt.Sprintf("virtual_host %q route[%d]: weighted cluster references unknown cluster %q", vh.Name, j, wc.Name))
+					}
+				}
+				if totalWeight == 0 {
+					result.Errors = append(result.Errors,
+						fmt.Sprintf("virtual_host %q route[%d]: weighted clusters have zero total weight", vh.Name, j))
+				}
+			}
+
+			// Validate direct cluster reference
+			if r.Route.Cluster != "" && !clusterNames[r.Route.Cluster] {
+				result.Errors = append(result.Errors,
+					fmt.Sprintf("virtual_host %q route[%d]: references unknown cluster %q", vh.Name, j, r.Route.Cluster))
+			}
+		}
+	}
 }
 
 // validateRouteClusterRefs checks that route actions reference existing clusters.

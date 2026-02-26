@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -145,22 +146,29 @@ func TestCircuitBreaker_StateChangeCallback(t *testing.T) {
 		Timeout:          50 * time.Millisecond,
 	})
 
+	var mu sync.Mutex
 	var transitions []struct {
 		from, to CircuitState
 	}
 
 	cb.OnStateChange(func(from, to CircuitState) {
+		mu.Lock()
 		transitions = append(transitions, struct{ from, to CircuitState }{from, to})
+		mu.Unlock()
 	})
 
 	// Trigger state changes
 	cb.RecordFailure()
 	cb.RecordFailure() // Opens
+	// State listeners fire asynchronously; allow time for propagation
+	time.Sleep(20 * time.Millisecond)
 
 	time.Sleep(60 * time.Millisecond)
 	cb.Allow() // Half-open
+	time.Sleep(20 * time.Millisecond)
 
 	cb.RecordSuccess() // Closes
+	time.Sleep(20 * time.Millisecond)
 
 	expected := []struct {
 		from, to CircuitState
@@ -169,6 +177,9 @@ func TestCircuitBreaker_StateChangeCallback(t *testing.T) {
 		{CircuitOpen, CircuitHalfOpen},
 		{CircuitHalfOpen, CircuitClosed},
 	}
+
+	mu.Lock()
+	defer mu.Unlock()
 
 	if len(transitions) != len(expected) {
 		t.Fatalf("expected %d transitions, got %d", len(expected), len(transitions))
