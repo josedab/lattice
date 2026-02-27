@@ -90,13 +90,14 @@ type RouteConfig struct {
 
 // RouteMatch specifies matching criteria.
 type RouteMatch struct {
-	PathPrefix  string
-	PathExact   string
-	PathRegex   string
-	Headers     map[string]string
-	HeaderRegex map[string]string
-	Methods     []string
-	QueryParams map[string]string
+	PathPrefix      string
+	PathExact       string
+	PathRegex       string
+	Headers         map[string]string
+	HeaderRegex     map[string]string
+	Methods         []string
+	QueryParams     map[string]string
+	QueryParamRegex map[string]string
 }
 
 // RouteAction defines what happens when a route matches.
@@ -116,10 +117,11 @@ type WeightedCluster struct {
 
 // RetryPolicy configures request retry behavior.
 type RetryPolicy struct {
-	NumRetries    uint32
-	RetryOn       []string // 5xx, gateway-error, connect-failure, etc.
-	PerTryTimeout time.Duration
-	RetryBackoff  *BackoffConfig
+	NumRetries           uint32
+	RetryOn              []string // 5xx, gateway-error, connect-failure, reset, retriable-status-codes
+	PerTryTimeout        time.Duration
+	RetryBackoff         *BackoffConfig
+	RetriableStatusCodes []int // status codes for "retriable-status-codes" condition
 }
 
 // BackoffConfig for retry backoff.
@@ -133,6 +135,7 @@ type ClusterConfig struct {
 	Name               string
 	Type               ClusterType
 	LoadBalancer       LoadBalancerType
+	LocalZone          string           // Local zone for zone-aware load balancing
 	HashPolicy         *HashPolicyConfig // Hash policy for ring hash load balancing
 	ConnectTimeout     time.Duration
 	IdleTimeout        time.Duration
@@ -234,6 +237,8 @@ const (
 	LoadBalancerRingHash
 	// LoadBalancerMaglev uses Maglev consistent hashing for minimal disruption on changes.
 	LoadBalancerMaglev
+	// LoadBalancerWeightedRoundRobin distributes requests proportionally to endpoint weights.
+	LoadBalancerWeightedRoundRobin
 )
 
 // String returns the string representation of the load balancer type.
@@ -249,6 +254,8 @@ func (t LoadBalancerType) String() string {
 		return "ring_hash"
 	case LoadBalancerMaglev:
 		return "maglev"
+	case LoadBalancerWeightedRoundRobin:
+		return "weighted_round_robin"
 	default:
 		return "unknown"
 	}
@@ -278,6 +285,7 @@ type HTTPHealthCheck struct {
 	Path           string
 	Host           string
 	ExpectedStatus []int
+	Scheme         string // "http" or "https"; defaults to "http" if empty
 }
 
 // GRPCHealthCheck for gRPC health checks.
@@ -296,6 +304,7 @@ type EndpointConfig struct {
 	Address  string
 	Port     uint16
 	Weight   uint32
+	Zone     string // locality zone for zone-aware routing
 	Metadata map[string]string
 }
 
