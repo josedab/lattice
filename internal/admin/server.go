@@ -320,7 +320,8 @@ func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 				"client_ip": clientIP,
 				"path":      r.URL.Path,
 			})
-			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
+			w.Header().Set("Retry-After", "60")
+			s.writeError(w, http.StatusTooManyRequests, ErrCodeForbidden, "Too many requests")
 			return
 		}
 
@@ -332,7 +333,7 @@ func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 					"client_ip": clientIP,
 					"path":      r.URL.Path,
 				})
-				http.Error(w, "Forbidden", http.StatusForbidden)
+				s.writeError(w, http.StatusForbidden, ErrCodeForbidden, "Forbidden")
 				return
 			}
 		}
@@ -344,7 +345,7 @@ func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 				"client_ip": s.getClientIP(r),
 				"path":      r.URL.Path,
 			})
-			http.Error(w, "Unauthorized: API key required", http.StatusUnauthorized)
+			s.writeError(w, http.StatusUnauthorized, ErrCodeUnauthorized, "API key required")
 			return
 		}
 
@@ -353,7 +354,7 @@ func (s *Server) authMiddleware(next http.HandlerFunc) http.HandlerFunc {
 				"client_ip": s.getClientIP(r),
 				"path":      r.URL.Path,
 			})
-			http.Error(w, "Unauthorized: invalid API key", http.StatusUnauthorized)
+			s.writeError(w, http.StatusUnauthorized, ErrCodeUnauthorized, "Invalid API key")
 			return
 		}
 

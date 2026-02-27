@@ -205,6 +205,17 @@ func (s *Server) handleConfigDump(w http.ResponseWriter, r *http.Request) {
 
 // handleListeners returns listener information.
 func (s *Server) handleListeners(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		s.writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "Only GET method is allowed")
+		return
+	}
+
+	params, err := parseQueryParams(r)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, ErrCodeBadRequest, "Invalid query parameters")
+		return
+	}
+
 	var listeners []ListenerInfo
 	if s.listenerProvider != nil {
 		listeners = s.listenerProvider()
@@ -213,9 +224,8 @@ func (s *Server) handleListeners(w http.ResponseWriter, r *http.Request) {
 		listeners = []ListenerInfo{}
 	}
 
-	s.writeJSON(w, http.StatusOK, map[string]any{
-		"listeners": listeners,
-	})
+	response := paginate(listeners, params)
+	s.writeJSON(w, http.StatusOK, response)
 }
 
 // handleClusters returns cluster information.
@@ -322,6 +332,17 @@ func (s *Server) handleClusters(w http.ResponseWriter, r *http.Request) {
 
 // handleRoutes returns route information.
 func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		s.writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed, "Only GET method is allowed")
+		return
+	}
+
+	params, err := parseQueryParams(r)
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, ErrCodeBadRequest, "Invalid query parameters")
+		return
+	}
+
 	var routes []RouteInfo
 	if s.routeProvider != nil {
 		routes = s.routeProvider()
@@ -330,9 +351,8 @@ func (s *Server) handleRoutes(w http.ResponseWriter, r *http.Request) {
 		routes = []RouteInfo{}
 	}
 
-	s.writeJSON(w, http.StatusOK, map[string]any{
-		"routes": routes,
-	})
+	response := paginate(routes, params)
+	s.writeJSON(w, http.StatusOK, response)
 }
 
 // handleStats returns statistics.
@@ -366,7 +386,7 @@ func (s *Server) handlePrometheusStats(w http.ResponseWriter, r *http.Request) {
 	if s.metrics != nil {
 		s.metrics.Handler().ServeHTTP(w, r)
 	} else {
-		http.Error(w, "metrics not available", http.StatusNotFound)
+		s.writeError(w, http.StatusNotFound, ErrCodeNotFound, "metrics not available")
 	}
 }
 
@@ -390,7 +410,7 @@ func (s *Server) handleLogging(w http.ResponseWriter, r *http.Request) {
 			Level string `json:"level"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, "invalid request body", http.StatusBadRequest)
+			s.writeError(w, http.StatusBadRequest, ErrCodeBadRequest, "invalid request body")
 			return
 		}
 

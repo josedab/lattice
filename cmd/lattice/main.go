@@ -116,6 +116,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 				AllowedHeaders: cfg.Admin.CORS.AllowedHeaders,
 				MaxAge:         cfg.Admin.CORS.MaxAge,
 			},
+			Auth: admin.AuthConfig{
+				Enabled:    cfg.Admin.Auth.Enabled,
+				APIKey:     cfg.Admin.Auth.APIKey,
+				AllowedIPs: cfg.Admin.Auth.AllowedIPs,
+			},
 		},
 		server.GetClusterManager(),
 		server.GetMetrics(),
@@ -164,6 +169,34 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err := server.Start(ctx); err != nil {
 		fmt.Fprintf(stderr, "Error starting server: %v\n", err)
 		return 1
+	}
+
+	// Start config file watcher for continuous hot-reload
+	if *configPath != "" {
+		watcher, watchErr := config.NewWatcher(&config.WatcherConfig{
+			Path:         *configPath,
+			PollInterval: 5 * time.Second,
+		})
+		if watchErr != nil {
+			server.GetLogger().Warn("failed to start config watcher, falling back to SIGHUP-only reload", map[string]any{
+				"error": watchErr.Error(),
+			})
+		} else {
+			watcher.OnChange(func(newCfg, _ *config.Config) {
+				reloadStart := time.Now()
+				if reloadErr := server.ReloadConfig(newCfg); reloadErr != nil {
+					server.GetLogger().Error("config hot-reload failed", map[string]any{
+						"error": reloadErr.Error(),
+					})
+					server.GetMetrics().RecordConfigReload(false, time.Since(reloadStart))
+				} else {
+					cfg = newCfg
+					server.GetLogger().Info("configuration hot-reloaded successfully")
+					server.GetMetrics().RecordConfigReload(true, time.Since(reloadStart))
+				}
+			})
+			go watcher.Start(ctx)
+		}
 	}
 
 	// Wait for signal

@@ -172,8 +172,8 @@ func TestForwarder_ForwardRequest_XForwardedHeaders(t *testing.T) {
 	}
 	defer resp.Body.Close()
 
-	if receivedHeaders.Get("X-Forwarded-For") != "10.0.0.1:54321" {
-		t.Errorf("expected X-Forwarded-For '10.0.0.1:54321', got '%s'", receivedHeaders.Get("X-Forwarded-For"))
+	if receivedHeaders.Get("X-Forwarded-For") != "10.0.0.1" {
+		t.Errorf("expected X-Forwarded-For '10.0.0.1', got '%s'", receivedHeaders.Get("X-Forwarded-For"))
 	}
 
 	if receivedHeaders.Get("X-Forwarded-Host") != "example.com" {
@@ -182,6 +182,14 @@ func TestForwarder_ForwardRequest_XForwardedHeaders(t *testing.T) {
 
 	if receivedHeaders.Get("X-Forwarded-Proto") != "http" {
 		t.Errorf("expected X-Forwarded-Proto 'http', got '%s'", receivedHeaders.Get("X-Forwarded-Proto"))
+	}
+
+	if receivedHeaders.Get("X-Forwarded-Port") != "54321" {
+		t.Errorf("expected X-Forwarded-Port '54321', got '%s'", receivedHeaders.Get("X-Forwarded-Port"))
+	}
+
+	if receivedHeaders.Get("Via") == "" {
+		t.Error("expected Via header to be set")
 	}
 }
 
@@ -384,5 +392,171 @@ func TestForwarder_ForwardRequest_RecordsFailure(t *testing.T) {
 	_, err := forwarder.ForwardRequest(req, cl, endpoint)
 	if err == nil {
 		t.Error("expected error for connection to invalid port")
+	}
+}
+
+func TestHopByHopHeaders_FilteredFromRequest(t *testing.T) {
+	var receivedHeaders http.Header
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedHeaders = r.Header.Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	pool := cluster.NewHTTPClientPool()
+	forwarder := NewForwarder(pool, &mockLogger{}, nil)
+
+	host, port := parseHostPort(backend.Listener.Addr().String())
+	cl, _ := cluster.NewCluster(types.ClusterConfig{
+		Name:         "test",
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		Endpoints:    []types.EndpointConfig{{Address: host, Port: port}},
+	})
+	endpoint, _ := cl.SelectEndpoint()
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("Connection", "keep-alive")
+	req.Header.Set("Keep-Alive", "timeout=5")
+	req.Header.Set("Proxy-Authorization", "Basic abc")
+	req.Header.Set("Transfer-Encoding", "chunked")
+	req.Header.Set("X-Custom-Header", "should-pass")
+
+	resp, err := forwarder.ForwardRequest(req, cl, endpoint)
+	if err != nil {
+		t.Fatalf("ForwardRequest failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	for _, h := range []string{"Connection", "Keep-Alive", "Proxy-Authorization"} {
+		if receivedHeaders.Get(h) != "" {
+			t.Errorf("hop-by-hop header %q should not be forwarded, got %q", h, receivedHeaders.Get(h))
+		}
+	}
+
+	if receivedHeaders.Get("X-Custom-Header") != "should-pass" {
+		t.Error("non-hop-by-hop header should be forwarded")
+	}
+}
+
+func TestHopByHopHeaders_FilteredFromResponse(t *testing.T) {
+	pool := cluster.NewHTTPClientPool()
+	forwarder := NewForwarder(pool, &mockLogger{}, nil)
+
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header: http.Header{
+			"Connection":        []string{"keep-alive"},
+			"Keep-Alive":        []string{"timeout=5"},
+			"X-Custom-Response": []string{"should-pass"},
+		},
+		Body: io.NopCloser(bytes.NewBufferString("")),
+	}
+
+	w := httptest.NewRecorder()
+	forwarder.CopyResponse(w, resp)
+
+	if w.Header().Get("Connection") != "" {
+		t.Error("Connection hop-by-hop header should be filtered from response")
+	}
+	if w.Header().Get("Keep-Alive") != "" {
+		t.Error("Keep-Alive hop-by-hop header should be filtered from response")
+	}
+	if w.Header().Get("X-Custom-Response") != "should-pass" {
+		t.Error("non-hop-by-hop response header should pass through")
+	}
+}
+
+func TestXForwardedFor_ChainAppend(t *testing.T) {
+	var receivedHeaders http.Header
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedHeaders = r.Header.Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	pool := cluster.NewHTTPClientPool()
+	forwarder := NewForwarder(pool, &mockLogger{}, nil)
+
+	host, port := parseHostPort(backend.Listener.Addr().String())
+	cl, _ := cluster.NewCluster(types.ClusterConfig{
+		Name:         "test",
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		Endpoints:    []types.EndpointConfig{{Address: host, Port: port}},
+	})
+	endpoint, _ := cl.SelectEndpoint()
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	req.Header.Set("X-Forwarded-For", "203.0.113.50")
+	req.RemoteAddr = "10.0.0.1:12345"
+
+	resp, err := forwarder.ForwardRequest(req, cl, endpoint)
+	if err != nil {
+		t.Fatalf("ForwardRequest failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	xff := receivedHeaders.Get("X-Forwarded-For")
+	if xff != "203.0.113.50, 10.0.0.1" {
+		t.Errorf("expected XFF chain '203.0.113.50, 10.0.0.1', got %q", xff)
+	}
+}
+
+func TestExtractClientAddr(t *testing.T) {
+	tests := []struct {
+		input    string
+		wantIP   string
+		wantPort string
+	}{
+		{"192.168.1.1:8080", "192.168.1.1", "8080"},
+		{"[::1]:443", "::1", "443"},
+		{"10.0.0.1:0", "10.0.0.1", "0"},
+		{"unix-socket", "unix-socket", ""},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			ip, port := extractClientAddr(tt.input)
+			if ip != tt.wantIP {
+				t.Errorf("extractClientAddr(%q) IP = %q, want %q", tt.input, ip, tt.wantIP)
+			}
+			if port != tt.wantPort {
+				t.Errorf("extractClientAddr(%q) port = %q, want %q", tt.input, port, tt.wantPort)
+			}
+		})
+	}
+}
+
+func TestViaHeader(t *testing.T) {
+	var receivedHeaders http.Header
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedHeaders = r.Header.Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	pool := cluster.NewHTTPClientPool()
+	forwarder := NewForwarder(pool, &mockLogger{}, nil)
+
+	host, port := parseHostPort(backend.Listener.Addr().String())
+	cl, _ := cluster.NewCluster(types.ClusterConfig{
+		Name:         "test",
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		Endpoints:    []types.EndpointConfig{{Address: host, Port: port}},
+	})
+	endpoint, _ := cl.SelectEndpoint()
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	resp, err := forwarder.ForwardRequest(req, cl, endpoint)
+	if err != nil {
+		t.Fatalf("ForwardRequest failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	via := receivedHeaders.Get("Via")
+	if via != "1.1 lattice" {
+		t.Errorf("expected Via '1.1 lattice', got %q", via)
 	}
 }

@@ -12,11 +12,17 @@ import (
 type Protocol int
 
 const (
+	// ProtocolHTTP1 represents HTTP/1.1 protocol.
 	ProtocolHTTP1 Protocol = iota
+	// ProtocolHTTP2 represents HTTP/2 protocol.
 	ProtocolHTTP2
+	// ProtocolGRPC represents gRPC protocol (over HTTP/2).
 	ProtocolGRPC
+	// ProtocolTCP represents raw TCP protocol.
 	ProtocolTCP
+	// ProtocolHTTP3 represents HTTP/3 (QUIC) protocol.
 	ProtocolHTTP3
+	// ProtocolWebSocket represents WebSocket protocol.
 	ProtocolWebSocket
 )
 
@@ -188,9 +194,13 @@ func (t HashPolicyType) String() string {
 type ClusterType int
 
 const (
+	// ClusterTypeStatic uses a fixed list of endpoints configured at startup.
 	ClusterTypeStatic ClusterType = iota
+	// ClusterTypeStrictDNS resolves endpoints via DNS and monitors for changes.
 	ClusterTypeStrictDNS
+	// ClusterTypeLogicalDNS uses DNS but only resolves on connection failure.
 	ClusterTypeLogicalDNS
+	// ClusterTypeEDS discovers endpoints via the Endpoint Discovery Service (xDS).
 	ClusterTypeEDS
 )
 
@@ -214,10 +224,15 @@ func (t ClusterType) String() string {
 type LoadBalancerType int
 
 const (
+	// LoadBalancerRoundRobin distributes requests evenly across endpoints in order.
 	LoadBalancerRoundRobin LoadBalancerType = iota
+	// LoadBalancerLeastRequest routes to the endpoint with the fewest active requests.
 	LoadBalancerLeastRequest
+	// LoadBalancerRandom selects a random endpoint for each request.
 	LoadBalancerRandom
+	// LoadBalancerRingHash uses consistent hashing for session affinity.
 	LoadBalancerRingHash
+	// LoadBalancerMaglev uses Maglev consistent hashing for minimal disruption on changes.
 	LoadBalancerMaglev
 )
 
@@ -285,16 +300,17 @@ type EndpointConfig struct {
 }
 
 // RequestContext carries request-scoped data through the filter chain.
+// It is created at the start of request processing and passed to each filter.
 type RequestContext struct {
 	Context   context.Context // stdlib context for cancellation and deadlines
-	Request   *http.Request
-	Response  *http.Response
-	Upstream  *Upstream
-	Route     *RouteConfig
-	Cluster   *ClusterConfig
-	StartTime time.Time
-	Metadata  map[string]any
-	Span      any // OpenTelemetry span
+	Request   *http.Request   // the original client request
+	Response  *http.Response  // the upstream response (nil until forwarding completes)
+	Upstream  *Upstream       // the selected upstream endpoint
+	Route     *RouteConfig    // the matched route configuration
+	Cluster   *ClusterConfig  // the target cluster configuration
+	StartTime time.Time       // when request processing began
+	Metadata  map[string]any  // arbitrary per-request metadata for filter communication
+	Span      any             // OpenTelemetry span (trace.Span), typed as any to avoid import
 }
 
 // Upstream represents an upstream connection.
@@ -312,14 +328,18 @@ type Upstream struct {
 type FilterStatus int
 
 const (
+	// FilterContinue indicates the filter chain should continue to the next filter.
 	FilterContinue FilterStatus = iota
+	// FilterStop indicates the filter chain should stop; the current filter's response is final.
 	FilterStop
+	// FilterStopAndBuffer indicates the filter chain should stop and buffer the response.
 	FilterStopAndBuffer
 )
 
-// Filter interface for request/response processing.
-// The context parameter should be used for cancellation and deadlines.
-// It is also available in RequestContext.Context for convenience.
+// Filter defines the interface for request/response processing in the filter chain.
+// Filters are executed in order on requests and in reverse order on responses.
+// If a filter returns FilterStop, no subsequent filters are invoked.
+// Implementations must be safe for concurrent use.
 type Filter interface {
 	Name() string
 	OnRequest(ctx context.Context, reqCtx *RequestContext) FilterStatus

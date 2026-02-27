@@ -172,8 +172,11 @@ func TestHandleListeners(t *testing.T) {
 	var body map[string]any
 	json.NewDecoder(resp.Body).Decode(&body)
 
-	if _, ok := body["listeners"]; !ok {
-		t.Error("expected listeners key in response")
+	if _, ok := body["items"]; !ok {
+		t.Error("expected items key in paginated response")
+	}
+	if _, ok := body["total_count"]; !ok {
+		t.Error("expected total_count key in paginated response")
 	}
 }
 
@@ -224,8 +227,11 @@ func TestHandleRoutes(t *testing.T) {
 	var body map[string]any
 	json.NewDecoder(resp.Body).Decode(&body)
 
-	if _, ok := body["routes"]; !ok {
-		t.Error("expected routes key in response")
+	if _, ok := body["items"]; !ok {
+		t.Error("expected items key in paginated response")
+	}
+	if _, ok := body["total_count"]; !ok {
+		t.Error("expected total_count key in paginated response")
 	}
 }
 

@@ -61,6 +61,14 @@ type AdminConfig struct {
 	Address     string          `yaml:"address"`
 	EnablePprof bool            `yaml:"enable_pprof"`
 	CORS        AdminCORSConfig `yaml:"cors"`
+	Auth        AdminAuthConfig `yaml:"auth"`
+}
+
+// AdminAuthConfig configures admin API authentication.
+type AdminAuthConfig struct {
+	Enabled    bool     `yaml:"enabled"`
+	APIKey     string   `yaml:"api_key"`
+	AllowedIPs []string `yaml:"allowed_ips"`
 }
 
 // AdminCORSConfig configures CORS for the admin API.
