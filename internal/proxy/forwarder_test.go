@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/lattice-proxy/lattice/internal/cluster"
 	"github.com/lattice-proxy/lattice/pkg/types"
@@ -24,7 +26,7 @@ func TestNewForwarder(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
 
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	if forwarder == nil {
 		t.Fatal("expected forwarder to be created")
@@ -56,7 +58,7 @@ func TestForwarder_ForwardRequest_Success(t *testing.T) {
 
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	// Create cluster and endpoint
 	host, port := parseHostPort(backend.Listener.Addr().String())
@@ -118,7 +120,7 @@ func TestForwarder_ForwardRequest_WithQueryString(t *testing.T) {
 
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	host, port := parseHostPort(backend.Listener.Addr().String())
 	cl, _ := cluster.NewCluster(types.ClusterConfig{
@@ -152,7 +154,7 @@ func TestForwarder_ForwardRequest_XForwardedHeaders(t *testing.T) {
 
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	host, port := parseHostPort(backend.Listener.Addr().String())
 	cl, _ := cluster.NewCluster(types.ClusterConfig{
@@ -204,7 +206,7 @@ func TestForwarder_ForwardRequest_TracksActiveRequests(t *testing.T) {
 
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	host, port := parseHostPort(backend.Listener.Addr().String())
 	cl, _ := cluster.NewCluster(types.ClusterConfig{
@@ -231,7 +233,7 @@ func TestForwarder_ForwardRequest_TracksActiveRequests(t *testing.T) {
 func TestForwarder_WriteResponse(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	resp := &http.Response{
 		StatusCode: http.StatusCreated,
@@ -266,7 +268,7 @@ func TestForwarder_WriteResponse(t *testing.T) {
 func TestForwarder_WriteResponse_NilBody(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	resp := &http.Response{
 		StatusCode: http.StatusNoContent,
@@ -285,7 +287,7 @@ func TestForwarder_WriteResponse_NilBody(t *testing.T) {
 func TestForwarder_CopyResponse(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
@@ -325,7 +327,7 @@ func TestForwarder_CopyResponse(t *testing.T) {
 func TestForwarder_CopyResponse_EmptyBody(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
@@ -352,7 +354,7 @@ func TestForwarder_ForwardRequest_TLSCluster(t *testing.T) {
 
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	// Create a cluster with TLS config (MinVersion signals TLS is enabled)
 	cl, err := cluster.NewCluster(types.ClusterConfig{
@@ -377,7 +379,7 @@ func TestForwarder_ForwardRequest_TLSCluster(t *testing.T) {
 func TestForwarder_ForwardRequest_RecordsFailure(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
 	logger := &mockLogger{}
-	forwarder := NewForwarder(pool, logger, nil)
+	forwarder := NewForwarder(pool, nil, logger, nil)
 
 	// Create cluster pointing to a non-existent endpoint
 	cl, _ := cluster.NewCluster(types.ClusterConfig{
@@ -405,7 +407,7 @@ func TestHopByHopHeaders_FilteredFromRequest(t *testing.T) {
 	defer backend.Close()
 
 	pool := cluster.NewHTTPClientPool()
-	forwarder := NewForwarder(pool, &mockLogger{}, nil)
+	forwarder := NewForwarder(pool, nil, &mockLogger{}, nil)
 
 	host, port := parseHostPort(backend.Listener.Addr().String())
 	cl, _ := cluster.NewCluster(types.ClusterConfig{
@@ -441,7 +443,7 @@ func TestHopByHopHeaders_FilteredFromRequest(t *testing.T) {
 
 func TestHopByHopHeaders_FilteredFromResponse(t *testing.T) {
 	pool := cluster.NewHTTPClientPool()
-	forwarder := NewForwarder(pool, &mockLogger{}, nil)
+	forwarder := NewForwarder(pool, nil, &mockLogger{}, nil)
 
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
@@ -477,7 +479,7 @@ func TestXForwardedFor_ChainAppend(t *testing.T) {
 	defer backend.Close()
 
 	pool := cluster.NewHTTPClientPool()
-	forwarder := NewForwarder(pool, &mockLogger{}, nil)
+	forwarder := NewForwarder(pool, nil, &mockLogger{}, nil)
 
 	host, port := parseHostPort(backend.Listener.Addr().String())
 	cl, _ := cluster.NewCluster(types.ClusterConfig{
@@ -538,7 +540,7 @@ func TestViaHeader(t *testing.T) {
 	defer backend.Close()
 
 	pool := cluster.NewHTTPClientPool()
-	forwarder := NewForwarder(pool, &mockLogger{}, nil)
+	forwarder := NewForwarder(pool, nil, &mockLogger{}, nil)
 
 	host, port := parseHostPort(backend.Listener.Addr().String())
 	cl, _ := cluster.NewCluster(types.ClusterConfig{
@@ -558,5 +560,111 @@ func TestViaHeader(t *testing.T) {
 	via := receivedHeaders.Get("Via")
 	if via != "1.1 lattice" {
 		t.Errorf("expected Via '1.1 lattice', got %q", via)
+	}
+}
+
+func TestCircuitBreaker_BlocksOpenCircuit(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	pool := cluster.NewHTTPClientPool()
+
+	// Create CB manager with low threshold
+	cbm := cluster.NewCircuitBreakerManager(&cluster.CircuitBreakerConfig{
+		FailureThreshold: 2,
+		SuccessThreshold: 1,
+		Timeout:          10 * time.Second,
+	})
+
+	forwarder := NewForwarder(pool, cbm, &mockLogger{}, nil)
+
+	host, port := parseHostPort(backend.Listener.Addr().String())
+	cl, _ := cluster.NewCluster(types.ClusterConfig{
+		Name:         "test",
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		Endpoints:    []types.EndpointConfig{{Address: host, Port: port}},
+	})
+	endpoint, _ := cl.SelectEndpoint()
+
+	// Trip the circuit breaker
+	cbm.RecordFailure(endpoint.Addr())
+	cbm.RecordFailure(endpoint.Addr())
+
+	// Request should be blocked
+	req := httptest.NewRequest("GET", "/test", nil)
+	_, err := forwarder.ForwardRequest(req, cl, endpoint)
+	if err == nil {
+		t.Error("expected circuit breaker to block request")
+	}
+	if !strings.Contains(err.Error(), "circuit breaker open") {
+		t.Errorf("expected circuit breaker error, got: %v", err)
+	}
+}
+
+func TestCircuitBreaker_RecordsSuccessAndFailure(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	pool := cluster.NewHTTPClientPool()
+	cbm := cluster.NewCircuitBreakerManager(nil)
+	forwarder := NewForwarder(pool, cbm, &mockLogger{}, nil)
+
+	host, port := parseHostPort(backend.Listener.Addr().String())
+	cl, _ := cluster.NewCluster(types.ClusterConfig{
+		Name:         "test",
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		Endpoints:    []types.EndpointConfig{{Address: host, Port: port}},
+	})
+	endpoint, _ := cl.SelectEndpoint()
+
+	// Successful request should record success
+	req := httptest.NewRequest("GET", "/test", nil)
+	resp, err := forwarder.ForwardRequest(req, cl, endpoint)
+	if err != nil {
+		t.Fatalf("expected success, got: %v", err)
+	}
+	resp.Body.Close()
+
+	stats := cbm.GetBreaker(endpoint.Addr()).Stats()
+	if stats.State != cluster.CircuitClosed {
+		t.Errorf("expected circuit closed, got %s", stats.State)
+	}
+}
+
+func TestViaPseudonym_Configurable(t *testing.T) {
+	var receivedHeaders http.Header
+
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		receivedHeaders = r.Header.Clone()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	pool := cluster.NewHTTPClientPool()
+	forwarder := NewForwarder(pool, nil, &mockLogger{}, nil)
+	forwarder.SetViaPseudonym("my-proxy")
+
+	host, port := parseHostPort(backend.Listener.Addr().String())
+	cl, _ := cluster.NewCluster(types.ClusterConfig{
+		Name:         "test",
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		Endpoints:    []types.EndpointConfig{{Address: host, Port: port}},
+	})
+	endpoint, _ := cl.SelectEndpoint()
+
+	req := httptest.NewRequest("GET", "/test", nil)
+	resp, err := forwarder.ForwardRequest(req, cl, endpoint)
+	if err != nil {
+		t.Fatalf("ForwardRequest failed: %v", err)
+	}
+	defer resp.Body.Close()
+
+	via := receivedHeaders.Get("Via")
+	if via != "1.1 my-proxy" {
+		t.Errorf("expected Via '1.1 my-proxy', got %q", via)
 	}
 }

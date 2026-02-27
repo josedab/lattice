@@ -30,6 +30,7 @@ type Server struct {
 	tracer          *observability.Tracer
 	logger          *observability.Logger
 	httpClients     *cluster.HTTPClientPool
+	circuitBreakers *cluster.CircuitBreakerManager
 
 	// Components
 	handler    *RequestHandler
@@ -101,7 +102,11 @@ func NewServer(cfg *config.Config) (*Server, error) {
 	}
 
 	// Create components
-	s.forwarder = NewForwarder(s.httpClients, s.logger, s.tracer)
+	s.circuitBreakers = cluster.NewCircuitBreakerManager(nil)
+	s.forwarder = NewForwarder(s.httpClients, s.circuitBreakers, s.logger, s.tracer)
+	if cfg.Server.ViaPseudonym != "" {
+		s.forwarder.SetViaPseudonym(cfg.Server.ViaPseudonym)
+	}
 	s.handler = NewRequestHandler(s)
 	s.dispatcher = NewDispatcher(s.handler)
 

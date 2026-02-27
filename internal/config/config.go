@@ -46,6 +46,8 @@ type ServerConfig struct {
 	MaxConcurrentRequests int `yaml:"max_concurrent_requests"`
 	// DefaultRequestTimeout is the maximum time to wait for a request to complete (default: 60s, 0 = unlimited).
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout"`
+	// ViaPseudonym is the identifier used in the Via header (default: "lattice").
+	ViaPseudonym string `yaml:"via_pseudonym"`
 }
 
 // NodeConfig identifies this node.
@@ -58,10 +60,12 @@ type NodeConfig struct {
 
 // AdminConfig configures the admin server.
 type AdminConfig struct {
-	Address     string          `yaml:"address"`
-	EnablePprof bool            `yaml:"enable_pprof"`
-	CORS        AdminCORSConfig `yaml:"cors"`
-	Auth        AdminAuthConfig `yaml:"auth"`
+	Address      string          `yaml:"address"`
+	EnablePprof  bool            `yaml:"enable_pprof"`
+	ReadTimeout  time.Duration   `yaml:"read_timeout"`
+	WriteTimeout time.Duration   `yaml:"write_timeout"`
+	CORS         AdminCORSConfig `yaml:"cors"`
+	Auth         AdminAuthConfig `yaml:"auth"`
 }
 
 // AdminAuthConfig configures admin API authentication.

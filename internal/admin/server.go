@@ -101,11 +101,20 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 
 	s.registerHandlers(mux)
 
+	readTimeout := cfg.ReadTimeout
+	if readTimeout <= 0 {
+		readTimeout = 10 * time.Second
+	}
+	writeTimeout := cfg.WriteTimeout
+	if writeTimeout <= 0 {
+		writeTimeout = 10 * time.Second
+	}
+
 	s.server = &http.Server{
 		Addr:         cfg.Address,
 		Handler:      s.corsMiddleware(s.hstsMiddleware(mux)),
-		ReadTimeout:  cfg.ReadTimeout,
-		WriteTimeout: cfg.WriteTimeout,
+		ReadTimeout:  readTimeout,
+		WriteTimeout: writeTimeout,
 	}
 
 	return s

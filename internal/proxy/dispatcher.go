@@ -101,28 +101,43 @@ func (d *Dispatcher) handleTCPConnection(ctx context.Context, conn net.Conn) err
 }
 
 // proxyTCP performs bidirectional byte forwarding between two connections.
+// It waits for both directions to complete, closing the write side of each
+// connection when its corresponding read completes to signal EOF.
 func proxyTCP(ctx context.Context, client, upstream net.Conn) error {
 	errCh := make(chan error, 2)
 
 	// client → upstream
 	go func() {
 		_, err := io.Copy(upstream, client)
+		// Signal upstream that no more data is coming
+		if tc, ok := upstream.(interface{ CloseWrite() error }); ok {
+			tc.CloseWrite()
+		}
 		errCh <- err
 	}()
 
 	// upstream → client
 	go func() {
 		_, err := io.Copy(client, upstream)
+		if tc, ok := client.(interface{ CloseWrite() error }); ok {
+			tc.CloseWrite()
+		}
 		errCh <- err
 	}()
 
-	// Wait for either direction to finish or context to cancel
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case err := <-errCh:
-		return err
+	// Wait for BOTH directions to complete or context to cancel
+	var firstErr error
+	for i := 0; i < 2; i++ {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case err := <-errCh:
+			if err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
 	}
+	return firstErr
 }
 
 // singleConnListener wraps a single connection as a net.Listener.

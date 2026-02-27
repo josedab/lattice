@@ -69,18 +69,19 @@ func (m *Manager) UpdateCluster(cfg types.ClusterConfig) error {
 	return nil
 }
 
-// RemoveCluster removes a cluster.
+// RemoveCluster removes a cluster, draining active connections first.
 func (m *Manager) RemoveCluster(name string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	cluster, exists := m.clusters[name]
+	cl, exists := m.clusters[name]
 	if !exists {
+		m.mu.Unlock()
 		return fmt.Errorf("cluster not found: %s", name)
 	}
-
-	cluster.Close()
 	delete(m.clusters, name)
+	m.mu.Unlock()
+
+	// Drain outside the lock to avoid blocking other operations
+	cl.DrainAndClose(5 * time.Second)
 	return nil
 }
 
@@ -273,9 +274,40 @@ func (c *Cluster) ReturnConnection(conn net.Conn, ep *Endpoint) {
 	c.connPool.Put(conn, ep.Address, ep.Port)
 }
 
-// Close closes the cluster.
+// Close closes the cluster immediately without draining.
 func (c *Cluster) Close() {
 	c.connPool.Close()
+}
+
+// DrainAndClose waits for active requests on all endpoints to reach zero
+// (up to the given timeout), then closes the cluster. Returns the number
+// of requests that were still active when the timeout expired.
+func (c *Cluster) DrainAndClose(timeout time.Duration) int64 {
+	deadline := time.After(timeout)
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		var total int64
+		c.mu.RLock()
+		for _, ep := range c.endpoints {
+			total += ep.ActiveRequests()
+		}
+		c.mu.RUnlock()
+
+		if total == 0 {
+			c.connPool.Close()
+			return 0
+		}
+
+		select {
+		case <-deadline:
+			c.connPool.Close()
+			return total
+		case <-ticker.C:
+			// check again
+		}
+	}
 }
 
 // Config returns the cluster configuration.

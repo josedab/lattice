@@ -27,9 +27,11 @@ var hopByHopHeaders = map[string]bool{
 
 // Forwarder handles forwarding requests to upstream servers.
 type Forwarder struct {
-	httpClients *cluster.HTTPClientPool
-	logger      Logger
-	tracer      *observability.Tracer
+	httpClients    *cluster.HTTPClientPool
+	circuitBreaker *cluster.CircuitBreakerManager
+	logger         Logger
+	tracer         *observability.Tracer
+	viaPseudonym   string
 }
 
 // Logger interface for logging operations.
@@ -38,16 +40,32 @@ type Logger interface {
 }
 
 // NewForwarder creates a new forwarder.
-func NewForwarder(clients *cluster.HTTPClientPool, logger Logger, tracer *observability.Tracer) *Forwarder {
+func NewForwarder(clients *cluster.HTTPClientPool, cbm *cluster.CircuitBreakerManager, logger Logger, tracer *observability.Tracer) *Forwarder {
 	return &Forwarder{
-		httpClients: clients,
-		logger:      logger,
-		tracer:      tracer,
+		httpClients:    clients,
+		circuitBreaker: cbm,
+		logger:         logger,
+		tracer:         tracer,
+		viaPseudonym:   "lattice",
+	}
+}
+
+// SetViaPseudonym overrides the default Via header pseudonym.
+func (f *Forwarder) SetViaPseudonym(name string) {
+	if name != "" {
+		f.viaPseudonym = name
 	}
 }
 
 // ForwardRequest forwards a request to an upstream endpoint.
 func (f *Forwarder) ForwardRequest(req *http.Request, cl *cluster.Cluster, endpoint *cluster.Endpoint) (*http.Response, error) {
+	// Circuit breaker check
+	if f.circuitBreaker != nil {
+		if err := f.circuitBreaker.Allow(endpoint.Addr()); err != nil {
+			return nil, fmt.Errorf("circuit breaker open for %s: %w", endpoint.Addr(), err)
+		}
+	}
+
 	scheme := "http"
 	if cl.UseTLS() {
 		scheme = "https"
@@ -67,7 +85,7 @@ func (f *Forwarder) ForwardRequest(req *http.Request, cl *cluster.Cluster, endpo
 	copyRequestHeaders(upstreamReq.Header, req.Header)
 
 	// Set forwarding headers
-	setForwardingHeaders(upstreamReq, req)
+	setForwardingHeaders(upstreamReq, req, f.viaPseudonym)
 
 	// Start upstream tracing span
 	if f.tracer != nil {
@@ -84,7 +102,14 @@ func (f *Forwarder) ForwardRequest(req *http.Request, cl *cluster.Cluster, endpo
 	resp, err := client.Do(upstreamReq)
 	if err != nil {
 		endpoint.RecordFailure()
+		if f.circuitBreaker != nil {
+			f.circuitBreaker.RecordFailure(endpoint.Addr())
+		}
 		return nil, err
+	}
+
+	if f.circuitBreaker != nil {
+		f.circuitBreaker.RecordSuccess(endpoint.Addr())
 	}
 
 	return resp, nil
@@ -103,7 +128,7 @@ func copyRequestHeaders(dst, src http.Header) {
 }
 
 // setForwardingHeaders sets standard proxy forwarding headers on the upstream request.
-func setForwardingHeaders(upstream *http.Request, original *http.Request) {
+func setForwardingHeaders(upstream *http.Request, original *http.Request, viaPseudonym string) {
 	clientIP, clientPort := extractClientAddr(original.RemoteAddr)
 
 	// X-Forwarded-For: append client IP to existing chain
@@ -130,7 +155,7 @@ func setForwardingHeaders(upstream *http.Request, original *http.Request) {
 	if original.ProtoMajor == 2 {
 		protoVersion = "2.0"
 	}
-	via := fmt.Sprintf("%s lattice", protoVersion)
+	via := fmt.Sprintf("%s %s", protoVersion, viaPseudonym)
 	if priorVia := original.Header.Get("Via"); priorVia != "" {
 		via = priorVia + ", " + via
 	}

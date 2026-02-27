@@ -107,8 +107,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	admin.SetBuildInfo(version, gitCommit, buildDate)
 	adminServer := admin.NewServer(
 		&admin.Config{
-			Address:     cfg.Admin.Address,
-			EnablePprof: cfg.Admin.EnablePprof,
+			Address:      cfg.Admin.Address,
+			EnablePprof:  cfg.Admin.EnablePprof,
+			ReadTimeout:  cfg.Admin.ReadTimeout,
+			WriteTimeout: cfg.Admin.WriteTimeout,
 			CORS: admin.CORSConfig{
 				Enabled:        cfg.Admin.CORS.Enabled,
 				AllowedOrigins: cfg.Admin.CORS.AllowedOrigins,
