@@ -133,6 +133,50 @@ func BenchmarkClusterSelectEndpoint_Parallel(b *testing.B) {
 	})
 }
 
+// BenchmarkMaglevLB benchmarks Maglev load balancing.
+func BenchmarkMaglevLB(b *testing.B) {
+	endpoints := createBenchEndpoints(10)
+	lb := NewMaglevLB()
+	lb.Select(endpoints) // prime the table
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		lb.Select(endpoints)
+	}
+}
+
+// BenchmarkMaglevLB_Parallel benchmarks concurrent Maglev selection.
+func BenchmarkMaglevLB_Parallel(b *testing.B) {
+	endpoints := createBenchEndpoints(10)
+	lb := NewMaglevLB()
+	lb.Select(endpoints) // prime the table
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			lb.Select(endpoints)
+		}
+	})
+}
+
+// BenchmarkMaglevLB_SelectWithKey benchmarks Maglev keyed selection.
+func BenchmarkMaglevLB_SelectWithKey(b *testing.B) {
+	endpoints := createBenchEndpoints(10)
+	lb := NewMaglevLB()
+	lb.Select(endpoints) // prime the table
+
+	b.ResetTimer()
+	b.ReportAllocs()
+
+	for i := 0; i < b.N; i++ {
+		lb.SelectWithKey(endpoints, "key-"+string(rune(i%256)))
+	}
+}
+
 // BenchmarkManagerGetCluster benchmarks cluster lookup.
 func BenchmarkManagerGetCluster(b *testing.B) {
 	manager := NewManager()

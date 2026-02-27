@@ -1409,3 +1409,224 @@ func TestEndpoint_Addr(t *testing.T) {
 		t.Error("Addr() should return cached value")
 	}
 }
+
+func TestMaglevLB_Select(t *testing.T) {
+	lb := NewMaglevLB()
+	endpoints := []*Endpoint{
+		{Address: "10.0.0.1", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.1:8080"},
+		{Address: "10.0.0.2", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.2:8080"},
+		{Address: "10.0.0.3", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.3:8080"},
+	}
+
+	// Select should not return nil
+	for i := 0; i < 100; i++ {
+		ep := lb.Select(endpoints)
+		if ep == nil {
+			t.Fatalf("Select returned nil on iteration %d", i)
+		}
+	}
+
+	// Should return nil for empty endpoints
+	if ep := lb.Select(nil); ep != nil {
+		t.Error("expected nil for empty endpoints")
+	}
+}
+
+func TestMaglevLB_SelectWithKey_Consistency(t *testing.T) {
+	lb := NewMaglevLB()
+	endpoints := []*Endpoint{
+		{Address: "10.0.0.1", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.1:8080"},
+		{Address: "10.0.0.2", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.2:8080"},
+		{Address: "10.0.0.3", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.3:8080"},
+	}
+
+	// Same key should always select the same endpoint
+	first := lb.SelectWithKey(endpoints, "user-123")
+	for i := 0; i < 100; i++ {
+		ep := lb.SelectWithKey(endpoints, "user-123")
+		if ep != first {
+			t.Fatalf("SelectWithKey inconsistent: iteration %d got %s, expected %s", i, ep.Addr(), first.Addr())
+		}
+	}
+
+	// Different keys should distribute across endpoints
+	seen := make(map[string]int)
+	for i := 0; i < 1000; i++ {
+		ep := lb.SelectWithKey(endpoints, "key-"+strconv.Itoa(i))
+		seen[ep.Addr()]++
+	}
+	if len(seen) < 2 {
+		t.Errorf("expected distribution across endpoints, got %d unique", len(seen))
+	}
+}
+
+func TestMaglevLB_MinimalDisruption(t *testing.T) {
+	lb := NewMaglevLB()
+	endpoints3 := []*Endpoint{
+		{Address: "10.0.0.1", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.1:8080"},
+		{Address: "10.0.0.2", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.2:8080"},
+		{Address: "10.0.0.3", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.3:8080"},
+	}
+
+	// Record selections with 3 endpoints
+	keys := make([]string, 100)
+	selections3 := make([]string, 100)
+	for i := 0; i < 100; i++ {
+		keys[i] = "session-" + strconv.Itoa(i)
+		ep := lb.SelectWithKey(endpoints3, keys[i])
+		selections3[i] = ep.Addr()
+	}
+
+	// Remove one endpoint (simulate failure)
+	lb2 := NewMaglevLB()
+	endpoints2 := []*Endpoint{
+		{Address: "10.0.0.1", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.1:8080"},
+		{Address: "10.0.0.3", Port: 8080, Weight: 1, healthy: 1, addrCache: "10.0.0.3:8080"},
+	}
+
+	// Count disruptions — keys that were going to remaining endpoints should mostly stay
+	disruptions := 0
+	for i := 0; i < 100; i++ {
+		ep := lb2.SelectWithKey(endpoints2, keys[i])
+		// If the key was going to a surviving endpoint and now goes somewhere else, that's a disruption
+		if selections3[i] != "10.0.0.2:8080" && ep.Addr() != selections3[i] {
+			disruptions++
+		}
+	}
+
+	// Maglev guarantees minimal disruption — most surviving mappings should be preserved
+	// Allow up to 25% disruption of surviving endpoint mappings as reasonable threshold
+	survivingKeys := 0
+	for _, s := range selections3 {
+		if s != "10.0.0.2:8080" {
+			survivingKeys++
+		}
+	}
+	maxAllowed := survivingKeys / 4
+	if maxAllowed < 5 {
+		maxAllowed = 5
+	}
+	if disruptions > maxAllowed {
+		t.Errorf("too many disruptions: %d/%d surviving keys disrupted (max allowed: %d)", disruptions, survivingKeys, maxAllowed)
+	}
+}
+
+func TestZoneAwareLB_PrefersLocalZone(t *testing.T) {
+	inner := NewRoundRobinLB()
+	lb := NewZoneAwareLB(inner, "us-east-1a")
+
+	endpoints := []*Endpoint{
+		{Address: "10.0.0.1", Port: 8080, Zone: "us-east-1a", healthy: 1, addrCache: "10.0.0.1:8080"},
+		{Address: "10.0.0.2", Port: 8080, Zone: "us-east-1a", healthy: 1, addrCache: "10.0.0.2:8080"},
+		{Address: "10.0.0.3", Port: 8080, Zone: "us-east-1b", healthy: 1, addrCache: "10.0.0.3:8080"},
+		{Address: "10.0.0.4", Port: 8080, Zone: "us-west-2a", healthy: 1, addrCache: "10.0.0.4:8080"},
+	}
+
+	// With local endpoints available, should only select from local zone
+	localZones := map[string]bool{"10.0.0.1:8080": true, "10.0.0.2:8080": true}
+	for i := 0; i < 100; i++ {
+		ep := lb.Select(endpoints)
+		if ep == nil {
+			t.Fatal("Select returned nil")
+		}
+		if !localZones[ep.Addr()] {
+			t.Errorf("iteration %d: selected non-local endpoint %s", i, ep.Addr())
+		}
+	}
+}
+
+func TestZoneAwareLB_FallsBackWhenNoLocal(t *testing.T) {
+	inner := NewRoundRobinLB()
+	lb := NewZoneAwareLB(inner, "us-west-2a")
+
+	// No endpoints in us-west-2a
+	endpoints := []*Endpoint{
+		{Address: "10.0.0.1", Port: 8080, Zone: "us-east-1a", healthy: 1, addrCache: "10.0.0.1:8080"},
+		{Address: "10.0.0.2", Port: 8080, Zone: "us-east-1b", healthy: 1, addrCache: "10.0.0.2:8080"},
+	}
+
+	// Should fall back to all endpoints
+	for i := 0; i < 10; i++ {
+		ep := lb.Select(endpoints)
+		if ep == nil {
+			t.Fatal("Select returned nil")
+		}
+	}
+}
+
+func TestZoneAwareLB_NoZoneConfigured(t *testing.T) {
+	inner := NewRoundRobinLB()
+	lb := NewZoneAwareLB(inner, "")
+
+	endpoints := []*Endpoint{
+		{Address: "10.0.0.1", Port: 8080, Zone: "us-east-1a", healthy: 1, addrCache: "10.0.0.1:8080"},
+		{Address: "10.0.0.2", Port: 8080, Zone: "us-east-1b", healthy: 1, addrCache: "10.0.0.2:8080"},
+	}
+
+	// Without local zone, should use all endpoints normally
+	seen := make(map[string]bool)
+	for i := 0; i < 20; i++ {
+		ep := lb.Select(endpoints)
+		if ep == nil {
+			t.Fatal("Select returned nil")
+		}
+		seen[ep.Addr()] = true
+	}
+	if len(seen) < 2 {
+		t.Error("expected round-robin across all endpoints")
+	}
+}
+
+func TestZoneAwareLB_WithKeyedInner(t *testing.T) {
+	inner := NewRingHashLB(100)
+	lb := NewZoneAwareLB(inner, "us-east-1a")
+
+	endpoints := []*Endpoint{
+		{Address: "10.0.0.1", Port: 8080, Zone: "us-east-1a", healthy: 1, addrCache: "10.0.0.1:8080"},
+		{Address: "10.0.0.2", Port: 8080, Zone: "us-east-1a", healthy: 1, addrCache: "10.0.0.2:8080"},
+		{Address: "10.0.0.3", Port: 8080, Zone: "us-east-1b", healthy: 1, addrCache: "10.0.0.3:8080"},
+	}
+
+	// Same key should consistently select same local endpoint
+	first := lb.SelectWithKey(endpoints, "session-42")
+	for i := 0; i < 50; i++ {
+		ep := lb.SelectWithKey(endpoints, "session-42")
+		if ep != first {
+			t.Fatalf("inconsistent selection: got %s, expected %s", ep.Addr(), first.Addr())
+		}
+	}
+	// Should be a local endpoint
+	if first.Zone != "us-east-1a" {
+		t.Errorf("expected local zone endpoint, got zone %s", first.Zone)
+	}
+}
+
+func TestNewCluster_ZoneAware(t *testing.T) {
+	cfg := types.ClusterConfig{
+		Name:         "zone-cluster",
+		LoadBalancer: types.LoadBalancerRoundRobin,
+		LocalZone:    "us-east-1a",
+		Endpoints: []types.EndpointConfig{
+			{Address: "10.0.0.1", Port: 8080, Zone: "us-east-1a"},
+			{Address: "10.0.0.2", Port: 8080, Zone: "us-east-1b"},
+		},
+	}
+
+	cl, err := NewCluster(cfg)
+	if err != nil {
+		t.Fatalf("NewCluster failed: %v", err)
+	}
+
+	// Should get endpoints (zone-aware routing is an implementation detail)
+	ep, err := cl.SelectEndpoint()
+	if err != nil {
+		t.Fatalf("SelectEndpoint failed: %v", err)
+	}
+	if ep == nil {
+		t.Fatal("expected non-nil endpoint")
+	}
+	// With zone-aware routing, should prefer local zone
+	if ep.Zone != "us-east-1a" {
+		t.Errorf("expected local zone endpoint, got zone %q", ep.Zone)
+	}
+}

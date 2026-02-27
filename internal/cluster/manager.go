@@ -34,6 +34,10 @@ func NewManager() *Manager {
 
 // AddCluster adds a new cluster.
 func (m *Manager) AddCluster(cfg types.ClusterConfig) error {
+	if cfg.Name == "" {
+		return fmt.Errorf("cluster name must not be empty")
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -52,20 +56,26 @@ func (m *Manager) AddCluster(cfg types.ClusterConfig) error {
 
 // UpdateCluster updates an existing cluster.
 func (m *Manager) UpdateCluster(cfg types.ClusterConfig) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	old, exists := m.clusters[cfg.Name]
-	if exists {
-		old.Close()
+	if cfg.Name == "" {
+		return fmt.Errorf("cluster name must not be empty")
 	}
 
-	cluster, err := NewCluster(cfg)
+	// Create new cluster before acquiring the lock to minimize lock duration
+	// and ensure the old cluster isn't closed if creation fails.
+	newCluster, err := NewCluster(cfg)
 	if err != nil {
 		return err
 	}
 
-	m.clusters[cfg.Name] = cluster
+	m.mu.Lock()
+	old, exists := m.clusters[cfg.Name]
+	m.clusters[cfg.Name] = newCluster
+	m.mu.Unlock()
+
+	if exists {
+		old.Close()
+	}
+
 	return nil
 }
 
@@ -155,8 +165,17 @@ func NewCluster(cfg types.ClusterConfig) (*Cluster, error) {
 		c.loadBalancer = NewRandomLB()
 	case types.LoadBalancerRingHash:
 		c.loadBalancer = NewRingHashLB(100) // 100 virtual nodes per endpoint
+	case types.LoadBalancerMaglev:
+		c.loadBalancer = NewMaglevLB()
+	case types.LoadBalancerWeightedRoundRobin:
+		c.loadBalancer = NewWeightedRoundRobinLB()
 	default:
 		c.loadBalancer = NewRoundRobinLB()
+	}
+
+	// Wrap with zone-aware routing if local zone is configured
+	if cfg.LocalZone != "" {
+		c.loadBalancer = NewZoneAwareLB(c.loadBalancer, cfg.LocalZone)
 	}
 
 	// Initialize endpoints
@@ -166,6 +185,7 @@ func NewCluster(cfg types.ClusterConfig) (*Cluster, error) {
 			Address:   ep.Address,
 			Port:      ep.Port,
 			Weight:    ep.Weight,
+			Zone:      ep.Zone,
 			Metadata:  ep.Metadata,
 			healthy:   1, // Start as healthy
 			addrCache: fmt.Sprintf("%s:%d", ep.Address, ep.Port),
@@ -246,6 +266,7 @@ func (c *Cluster) UpdateEndpoints(endpoints []types.EndpointConfig) {
 		if ep, ok := existing[key]; ok {
 			// Preserve health status
 			ep.Weight = cfg.Weight
+			ep.Zone = cfg.Zone
 			ep.Metadata = cfg.Metadata
 			newEndpoints = append(newEndpoints, ep)
 		} else {
@@ -254,6 +275,7 @@ func (c *Cluster) UpdateEndpoints(endpoints []types.EndpointConfig) {
 				Address:   cfg.Address,
 				Port:      cfg.Port,
 				Weight:    cfg.Weight,
+				Zone:      cfg.Zone,
 				Metadata:  cfg.Metadata,
 				healthy:   1,
 				addrCache: key, // Reuse already-formatted key
@@ -335,6 +357,7 @@ type Endpoint struct {
 	Address        string
 	Port           uint16
 	Weight         uint32
+	Zone           string // locality zone for zone-aware routing
 	Metadata       map[string]string
 	healthy        int32 // atomic: 1=healthy, 0=unhealthy
 	activeRequests int64 // atomic: current active requests
@@ -704,6 +727,220 @@ func (lb *RingHashLB) hashBytes(data []byte) uint64 {
 	h := fnv.New64a()
 	h.Write(data)
 	return h.Sum64()
+}
+
+// MaglevLB implements Maglev consistent hashing for minimal disruption on endpoint changes.
+// Uses a permutation-based lookup table for O(1) selection with even distribution.
+// Implements both LoadBalancer and KeyedLoadBalancer interfaces.
+type MaglevLB struct {
+	mu          sync.RWMutex
+	table       []int  // lookup table: hash -> endpoint index
+	tableSize   uint64 // prime number for table size
+	endpointCnt int    // track endpoint count to detect changes
+	counter     uint64 // atomic counter for keyless selection
+}
+
+const defaultMaglevTableSize = 65537 // prime number for good distribution
+
+// NewMaglevLB creates a new Maglev load balancer.
+func NewMaglevLB() *MaglevLB {
+	return &MaglevLB{
+		tableSize: defaultMaglevTableSize,
+	}
+}
+
+// Select selects an endpoint using the Maglev lookup table.
+func (lb *MaglevLB) Select(endpoints []*Endpoint) *Endpoint {
+	if len(endpoints) == 0 {
+		return nil
+	}
+
+	lb.ensureTableBuilt(endpoints)
+
+	counter := atomic.AddUint64(&lb.counter, 1)
+	idx := counter % lb.tableSize
+
+	lb.mu.RLock()
+	if len(lb.table) == 0 {
+		lb.mu.RUnlock()
+		return endpoints[0]
+	}
+	epIdx := lb.table[idx]
+	lb.mu.RUnlock()
+
+	if epIdx >= 0 && epIdx < len(endpoints) {
+		return endpoints[epIdx]
+	}
+	return endpoints[0]
+}
+
+// SelectWithKey selects an endpoint using a hash key for consistent routing.
+func (lb *MaglevLB) SelectWithKey(endpoints []*Endpoint, key string) *Endpoint {
+	if len(endpoints) == 0 {
+		return nil
+	}
+
+	lb.ensureTableBuilt(endpoints)
+
+	h := fnv.New64a()
+	h.Write([]byte(key))
+	idx := h.Sum64() % lb.tableSize
+
+	lb.mu.RLock()
+	if len(lb.table) == 0 {
+		lb.mu.RUnlock()
+		return endpoints[0]
+	}
+	epIdx := lb.table[idx]
+	lb.mu.RUnlock()
+
+	if epIdx >= 0 && epIdx < len(endpoints) {
+		return endpoints[epIdx]
+	}
+	return endpoints[0]
+}
+
+// ensureTableBuilt rebuilds the lookup table if the endpoint list has changed.
+func (lb *MaglevLB) ensureTableBuilt(endpoints []*Endpoint) {
+	lb.mu.RLock()
+	needsRebuild := lb.endpointCnt != len(endpoints)
+	lb.mu.RUnlock()
+
+	if needsRebuild {
+		lb.mu.Lock()
+		if lb.endpointCnt != len(endpoints) {
+			lb.buildTable(endpoints)
+			lb.endpointCnt = len(endpoints)
+		}
+		lb.mu.Unlock()
+	}
+}
+
+// buildTable constructs the Maglev lookup table using the permutation algorithm.
+// Reference: "Maglev: A Fast and Reliable Software Network Load Balancer" (Google, 2016)
+func (lb *MaglevLB) buildTable(endpoints []*Endpoint) {
+	n := len(endpoints)
+	tableSize := lb.tableSize
+
+	// Generate offset and skip for each endpoint
+	type perm struct {
+		offset uint64
+		skip   uint64
+	}
+	perms := make([]perm, n)
+
+	for i, ep := range endpoints {
+		addr := ep.Addr()
+
+		// Use two different hashes for offset and skip
+		h1 := fnv.New64a()
+		h1.Write([]byte(addr))
+		h1.Write([]byte{0})
+		offset := h1.Sum64() % tableSize
+
+		h2 := fnv.New64()
+		h2.Write([]byte(addr))
+		h2.Write([]byte{1})
+		skip := (h2.Sum64() % (tableSize - 1)) + 1
+
+		perms[i] = perm{offset: offset, skip: skip}
+	}
+
+	// Build the lookup table using Maglev's permutation algorithm
+	lb.table = make([]int, tableSize)
+	for i := range lb.table {
+		lb.table[i] = -1 // unassigned
+	}
+
+	next := make([]uint64, n) // next permutation index per endpoint
+	filled := uint64(0)
+
+	for filled < tableSize {
+		for i := 0; i < n; i++ {
+			// Find the next empty slot for this endpoint
+			c := (perms[i].offset + next[i]*perms[i].skip) % tableSize
+			for lb.table[c] != -1 {
+				next[i]++
+				c = (perms[i].offset + next[i]*perms[i].skip) % tableSize
+			}
+			lb.table[c] = i
+			next[i]++
+			filled++
+			if filled >= tableSize {
+				break
+			}
+		}
+	}
+}
+
+// ZoneAwareLB wraps another load balancer with zone-aware routing.
+// It prefers endpoints in the local zone, falling back to other zones when needed.
+type ZoneAwareLB struct {
+	inner     LoadBalancer
+	localZone string
+	// MinLocalEndpoints is the minimum number of healthy local endpoints
+	// required to restrict traffic to the local zone. If fewer are available,
+	// falls back to all endpoints.
+	MinLocalEndpoints int
+}
+
+// NewZoneAwareLB creates a zone-aware load balancer wrapping another LB.
+func NewZoneAwareLB(inner LoadBalancer, localZone string) *ZoneAwareLB {
+	return &ZoneAwareLB{
+		inner:             inner,
+		localZone:         localZone,
+		MinLocalEndpoints: 1,
+	}
+}
+
+// Select selects an endpoint, preferring the local zone.
+func (lb *ZoneAwareLB) Select(endpoints []*Endpoint) *Endpoint {
+	if len(endpoints) == 0 {
+		return nil
+	}
+
+	if lb.localZone == "" {
+		return lb.inner.Select(endpoints)
+	}
+
+	local := lb.filterByZone(endpoints, lb.localZone)
+	if len(local) >= lb.MinLocalEndpoints {
+		return lb.inner.Select(local)
+	}
+
+	return lb.inner.Select(endpoints)
+}
+
+// SelectWithKey delegates to the inner LB if it supports keyed selection, with zone preference.
+func (lb *ZoneAwareLB) SelectWithKey(endpoints []*Endpoint, key string) *Endpoint {
+	if len(endpoints) == 0 {
+		return nil
+	}
+
+	keyedInner, isKeyed := lb.inner.(KeyedLoadBalancer)
+	if !isKeyed || lb.localZone == "" {
+		if isKeyed {
+			return keyedInner.SelectWithKey(endpoints, key)
+		}
+		return lb.inner.Select(endpoints)
+	}
+
+	local := lb.filterByZone(endpoints, lb.localZone)
+	if len(local) >= lb.MinLocalEndpoints {
+		return keyedInner.SelectWithKey(local, key)
+	}
+
+	return keyedInner.SelectWithKey(endpoints, key)
+}
+
+func (lb *ZoneAwareLB) filterByZone(endpoints []*Endpoint, zone string) []*Endpoint {
+	filtered := make([]*Endpoint, 0, len(endpoints))
+	for _, ep := range endpoints {
+		if ep.Zone == zone {
+			filtered = append(filtered, ep)
+		}
+	}
+	return filtered
 }
 
 // ConnectionPool manages connections to upstreams.
