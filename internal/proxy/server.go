@@ -104,6 +104,7 @@ func NewServer(cfg *config.Config) (*Server, error) {
 	// Create components
 	s.circuitBreakers = cluster.NewCircuitBreakerManager(nil)
 	s.forwarder = NewForwarder(s.httpClients, s.circuitBreakers, s.logger, s.tracer)
+	s.forwarder.maxResponseBodySize = cfg.Server.MaxResponseBodySize
 	if cfg.Server.ViaPseudonym != "" {
 		s.forwarder.SetViaPseudonym(cfg.Server.ViaPseudonym)
 	}
@@ -257,8 +258,10 @@ func (s *Server) loadStaticConfig() error {
 	return nil
 }
 
-// loadFilterChains creates filter chains from listener filter configuration.
+// loadFilterChains creates filter chains from listener filter configuration
+// and named filter chain configuration.
 func (s *Server) loadFilterChains() {
+	// Load listener-defined filter chains
 	for _, listener := range s.config.StaticResources.Listeners {
 		for _, fc := range listener.FilterChains {
 			if len(fc.Filters) == 0 {
@@ -294,6 +297,37 @@ func (s *Server) loadFilterChains() {
 						"filters":  len(filterConfigs),
 					})
 				}
+			}
+		}
+	}
+
+	// Load named filter chains from static_resources.filter_chains
+	for _, nfc := range s.config.StaticResources.FilterChains {
+		if nfc.Name == "" || len(nfc.Filters) == 0 {
+			continue
+		}
+		filterConfigs := make([]filter.FilterConfig, 0, len(nfc.Filters))
+		for _, f := range nfc.Filters {
+			if f.Type == "router" {
+				continue
+			}
+			filterConfigs = append(filterConfigs, filter.FilterConfig{
+				Type:   f.Type,
+				Name:   f.Name,
+				Config: f.Config,
+			})
+		}
+		if len(filterConfigs) > 0 {
+			if _, err := s.filterManager.CreateChain(nfc.Name, filterConfigs); err != nil {
+				s.logger.Error("failed to create named filter chain", map[string]any{
+					"chain": nfc.Name,
+					"error": err.Error(),
+				})
+			} else {
+				s.logger.Info("created named filter chain", map[string]any{
+					"chain":   nfc.Name,
+					"filters": len(filterConfigs),
+				})
 			}
 		}
 	}

@@ -27,11 +27,12 @@ var hopByHopHeaders = map[string]bool{
 
 // Forwarder handles forwarding requests to upstream servers.
 type Forwarder struct {
-	httpClients    *cluster.HTTPClientPool
-	circuitBreaker *cluster.CircuitBreakerManager
-	logger         Logger
-	tracer         *observability.Tracer
-	viaPseudonym   string
+	httpClients         *cluster.HTTPClientPool
+	circuitBreaker      *cluster.CircuitBreakerManager
+	logger              Logger
+	tracer              *observability.Tracer
+	viaPseudonym        string
+	maxResponseBodySize int64 // 0 = unlimited
 }
 
 // Logger interface for logging operations.
@@ -189,11 +190,7 @@ func (f *Forwarder) WriteResponse(w http.ResponseWriter, resp *http.Response) {
 	copyResponseHeaders(w, resp)
 	w.WriteHeader(resp.StatusCode)
 	if resp.Body != nil {
-		if _, err := io.Copy(w, resp.Body); err != nil {
-			f.logger.Error("error writing filter response body", map[string]any{
-				"error": err.Error(),
-			})
-		}
+		f.copyBody(w, resp.Body)
 		resp.Body.Close()
 	}
 }
@@ -203,7 +200,19 @@ func (f *Forwarder) CopyResponse(w http.ResponseWriter, resp *http.Response) {
 	copyResponseHeaders(w, resp)
 	w.WriteHeader(resp.StatusCode)
 
-	if _, err := io.Copy(w, resp.Body); err != nil {
+	if resp.Body != nil {
+		f.copyBody(w, resp.Body)
+		resp.Body.Close()
+	}
+}
+
+// copyBody copies from src to dst, respecting the max response body size limit.
+func (f *Forwarder) copyBody(dst io.Writer, src io.Reader) {
+	var reader io.Reader = src
+	if f.maxResponseBodySize > 0 {
+		reader = io.LimitReader(src, f.maxResponseBodySize)
+	}
+	if _, err := io.Copy(dst, reader); err != nil {
 		f.logger.Error("error writing response body", map[string]any{
 			"error": err.Error(),
 		})

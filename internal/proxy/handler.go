@@ -91,6 +91,9 @@ func (h *RequestHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 	startTime := time.Now()
 
+	// Wrap response writer to track bytes written
+	mw := &metricsResponseWriter{ResponseWriter: w, statusCode: http.StatusOK}
+
 	// Start tracing span for this request (propagates parent context from headers)
 	var requestSpan trace.Span
 	if h.server.tracer != nil {
@@ -203,9 +206,9 @@ func (h *RequestHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		status := filterChain.ProcessRequest(req.Context(), reqCtx)
 		if status == types.FilterStop {
 			if reqCtx.Response != nil {
-				h.server.forwarder.WriteResponse(w, reqCtx.Response)
+				h.server.forwarder.WriteResponse(mw, reqCtx.Response)
 			} else {
-				http.Error(w, "request blocked", http.StatusForbidden)
+				http.Error(mw, "request blocked", http.StatusForbidden)
 			}
 			return
 		}
@@ -240,11 +243,11 @@ func (h *RequestHandler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 
 	// Write response
-	h.server.forwarder.CopyResponse(w, resp)
+	h.server.forwarder.CopyResponse(mw, resp)
 
 	// Record metrics and end tracing span
 	duration := time.Since(startTime)
-	h.server.metrics.RecordRequest("", routeConfig.Name, req.Method, resp.StatusCode, duration, req.ContentLength, 0)
+	h.server.metrics.RecordRequest("", routeConfig.Name, req.Method, resp.StatusCode, duration, req.ContentLength, mw.bytesWritten)
 	h.server.metrics.RecordUpstreamRequest(clusterName, endpoint.Addr(), resp.StatusCode, duration)
 	if requestSpan != nil {
 		requestSpan.SetAttributes(attribute.String("lattice.cluster", clusterName))
@@ -272,10 +275,11 @@ func (h *RequestHandler) forwardWithRetry(
 
 	// Determine if this is a connection-level failure eligible for retry
 	connectFailure := err != nil && isConnectFailure(err) && hasRetryCondition(routeConfig.RetryPolicy, "connect-failure")
+	resetFailure := err != nil && isConnectionReset(err) && hasRetryCondition(routeConfig.RetryPolicy, "reset")
 
-	// Only retry safe (idempotent) methods, unless it's a connect-failure
+	// Only retry safe (idempotent) methods, unless it's a connect-failure or reset
 	// (request never reached the server, so any method is safe to retry)
-	if !connectFailure && req.Method != http.MethodGet && req.Method != http.MethodHead {
+	if !connectFailure && !resetFailure && req.Method != http.MethodGet && req.Method != http.MethodHead {
 		return resp, err
 	}
 
@@ -345,6 +349,18 @@ func isRetryableStatus(statusCode int, policy *types.RetryPolicy) bool {
 			if statusCode == 502 || statusCode == 503 || statusCode == 504 {
 				return true
 			}
+		case "reset":
+			// Reset retries are handled via isConnectFailure for connection-level resets;
+			// at the status code level, 502 is the closest proxy indicator.
+			if statusCode == 502 {
+				return true
+			}
+		case "retriable-status-codes":
+			for _, code := range policy.RetriableStatusCodes {
+				if statusCode == code {
+					return true
+				}
+			}
 		}
 	}
 	return false
@@ -373,6 +389,17 @@ func isConnectFailure(err error) bool {
 		strings.Contains(msg, "i/o timeout")
 }
 
+// isConnectionReset returns true if the error indicates the connection was reset by the peer.
+func isConnectionReset(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "connection reset by peer") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "connection reset")
+}
+
 // hasRetryCondition checks if a retry policy includes a specific condition.
 func hasRetryCondition(policy *types.RetryPolicy, condition string) bool {
 	if policy == nil {
@@ -392,4 +419,22 @@ func isGRPCWebRequest(req *http.Request) bool {
 	return strings.HasPrefix(ct, "application/grpc-web") ||
 		strings.HasPrefix(ct, "application/grpc-web+proto") ||
 		strings.HasPrefix(ct, "application/grpc-web-text")
+}
+
+// metricsResponseWriter wraps http.ResponseWriter to track bytes written.
+type metricsResponseWriter struct {
+	http.ResponseWriter
+	bytesWritten int64
+	statusCode   int
+}
+
+func (w *metricsResponseWriter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	w.bytesWritten += int64(n)
+	return n, err
+}
+
+func (w *metricsResponseWriter) WriteHeader(statusCode int) {
+	w.statusCode = statusCode
+	w.ResponseWriter.WriteHeader(statusCode)
 }

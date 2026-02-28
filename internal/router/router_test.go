@@ -691,3 +691,58 @@ func TestRouter_NilMatch(t *testing.T) {
 		t.Errorf("expected catch-all, got %s", route.Name)
 	}
 }
+
+func TestRouter_QueryParamRegex(t *testing.T) {
+	router := NewRouter()
+
+	err := router.AddVirtualHost(&types.VirtualHost{
+		Name:    "api",
+		Domains: []string{"*"},
+		Routes: []*types.RouteConfig{
+			{
+				Name: "versioned-api",
+				Match: &types.RouteMatch{
+					PathPrefix:      "/api",
+					QueryParamRegex: map[string]string{"version": "^v[0-9]+$"},
+				},
+				Action: &types.RouteAction{Cluster: "api-versioned"},
+			},
+			{
+				Name: "api-default",
+				Match: &types.RouteMatch{
+					PathPrefix: "/api",
+				},
+				Action: &types.RouteAction{Cluster: "api-default"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("AddVirtualHost failed: %v", err)
+	}
+
+	tests := []struct {
+		name      string
+		path      string
+		query     string
+		wantRoute string
+	}{
+		{"regex match v1", "/api/users", "version=v1", "versioned-api"},
+		{"regex match v2", "/api/users", "version=v2", "versioned-api"},
+		{"regex no match", "/api/users", "version=latest", "api-default"},
+		{"no version param", "/api/users", "", "api-default"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			u := &url.URL{Path: tt.path, RawQuery: tt.query}
+			req := &http.Request{Host: "api.example.com", URL: u, Method: "GET"}
+			route, _ := router.Route(req)
+			if route == nil {
+				t.Fatal("expected route match")
+			}
+			if route.Name != tt.wantRoute {
+				t.Errorf("expected route %q, got %q", tt.wantRoute, route.Name)
+			}
+		})
+	}
+}

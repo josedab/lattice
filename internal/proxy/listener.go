@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
@@ -199,6 +200,10 @@ func (l *Listener) Stop() error {
 func (l *Listener) acceptLoop() {
 	defer l.wg.Done()
 
+	var consecutiveErrors int
+	const maxBackoff = 5 * time.Second
+	const baseBackoff = 100 * time.Millisecond
+
 	for {
 		conn, err := l.listener.Accept()
 		if err != nil {
@@ -206,11 +211,18 @@ func (l *Listener) acceptLoop() {
 			case <-l.ctx.Done():
 				return
 			default:
-				// Log error and continue
+				consecutiveErrors++
+				slog.Warn("listener accept error", "listener", l.config.Name, "error", err, "consecutive_errors", consecutiveErrors)
+				backoff := baseBackoff * (1 << uint(min(consecutiveErrors-1, 15)))
+				if backoff > maxBackoff {
+					backoff = maxBackoff
+				}
+				time.Sleep(backoff)
 				continue
 			}
 		}
 
+		consecutiveErrors = 0
 		l.wg.Add(1)
 		go l.handleConnection(conn)
 	}
@@ -227,12 +239,13 @@ func (l *Listener) handleConnection(conn net.Conn) {
 	// Detect protocol
 	protocol, err := l.detectProtocol(pConn)
 	if err != nil {
+		slog.Debug("protocol detection failed", "listener", l.config.Name, "remote", conn.RemoteAddr(), "error", err)
 		return
 	}
 
 	// Handle the connection based on detected protocol
 	if err := l.handler.HandleConnection(l.ctx, pConn, protocol); err != nil {
-		// Log error
+		slog.Debug("connection handling error", "listener", l.config.Name, "remote", conn.RemoteAddr(), "protocol", protocol, "error", err)
 		return
 	}
 }
@@ -262,12 +275,6 @@ func (l *Listener) detectProtocol(conn *peekConn) (types.Protocol, error) {
 		if strings.HasPrefix(bufStr, method) {
 			return types.ProtocolHTTP1, nil
 		}
-	}
-
-	// Check if it looks like gRPC (HTTP/2 with specific content-type)
-	// This is a simplified check; full detection would require more inspection
-	if bytes.Equal(buf, []byte(http2ClientPreface)) {
-		return types.ProtocolGRPC, nil
 	}
 
 	// Default to TCP

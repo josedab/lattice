@@ -2,6 +2,7 @@
 package router
 
 import (
+	"fmt"
 	"math/rand"
 	"net/http"
 	"regexp"
@@ -26,12 +27,19 @@ type VirtualHost struct {
 	Routes  []*Route
 }
 
+// queryParamMatcher matches request query parameters with regex.
+type queryParamMatcher struct {
+	name  string
+	regex *regexp.Regexp
+}
+
 // Route defines matching criteria and actions.
 type Route struct {
-	Config         *types.RouteConfig
-	pathMatcher    pathMatcher
-	headerMatchers []headerMatcher
-	methodSet      map[string]struct{}
+	Config             *types.RouteConfig
+	pathMatcher        pathMatcher
+	headerMatchers     []headerMatcher
+	queryParamMatchers []queryParamMatcher
+	methodSet          map[string]struct{}
 }
 
 // pathMatcher interface for different path matching strategies.
@@ -172,6 +180,18 @@ func compileRoute(cfg *types.RouteConfig) (*Route, error) {
 				route.methodSet[m] = struct{}{}
 			}
 		}
+
+		// Compile query parameter regex matchers
+		for name, pattern := range cfg.Match.QueryParamRegex {
+			regex, err := regexp.Compile(pattern)
+			if err != nil {
+				return nil, fmt.Errorf("invalid query_param_regex for %q: %w", name, err)
+			}
+			route.queryParamMatchers = append(route.queryParamMatchers, queryParamMatcher{
+				name:  name,
+				regex: regex,
+			})
+		}
 	}
 
 	return route, nil
@@ -229,11 +249,21 @@ func (route *Route) matches(req *http.Request) bool {
 		}
 	}
 
-	// Check query params
+	// Check query params (exact match)
 	if route.Config.Match != nil && len(route.Config.Match.QueryParams) > 0 {
 		query := req.URL.Query()
 		for name, value := range route.Config.Match.QueryParams {
 			if query.Get(name) != value {
+				return false
+			}
+		}
+	}
+
+	// Check query params (regex match)
+	if len(route.queryParamMatchers) > 0 {
+		query := req.URL.Query()
+		for _, qpm := range route.queryParamMatchers {
+			if !qpm.regex.MatchString(query.Get(qpm.name)) {
 				return false
 			}
 		}
