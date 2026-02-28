@@ -198,7 +198,7 @@ func TestValidate_InvalidLBPolicy(t *testing.T) {
 }
 
 func TestValidate_ValidLBPolicies(t *testing.T) {
-	policies := []string{"", "ROUND_ROBIN", "LEAST_REQUEST", "RANDOM", "WEIGHTED_ROUND_ROBIN"}
+	policies := []string{"", "ROUND_ROBIN", "LEAST_REQUEST", "RANDOM", "WEIGHTED_ROUND_ROBIN", "RING_HASH", "MAGLEV"}
 	for _, policy := range policies {
 		cfg := &Config{
 			StaticResources: StaticResources{
@@ -855,5 +855,262 @@ func TestToSafeDump_NoTLS(t *testing.T) {
 	dump := cfg.ToSafeDump()
 	if dump.StaticResources.Listeners[0].FilterChains[0].TLS != nil {
 		t.Error("expected nil TLS for plain listener")
+	}
+}
+
+func TestValidate_CORSMaxAgeNegative(t *testing.T) {
+	cfg := &Config{
+		Admin: AdminConfig{
+			Address: ":15000",
+			CORS: AdminCORSConfig{
+				Enabled: true,
+				MaxAge:  -1,
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "max_age") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected error about negative CORS max_age")
+	}
+}
+
+func TestValidate_CORSMaxAgeZeroValid(t *testing.T) {
+	cfg := &Config{
+		Admin: AdminConfig{
+			Address: ":15000",
+			CORS: AdminCORSConfig{
+				Enabled: true,
+				MaxAge:  0,
+			},
+		},
+	}
+	result := Validate(cfg)
+	for _, e := range result.Errors {
+		if strings.Contains(e, "max_age") {
+			t.Errorf("unexpected error for zero CORS max_age: %s", e)
+		}
+	}
+}
+
+func TestValidate_RouteNoMatchCriteriaWarning(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "catch-all",
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "no match criteria") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected warning about route with no match criteria")
+	}
+}
+
+func TestValidate_RouteWithMatchCriteriaNoWarning(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "api-route",
+							Match: RouteMatchConfig{
+								PathPrefix: "/api",
+							},
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "no match criteria") {
+			t.Errorf("unexpected warning for route with match criteria: %s", w)
+		}
+	}
+}
+
+func TestValidate_NamedFilterChainDuplicate(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			FilterChains: []NamedFilterChainConfig{
+				{Name: "auth", Filters: []FilterConfig{{Name: "jwt", Type: "auth"}}},
+				{Name: "auth", Filters: []FilterConfig{{Name: "apikey", Type: "auth"}}},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "duplicate filter chain name") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected error about duplicate filter chain name")
+	}
+}
+
+func TestValidate_NamedFilterChainMissingName(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			FilterChains: []NamedFilterChainConfig{
+				{Filters: []FilterConfig{{Name: "jwt", Type: "auth"}}},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, e := range result.Errors {
+		if strings.Contains(e, "name is required") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected error about missing filter chain name")
+	}
+}
+
+func TestValidate_NamedFilterChainEmptyWarning(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			FilterChains: []NamedFilterChainConfig{
+				{Name: "empty-chain"},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "has no filters") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected warning about empty filter chain")
+	}
+}
+
+func TestValidate_RouteReferencesUndefinedFilterChain(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "premium-route",
+							Match: RouteMatchConfig{
+								PathPrefix: "/premium",
+							},
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+							FilterChain: "nonexistent-chain",
+						},
+					},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	found := false
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "undefined filter chain") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Error("expected warning about undefined filter chain reference")
+	}
+}
+
+func TestValidate_RouteReferencesDefinedFilterChain(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			FilterChains: []NamedFilterChainConfig{
+				{Name: "premium", Filters: []FilterConfig{{Name: "rate", Type: "rate_limit"}}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "premium-route",
+							Match: RouteMatchConfig{
+								PathPrefix: "/premium",
+							},
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+							FilterChain: "premium",
+						},
+					},
+				},
+			},
+		},
+	}
+	result := Validate(cfg)
+	for _, w := range result.Warnings {
+		if strings.Contains(w, "undefined filter chain") {
+			t.Errorf("unexpected warning for defined filter chain: %s", w)
+		}
 	}
 }

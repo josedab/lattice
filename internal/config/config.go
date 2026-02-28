@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -48,6 +49,8 @@ type ServerConfig struct {
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout"`
 	// ViaPseudonym is the identifier used in the Via header (default: "lattice").
 	ViaPseudonym string `yaml:"via_pseudonym"`
+	// MaxResponseBodySize is the maximum upstream response body size in bytes (default: 100MB, 0 = unlimited).
+	MaxResponseBodySize int64 `yaml:"max_response_body_size"`
 }
 
 // NodeConfig identifies this node.
@@ -70,9 +73,11 @@ type AdminConfig struct {
 
 // AdminAuthConfig configures admin API authentication.
 type AdminAuthConfig struct {
-	Enabled    bool     `yaml:"enabled"`
-	APIKey     string   `yaml:"api_key"`
-	AllowedIPs []string `yaml:"allowed_ips"`
+	Enabled         bool          `yaml:"enabled"`
+	APIKey          string        `yaml:"api_key"`
+	AllowedIPs      []string      `yaml:"allowed_ips"`
+	RateLimitPerIP  int           `yaml:"rate_limit_per_ip"`
+	RateLimitWindow time.Duration `yaml:"rate_limit_window"`
 }
 
 // AdminCORSConfig configures CORS for the admin API.
@@ -89,6 +94,17 @@ type StaticResources struct {
 	Listeners    []ListenerConfig    `yaml:"listeners"`
 	Clusters     []ClusterConfig     `yaml:"clusters"`
 	VirtualHosts []VirtualHostConfig `yaml:"virtual_hosts"`
+	// FilterChains defines named filter chains that routes can reference.
+	// Each chain is identified by name and contains an ordered list of filters.
+	FilterChains []NamedFilterChainConfig `yaml:"filter_chains"`
+}
+
+// NamedFilterChainConfig defines a named filter chain for route-level use.
+type NamedFilterChainConfig struct {
+	// Name identifies this filter chain. Routes reference it via filter_chain field.
+	Name string `yaml:"name"`
+	// Filters is the ordered list of filters in this chain.
+	Filters []FilterConfig `yaml:"filters"`
 }
 
 // VirtualHostConfig configures a virtual host with routes.
@@ -114,13 +130,14 @@ type RouteConfig struct {
 
 // RouteMatchConfig configures route matching criteria.
 type RouteMatchConfig struct {
-	PathPrefix  string            `yaml:"prefix"`
-	PathExact   string            `yaml:"path"`
-	PathRegex   string            `yaml:"regex"`
-	Headers     map[string]string `yaml:"headers"`
-	HeaderRegex map[string]string `yaml:"header_regex"`
-	Methods     []string          `yaml:"methods"`
-	QueryParams map[string]string `yaml:"query_params"`
+	PathPrefix      string            `yaml:"prefix"`
+	PathExact       string            `yaml:"path"`
+	PathRegex       string            `yaml:"regex"`
+	Headers         map[string]string `yaml:"headers"`
+	HeaderRegex     map[string]string `yaml:"header_regex"`
+	Methods         []string          `yaml:"methods"`
+	QueryParams     map[string]string `yaml:"query_params"`
+	QueryParamRegex map[string]string `yaml:"query_param_regex"`
 }
 
 // RouteActionConfig configures the route action.
@@ -140,11 +157,12 @@ type WeightedClusterConfig struct {
 
 // RetryPolicyConfig configures retry behavior.
 type RetryPolicyConfig struct {
-	NumRetries    uint32        `yaml:"num_retries"`
-	RetryOn       []string      `yaml:"retry_on"`
-	PerTryTimeout time.Duration `yaml:"per_try_timeout"`
-	BackoffBase   time.Duration `yaml:"backoff_base"`
-	BackoffMax    time.Duration `yaml:"backoff_max"`
+	NumRetries           uint32        `yaml:"num_retries"`
+	RetryOn              []string      `yaml:"retry_on"`
+	PerTryTimeout        time.Duration `yaml:"per_try_timeout"`
+	BackoffBase          time.Duration `yaml:"backoff_base"`
+	BackoffMax           time.Duration `yaml:"backoff_max"`
+	RetriableStatusCodes []int         `yaml:"retriable_status_codes"`
 }
 
 // DynamicResources contains dynamic configuration sources.
@@ -182,12 +200,23 @@ type FilterChainConfig struct {
 
 // TLSConfig configures TLS.
 type TLSConfig struct {
-	CertFile          string   `yaml:"cert_file"`
-	KeyFile           string   `yaml:"key_file"`
-	CAFile            string   `yaml:"ca_file"`
-	RequireClientCert bool     `yaml:"require_client_cert"`
-	ALPNProtocols     []string `yaml:"alpn_protocols"`
-	MinVersion        string   `yaml:"min_version"`
+	CertFile          string      `yaml:"cert_file"`
+	KeyFile           string      `yaml:"key_file"`
+	CAFile            string      `yaml:"ca_file"`
+	RequireClientCert bool        `yaml:"require_client_cert"`
+	ALPNProtocols     []string    `yaml:"alpn_protocols"`
+	MinVersion        string      `yaml:"min_version"`
+	ACME              *ACMEConfig `yaml:"acme"` // Automatic certificate provisioning
+}
+
+// ACMEConfig configures automatic certificate provisioning via ACME/Let's Encrypt.
+type ACMEConfig struct {
+	Enabled     bool     `yaml:"enabled"`
+	Domains     []string `yaml:"domains"`
+	Email       string   `yaml:"email"`
+	CacheDir    string   `yaml:"cache_dir"`
+	CAEndpoint  string   `yaml:"ca_endpoint"`  // Custom CA directory URL; empty = Let's Encrypt
+	RenewBefore string   `yaml:"renew_before"` // Duration string, e.g., "720h" for 30 days
 }
 
 // FilterConfig configures a filter.
@@ -223,6 +252,7 @@ type HealthCheckConfig struct {
 type HTTPCheckConfig struct {
 	Path             string `yaml:"path"`
 	Host             string `yaml:"host"`
+	Scheme           string `yaml:"scheme"` // "http" or "https"; defaults to "http"
 	ExpectedStatuses []int  `yaml:"expected_statuses"`
 }
 
@@ -256,6 +286,7 @@ type EndpointConfig struct {
 	Address string `yaml:"address"`
 	Port    uint16 `yaml:"port"`
 	Weight  uint32 `yaml:"weight"`
+	Zone    string `yaml:"zone"`
 }
 
 // TracingConfig configures tracing.
@@ -406,6 +437,23 @@ func (c *Config) Validate() error {
 					return fmt.Errorf("virtual_host %s route %d: weighted cluster %q not defined", vh.Name, j, wc.Name)
 				}
 			}
+			// Validate regex patterns compile
+			if route.Match.PathRegex != "" {
+				if _, err := regexp.Compile(route.Match.PathRegex); err != nil {
+					return fmt.Errorf("virtual_host %s route %d: invalid path regex %q: %w", vh.Name, j, route.Match.PathRegex, err)
+				}
+			}
+			for header, pattern := range route.Match.HeaderRegex {
+				if _, err := regexp.Compile(pattern); err != nil {
+					return fmt.Errorf("virtual_host %s route %d: invalid header_regex for %q pattern %q: %w", vh.Name, j, header, pattern, err)
+				}
+			}
+			// Validate retry policy
+			if route.RetryPolicy != nil {
+				if err := validateRetryPolicy(route.RetryPolicy, fmt.Sprintf("virtual_host %s route %d", vh.Name, j)); err != nil {
+					return err
+				}
+			}
 		}
 	}
 
@@ -447,11 +495,14 @@ func validateTLSConfig(tls *TLSConfig, context string) error {
 	if (tls.CertFile != "" && tls.KeyFile == "") || (tls.CertFile == "" && tls.KeyFile != "") {
 		return fmt.Errorf("%s: cert_file and key_file must both be provided or both be empty", context)
 	}
-	// Validate min version
+	// Validate min version (accepts both "1.2" and "TLS1.2" formats)
 	if tls.MinVersion != "" {
-		validVersions := map[string]bool{"1.0": true, "1.1": true, "1.2": true, "1.3": true}
+		validVersions := map[string]bool{
+			"1.0": true, "1.1": true, "1.2": true, "1.3": true,
+			"TLS1.0": true, "TLS1.1": true, "TLS1.2": true, "TLS1.3": true,
+		}
 		if !validVersions[tls.MinVersion] {
-			return fmt.Errorf("%s: invalid min_version %q, must be one of: 1.0, 1.1, 1.2, 1.3", context, tls.MinVersion)
+			return fmt.Errorf("%s: invalid min_version %q, must be one of: 1.0, 1.1, 1.2, 1.3 (or TLS1.0, TLS1.1, TLS1.2, TLS1.3)", context, tls.MinVersion)
 		}
 	}
 	return nil
@@ -516,6 +567,42 @@ func validateTracing(t *TracingConfig) error {
 	return nil
 }
 
+// validRetryConditions defines the set of recognized retry conditions.
+var validRetryConditions = map[string]bool{
+	"5xx":                    true,
+	"gateway-error":          true,
+	"connect-failure":        true,
+	"retriable-4xx":          true,
+	"refused-stream":         true,
+	"retriable-status-codes": true,
+	"reset":                  true,
+}
+
+// validateRetryPolicy validates retry policy configuration.
+func validateRetryPolicy(rp *RetryPolicyConfig, context string) error {
+	if rp.PerTryTimeout < 0 {
+		return fmt.Errorf("%s retry_policy: per_try_timeout must be non-negative", context)
+	}
+	if rp.BackoffBase < 0 {
+		return fmt.Errorf("%s retry_policy: backoff_base must be non-negative", context)
+	}
+	if rp.BackoffMax < 0 {
+		return fmt.Errorf("%s retry_policy: backoff_max must be non-negative", context)
+	}
+	if rp.BackoffBase > 0 && rp.BackoffMax > 0 && rp.BackoffMax < rp.BackoffBase {
+		return fmt.Errorf("%s retry_policy: backoff_max (%v) must be >= backoff_base (%v)", context, rp.BackoffMax, rp.BackoffBase)
+	}
+	for _, condition := range rp.RetryOn {
+		if !validRetryConditions[condition] {
+			return fmt.Errorf("%s retry_policy: unknown retry_on condition %q", context, condition)
+		}
+		if condition == "retriable-status-codes" && len(rp.RetriableStatusCodes) == 0 {
+			return fmt.Errorf("%s retry_policy: retriable-status-codes requires at least one status code in retriable_status_codes", context)
+		}
+	}
+	return nil
+}
+
 // ToListenerConfigs converts to internal types.
 func (c *Config) ToListenerConfigs() []types.ListenerConfig {
 	configs := make([]types.ListenerConfig, 0, len(c.StaticResources.Listeners))
@@ -571,6 +658,12 @@ func (c *Config) ToClusterConfigs() []types.ClusterConfig {
 			cc.LoadBalancer = types.LoadBalancerLeastRequest
 		case "RANDOM":
 			cc.LoadBalancer = types.LoadBalancerRandom
+		case "RING_HASH":
+			cc.LoadBalancer = types.LoadBalancerRingHash
+		case "MAGLEV":
+			cc.LoadBalancer = types.LoadBalancerMaglev
+		case "WEIGHTED_ROUND_ROBIN":
+			cc.LoadBalancer = types.LoadBalancerWeightedRoundRobin
 		}
 
 		// Convert health checks
@@ -586,6 +679,7 @@ func (c *Config) ToClusterConfigs() []types.ClusterConfig {
 				cc.HealthCheck.HTTP = &types.HTTPHealthCheck{
 					Path:           hc.HTTP.Path,
 					Host:           hc.HTTP.Host,
+					Scheme:         hc.HTTP.Scheme,
 					ExpectedStatus: hc.HTTP.ExpectedStatuses,
 				}
 			}
@@ -608,6 +702,7 @@ func (c *Config) ToClusterConfigs() []types.ClusterConfig {
 					Address: ep.Address,
 					Port:    ep.Port,
 					Weight:  ep.Weight,
+					Zone:    ep.Zone,
 				})
 			}
 		}
@@ -635,13 +730,14 @@ func (c *Config) ToRouteConfigs() []*types.VirtualHost {
 				FilterChain:    rc.FilterChain,
 				RequestTimeout: rc.RequestTimeout,
 				Match: &types.RouteMatch{
-					PathPrefix:  rc.Match.PathPrefix,
-					PathExact:   rc.Match.PathExact,
-					PathRegex:   rc.Match.PathRegex,
-					Headers:     rc.Match.Headers,
-					HeaderRegex: rc.Match.HeaderRegex,
-					Methods:     rc.Match.Methods,
-					QueryParams: rc.Match.QueryParams,
+					PathPrefix:      rc.Match.PathPrefix,
+					PathExact:       rc.Match.PathExact,
+					PathRegex:       rc.Match.PathRegex,
+					Headers:         rc.Match.Headers,
+					HeaderRegex:     rc.Match.HeaderRegex,
+					Methods:         rc.Match.Methods,
+					QueryParams:     rc.Match.QueryParams,
+					QueryParamRegex: rc.Match.QueryParamRegex,
 				},
 				Action: &types.RouteAction{
 					Cluster:       rc.Route.Cluster,
@@ -662,9 +758,10 @@ func (c *Config) ToRouteConfigs() []*types.VirtualHost {
 			// Convert retry policy
 			if rc.RetryPolicy != nil {
 				route.RetryPolicy = &types.RetryPolicy{
-					NumRetries:    rc.RetryPolicy.NumRetries,
-					RetryOn:       rc.RetryPolicy.RetryOn,
-					PerTryTimeout: rc.RetryPolicy.PerTryTimeout,
+					NumRetries:           rc.RetryPolicy.NumRetries,
+					RetryOn:              rc.RetryPolicy.RetryOn,
+					PerTryTimeout:        rc.RetryPolicy.PerTryTimeout,
+					RetriableStatusCodes: rc.RetryPolicy.RetriableStatusCodes,
 				}
 				if rc.RetryPolicy.BackoffBase > 0 {
 					route.RetryPolicy.RetryBackoff = &types.BackoffConfig{

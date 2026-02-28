@@ -68,6 +68,9 @@ const (
 	DefaultBufferSize    = 32 * 1024        // 32 KB
 	DefaultMaxBufferSize = 10 * 1024 * 1024 // 10 MB
 
+	// Response body limit defaults
+	DefaultMaxResponseBodySize = 100 * 1024 * 1024 // 100 MB
+
 	// Worker defaults
 	DefaultWorkerPoolSize = 100
 
@@ -244,6 +247,20 @@ func (c *Config) ApplyDefaults() {
 		c.Admin.Address = defaults.Server.AdminAddress
 	}
 
+	// Server defaults
+	if c.Server.ShutdownTimeout == 0 {
+		c.Server.ShutdownTimeout = defaults.Server.ShutdownTimeout
+	}
+	if c.Server.DefaultRequestTimeout == 0 {
+		c.Server.DefaultRequestTimeout = DefaultServerRequestTimeout
+	}
+	if c.Server.ViaPseudonym == "" {
+		c.Server.ViaPseudonym = "lattice"
+	}
+	if c.Server.MaxResponseBodySize == 0 {
+		c.Server.MaxResponseBodySize = DefaultMaxResponseBodySize
+	}
+
 	// Logging defaults
 	if c.Logging.Level == "" {
 		c.Logging.Level = defaults.Logging.Level
@@ -261,6 +278,9 @@ func (c *Config) ApplyDefaults() {
 	for i := range c.StaticResources.Clusters {
 		c.applyClusterDefaults(&c.StaticResources.Clusters[i], defaults)
 	}
+
+	// Apply NextGen defaults for enabled features
+	c.applyNextGenDefaults()
 }
 
 // applyClusterDefaults applies defaults to a cluster configuration.
@@ -284,6 +304,135 @@ func (c *Config) applyClusterDefaults(cluster *ClusterConfig, defaults *Defaults
 		}
 		if hc.HealthyThreshold == 0 {
 			hc.HealthyThreshold = defaults.HealthCheck.HealthyThreshold
+		}
+		if hc.HTTP != nil && len(hc.HTTP.ExpectedStatuses) == 0 {
+			hc.HTTP.ExpectedStatuses = []int{200}
+		}
+	}
+
+	// Endpoint defaults
+	if cluster.LoadAssignment != nil {
+		for i := range cluster.LoadAssignment.Endpoints {
+			ep := &cluster.LoadAssignment.Endpoints[i]
+			if ep.Weight == 0 {
+				ep.Weight = 1
+			}
+		}
+	}
+}
+
+// applyNextGenDefaults applies defaults to enabled NextGen features.
+// Only features with Enabled=true get defaults applied.
+func (c *Config) applyNextGenDefaults() {
+	d := DefaultNextGenConfig()
+
+	// Edge computing defaults
+	if c.NextGen.Edge.Enabled {
+		if c.NextGen.Edge.Cache.Enabled {
+			if c.NextGen.Edge.Cache.DefaultTTL == 0 {
+				c.NextGen.Edge.Cache.DefaultTTL = d.Edge.Cache.DefaultTTL
+			}
+			if c.NextGen.Edge.Cache.MaxSize == 0 {
+				c.NextGen.Edge.Cache.MaxSize = d.Edge.Cache.MaxSize
+			}
+			if c.NextGen.Edge.Cache.MaxEntries == 0 {
+				c.NextGen.Edge.Cache.MaxEntries = d.Edge.Cache.MaxEntries
+			}
+			if c.NextGen.Edge.Cache.StaleWhileRevalidate == 0 {
+				c.NextGen.Edge.Cache.StaleWhileRevalidate = d.Edge.Cache.StaleWhileRevalidate
+			}
+			if c.NextGen.Edge.Cache.StaleIfError == 0 {
+				c.NextGen.Edge.Cache.StaleIfError = d.Edge.Cache.StaleIfError
+			}
+		}
+		if c.NextGen.Edge.GeoRouting.Enabled && c.NextGen.Edge.GeoRouting.DefaultRegion == "" {
+			c.NextGen.Edge.GeoRouting.DefaultRegion = d.Edge.GeoRouting.DefaultRegion
+		}
+		if c.NextGen.Edge.Functions.Enabled {
+			if c.NextGen.Edge.Functions.MaxConcurrency == 0 {
+				c.NextGen.Edge.Functions.MaxConcurrency = d.Edge.Functions.MaxConcurrency
+			}
+			if c.NextGen.Edge.Functions.DefaultTimeout == 0 {
+				c.NextGen.Edge.Functions.DefaultTimeout = d.Edge.Functions.DefaultTimeout
+			}
+			if c.NextGen.Edge.Functions.MaxMemoryMB == 0 {
+				c.NextGen.Edge.Functions.MaxMemoryMB = d.Edge.Functions.MaxMemoryMB
+			}
+			if c.NextGen.Edge.Functions.ColdStartPoolSize == 0 {
+				c.NextGen.Edge.Functions.ColdStartPoolSize = d.Edge.Functions.ColdStartPoolSize
+			}
+		}
+	}
+
+	// gRPC-Web defaults
+	if c.NextGen.GRPCWeb.Enabled {
+		if c.NextGen.GRPCWeb.MaxMessageSize == 0 {
+			c.NextGen.GRPCWeb.MaxMessageSize = d.GRPCWeb.MaxMessageSize
+		}
+		if c.NextGen.GRPCWeb.RequestTimeout == 0 {
+			c.NextGen.GRPCWeb.RequestTimeout = d.GRPCWeb.RequestTimeout
+		}
+	}
+
+	// Protocol detection defaults
+	if c.NextGen.Protocol.Enabled {
+		if c.NextGen.Protocol.ReadTimeout == 0 {
+			c.NextGen.Protocol.ReadTimeout = d.Protocol.ReadTimeout
+		}
+		if c.NextGen.Protocol.MaxPeekBytes == 0 {
+			c.NextGen.Protocol.MaxPeekBytes = d.Protocol.MaxPeekBytes
+		}
+		if c.NextGen.Protocol.DefaultProtocol == "" {
+			c.NextGen.Protocol.DefaultProtocol = d.Protocol.DefaultProtocol
+		}
+	}
+
+	// GitOps defaults
+	if c.NextGen.GitOps.Enabled {
+		if c.NextGen.GitOps.Syncer.SyncInterval == 0 {
+			c.NextGen.GitOps.Syncer.SyncInterval = d.GitOps.Syncer.SyncInterval
+		}
+		if c.NextGen.GitOps.Syncer.MaxRetries == 0 {
+			c.NextGen.GitOps.Syncer.MaxRetries = d.GitOps.Syncer.MaxRetries
+		}
+		if c.NextGen.GitOps.Syncer.RetryBackoff == 0 {
+			c.NextGen.GitOps.Syncer.RetryBackoff = d.GitOps.Syncer.RetryBackoff
+		}
+		if c.NextGen.GitOps.Syncer.MergeStrategy == "" {
+			c.NextGen.GitOps.Syncer.MergeStrategy = d.GitOps.Syncer.MergeStrategy
+		}
+		if c.NextGen.GitOps.DriftDetection.Enabled {
+			if c.NextGen.GitOps.DriftDetection.CheckInterval == 0 {
+				c.NextGen.GitOps.DriftDetection.CheckInterval = d.GitOps.DriftDetection.CheckInterval
+			}
+			if c.NextGen.GitOps.DriftDetection.AlertThreshold == 0 {
+				c.NextGen.GitOps.DriftDetection.AlertThreshold = d.GitOps.DriftDetection.AlertThreshold
+			}
+			if c.NextGen.GitOps.DriftDetection.RemediateTimeout == 0 {
+				c.NextGen.GitOps.DriftDetection.RemediateTimeout = d.GitOps.DriftDetection.RemediateTimeout
+			}
+		}
+		if c.NextGen.GitOps.Webhooks.Enabled && c.NextGen.GitOps.Webhooks.Port == 0 {
+			c.NextGen.GitOps.Webhooks.Port = d.GitOps.Webhooks.Port
+		}
+	}
+
+	// GraphQL defaults
+	if c.NextGen.GraphQL.Enabled {
+		if c.NextGen.GraphQL.MaxQueryDepth == 0 {
+			c.NextGen.GraphQL.MaxQueryDepth = d.GraphQL.MaxQueryDepth
+		}
+		if c.NextGen.GraphQL.MaxQueryComplexity == 0 {
+			c.NextGen.GraphQL.MaxQueryComplexity = d.GraphQL.MaxQueryComplexity
+		}
+		if c.NextGen.GraphQL.CacheTTL == 0 {
+			c.NextGen.GraphQL.CacheTTL = d.GraphQL.CacheTTL
+		}
+		if c.NextGen.GraphQL.BatchWait == 0 {
+			c.NextGen.GraphQL.BatchWait = d.GraphQL.BatchWait
+		}
+		if c.NextGen.GraphQL.BatchMaxSize == 0 {
+			c.NextGen.GraphQL.BatchMaxSize = d.GraphQL.BatchMaxSize
 		}
 	}
 }

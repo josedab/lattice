@@ -24,6 +24,8 @@ var validLBPolicies = map[string]bool{
 	"LEAST_REQUEST":        true,
 	"RANDOM":               true,
 	"WEIGHTED_ROUND_ROBIN": true,
+	"RING_HASH":            true,
+	"MAGLEV":               true,
 }
 
 // Validate performs semantic validation on the configuration.
@@ -58,11 +60,20 @@ func Validate(cfg *Config) *ValidationResult {
 		result.Warnings = append(result.Warnings, "admin address is empty — admin API will not be available")
 	}
 
+	// Validate admin CORS config
+	if cfg.Admin.CORS.Enabled && cfg.Admin.CORS.MaxAge < 0 {
+		result.Errors = append(result.Errors,
+			fmt.Sprintf("admin.cors.max_age must be non-negative, got %d", cfg.Admin.CORS.MaxAge))
+	}
+
 	// Validate route-to-cluster references and weighted cluster weights
 	validateRouteClusterRefs(cfg, result)
 
 	// Validate static virtual host routes
 	validateVirtualHostRoutes(cfg, result)
+
+	// Validate named filter chains
+	validateNamedFilterChains(cfg, result)
 
 	// Validate NextGen config
 	validateNextGen(&cfg.NextGen, result)
@@ -84,6 +95,10 @@ func validateServerConfig(sc *ServerConfig, result *ValidationResult) {
 		result.Errors = append(result.Errors,
 			"server.shutdown_timeout must be non-negative")
 	}
+	if sc.MaxResponseBodySize < 0 {
+		result.Errors = append(result.Errors,
+			"server.max_response_body_size must be non-negative")
+	}
 }
 
 // validateClusters checks cluster name uniqueness, endpoints, LB policy, and port ranges.
@@ -104,7 +119,7 @@ func validateClusters(clusters []ClusterConfig, result *ValidationResult) {
 		// Validate LB policy
 		if !validLBPolicies[c.LBPolicy] {
 			result.Errors = append(result.Errors,
-				fmt.Sprintf("cluster %q has invalid lb_policy %q — must be one of: ROUND_ROBIN, LEAST_REQUEST, RANDOM, WEIGHTED_ROUND_ROBIN", c.Name, c.LBPolicy))
+				fmt.Sprintf("cluster %q has invalid lb_policy %q — must be one of: ROUND_ROBIN, LEAST_REQUEST, RANDOM, WEIGHTED_ROUND_ROBIN, RING_HASH, MAGLEV", c.Name, c.LBPolicy))
 		}
 
 		// Check endpoints
@@ -121,6 +136,22 @@ func validateClusters(clusters []ClusterConfig, result *ValidationResult) {
 					result.Warnings = append(result.Warnings,
 						fmt.Sprintf("cluster %q endpoint[%d] has port 0", c.Name, j))
 				}
+				if ep.Port > 65535 {
+					result.Errors = append(result.Errors,
+						fmt.Sprintf("cluster %q endpoint[%d] has invalid port %d (must be 1-65535)", c.Name, j, ep.Port))
+				}
+			}
+		}
+
+		// Validate circuit breaker limits
+		if c.CircuitBreakers != nil {
+			if c.CircuitBreakers.MaxConnections > 1000000 {
+				result.Warnings = append(result.Warnings,
+					fmt.Sprintf("cluster %q has very high circuit_breakers.max_connections %d", c.Name, c.CircuitBreakers.MaxConnections))
+			}
+			if c.CircuitBreakers.MaxRetries > 10 {
+				result.Warnings = append(result.Warnings,
+					fmt.Sprintf("cluster %q has high circuit_breakers.max_retries %d (recommended max: 10)", c.Name, c.CircuitBreakers.MaxRetries))
 			}
 		}
 	}
@@ -166,6 +197,14 @@ func validateVirtualHostRoutes(cfg *Config, result *ValidationResult) {
 
 	for _, vh := range cfg.StaticResources.VirtualHosts {
 		for j, r := range vh.Routes {
+			// Warn about routes with no match criteria (catch-all)
+			if r.Match.PathPrefix == "" && r.Match.PathExact == "" && r.Match.PathRegex == "" &&
+				len(r.Match.Headers) == 0 && len(r.Match.HeaderRegex) == 0 &&
+				len(r.Match.Methods) == 0 && len(r.Match.QueryParams) == 0 {
+				result.Warnings = append(result.Warnings,
+					fmt.Sprintf("virtual_host %q route[%d] %q: no match criteria — will match all requests", vh.Name, j, r.Name))
+			}
+
 			// Validate weighted cluster weights
 			if len(r.Route.WeightedClusters) > 0 {
 				var totalWeight uint32
@@ -191,6 +230,77 @@ func validateVirtualHostRoutes(cfg *Config, result *ValidationResult) {
 			if r.Route.Cluster != "" && !clusterNames[r.Route.Cluster] {
 				result.Errors = append(result.Errors,
 					fmt.Sprintf("virtual_host %q route[%d]: references unknown cluster %q", vh.Name, j, r.Route.Cluster))
+			}
+
+			// Validate retry policy bounds
+			if r.RetryPolicy != nil {
+				if r.RetryPolicy.NumRetries > 10 {
+					result.Warnings = append(result.Warnings,
+						fmt.Sprintf("virtual_host %q route[%d]: retry num_retries %d is very high (recommended max: 10)", vh.Name, j, r.RetryPolicy.NumRetries))
+				}
+				if r.RetryPolicy.PerTryTimeout < 0 {
+					result.Errors = append(result.Errors,
+						fmt.Sprintf("virtual_host %q route[%d]: retry per_try_timeout must be non-negative", vh.Name, j))
+				}
+				if r.RetryPolicy.BackoffBase < 0 {
+					result.Errors = append(result.Errors,
+						fmt.Sprintf("virtual_host %q route[%d]: retry backoff_base must be non-negative", vh.Name, j))
+				}
+				if r.RetryPolicy.BackoffMax < 0 {
+					result.Errors = append(result.Errors,
+						fmt.Sprintf("virtual_host %q route[%d]: retry backoff_max must be non-negative", vh.Name, j))
+				}
+				if r.RetryPolicy.BackoffBase > 0 && r.RetryPolicy.BackoffMax > 0 &&
+					r.RetryPolicy.BackoffMax < r.RetryPolicy.BackoffBase {
+					result.Errors = append(result.Errors,
+						fmt.Sprintf("virtual_host %q route[%d]: retry backoff_max must be >= backoff_base", vh.Name, j))
+				}
+			}
+		}
+	}
+}
+
+// validateNamedFilterChains validates named filter chain configurations.
+func validateNamedFilterChains(cfg *Config, result *ValidationResult) {
+	chainNames := make(map[string]int) // name -> first occurrence index
+
+	for i, fc := range cfg.StaticResources.FilterChains {
+		if fc.Name == "" {
+			result.Errors = append(result.Errors,
+				fmt.Sprintf("filter_chains[%d]: name is required", i))
+			continue
+		}
+		if firstIdx, exists := chainNames[fc.Name]; exists {
+			result.Errors = append(result.Errors,
+				fmt.Sprintf("duplicate filter chain name %q (filter_chains[%d] and filter_chains[%d])", fc.Name, firstIdx, i))
+		} else {
+			chainNames[fc.Name] = i
+		}
+		if len(fc.Filters) == 0 {
+			result.Warnings = append(result.Warnings,
+				fmt.Sprintf("filter_chains[%d] %q: has no filters", i, fc.Name))
+		}
+	}
+
+	// Verify that route filter_chain references point to defined chains
+	// Also include listener-defined chain names
+	for _, l := range cfg.StaticResources.Listeners {
+		for _, lfc := range l.FilterChains {
+			name := "default"
+			if lfc.Name != "" {
+				name = lfc.Name
+			}
+			chainNames[name] = -1
+		}
+	}
+
+	for _, vh := range cfg.StaticResources.VirtualHosts {
+		for j, r := range vh.Routes {
+			if r.FilterChain != "" && r.FilterChain != "default" {
+				if _, exists := chainNames[r.FilterChain]; !exists {
+					result.Warnings = append(result.Warnings,
+						fmt.Sprintf("virtual_host %q route[%d] %q: references undefined filter chain %q", vh.Name, j, r.Name, r.FilterChain))
+				}
 			}
 		}
 	}

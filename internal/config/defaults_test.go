@@ -569,3 +569,256 @@ func TestDefaultValues_Reasonable(t *testing.T) {
 		}
 	})
 }
+
+func TestApplyDefaults_ServerConfig(t *testing.T) {
+	cfg := &Config{}
+	cfg.ApplyDefaults()
+
+	if cfg.Server.ShutdownTimeout != DefaultShutdownTimeout {
+		t.Errorf("expected ShutdownTimeout %v, got %v", DefaultShutdownTimeout, cfg.Server.ShutdownTimeout)
+	}
+	if cfg.Server.DefaultRequestTimeout != DefaultServerRequestTimeout {
+		t.Errorf("expected DefaultRequestTimeout %v, got %v", DefaultServerRequestTimeout, cfg.Server.DefaultRequestTimeout)
+	}
+	if cfg.Server.ViaPseudonym != "lattice" {
+		t.Errorf("expected ViaPseudonym 'lattice', got %q", cfg.Server.ViaPseudonym)
+	}
+}
+
+func TestApplyDefaults_ServerConfigPreservesExisting(t *testing.T) {
+	cfg := &Config{
+		Server: ServerConfig{
+			ShutdownTimeout:       10 * time.Second,
+			DefaultRequestTimeout: 5 * time.Second,
+			ViaPseudonym:          "custom-proxy",
+		},
+	}
+	cfg.ApplyDefaults()
+
+	if cfg.Server.ShutdownTimeout != 10*time.Second {
+		t.Errorf("expected ShutdownTimeout to be preserved as 10s, got %v", cfg.Server.ShutdownTimeout)
+	}
+	if cfg.Server.DefaultRequestTimeout != 5*time.Second {
+		t.Errorf("expected DefaultRequestTimeout to be preserved as 5s, got %v", cfg.Server.DefaultRequestTimeout)
+	}
+	if cfg.Server.ViaPseudonym != "custom-proxy" {
+		t.Errorf("expected ViaPseudonym to be preserved as 'custom-proxy', got %q", cfg.Server.ViaPseudonym)
+	}
+}
+
+func TestApplyDefaults_EndpointWeight(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{
+					Name: "backend",
+					LoadAssignment: &LoadAssignmentConfig{
+						Endpoints: []EndpointConfig{
+							{Address: "127.0.0.1", Port: 8080, Weight: 0},
+							{Address: "127.0.0.1", Port: 8081, Weight: 5},
+						},
+					},
+				},
+			},
+		},
+	}
+	cfg.ApplyDefaults()
+
+	eps := cfg.StaticResources.Clusters[0].LoadAssignment.Endpoints
+	if eps[0].Weight != 1 {
+		t.Errorf("expected default weight 1 for endpoint with weight 0, got %d", eps[0].Weight)
+	}
+	if eps[1].Weight != 5 {
+		t.Errorf("expected preserved weight 5, got %d", eps[1].Weight)
+	}
+}
+
+func TestApplyDefaults_HTTPHealthCheckStatuses(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{
+					Name: "backend",
+					HealthChecks: []HealthCheckConfig{
+						{
+							HTTP: &HTTPCheckConfig{
+								Path: "/health",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	cfg.ApplyDefaults()
+
+	statuses := cfg.StaticResources.Clusters[0].HealthChecks[0].HTTP.ExpectedStatuses
+	if len(statuses) != 1 || statuses[0] != 200 {
+		t.Errorf("expected default expected_statuses [200], got %v", statuses)
+	}
+}
+
+func TestApplyDefaults_HTTPHealthCheckPreservesStatuses(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{
+					Name: "backend",
+					HealthChecks: []HealthCheckConfig{
+						{
+							HTTP: &HTTPCheckConfig{
+								Path:             "/health",
+								ExpectedStatuses: []int{200, 204},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	cfg.ApplyDefaults()
+
+	statuses := cfg.StaticResources.Clusters[0].HealthChecks[0].HTTP.ExpectedStatuses
+	if len(statuses) != 2 || statuses[0] != 200 || statuses[1] != 204 {
+		t.Errorf("expected preserved expected_statuses [200, 204], got %v", statuses)
+	}
+}
+
+func TestApplyNextGenDefaults_EdgeCache(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			Edge: EdgeConfig{
+				Enabled: true,
+				Cache: EdgeCacheConfig{
+					Enabled: true,
+				},
+			},
+		},
+	}
+	cfg.ApplyDefaults()
+
+	d := DefaultNextGenConfig()
+	if cfg.NextGen.Edge.Cache.DefaultTTL != d.Edge.Cache.DefaultTTL {
+		t.Errorf("expected DefaultTTL %v, got %v", d.Edge.Cache.DefaultTTL, cfg.NextGen.Edge.Cache.DefaultTTL)
+	}
+	if cfg.NextGen.Edge.Cache.MaxSize != d.Edge.Cache.MaxSize {
+		t.Errorf("expected MaxSize %v, got %v", d.Edge.Cache.MaxSize, cfg.NextGen.Edge.Cache.MaxSize)
+	}
+	if cfg.NextGen.Edge.Cache.MaxEntries != d.Edge.Cache.MaxEntries {
+		t.Errorf("expected MaxEntries %v, got %v", d.Edge.Cache.MaxEntries, cfg.NextGen.Edge.Cache.MaxEntries)
+	}
+}
+
+func TestApplyNextGenDefaults_DisabledFeatureNoDefaults(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			Edge: EdgeConfig{
+				Enabled: false,
+				Cache: EdgeCacheConfig{
+					Enabled: true,
+				},
+			},
+		},
+	}
+	cfg.ApplyDefaults()
+
+	// Disabled feature should not get defaults applied
+	if cfg.NextGen.Edge.Cache.DefaultTTL != 0 {
+		t.Errorf("expected no DefaultTTL for disabled edge, got %v", cfg.NextGen.Edge.Cache.DefaultTTL)
+	}
+}
+
+func TestApplyNextGenDefaults_GraphQL(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			GraphQL: GraphQLConfig{
+				Enabled: true,
+				Upstreams: []GraphQLUpstreamConfig{
+					{Name: "test", URL: "http://localhost:4000/graphql"},
+				},
+			},
+		},
+	}
+	cfg.ApplyDefaults()
+
+	d := DefaultNextGenConfig()
+	if cfg.NextGen.GraphQL.MaxQueryDepth != d.GraphQL.MaxQueryDepth {
+		t.Errorf("expected MaxQueryDepth %d, got %d", d.GraphQL.MaxQueryDepth, cfg.NextGen.GraphQL.MaxQueryDepth)
+	}
+	if cfg.NextGen.GraphQL.MaxQueryComplexity != d.GraphQL.MaxQueryComplexity {
+		t.Errorf("expected MaxQueryComplexity %d, got %d", d.GraphQL.MaxQueryComplexity, cfg.NextGen.GraphQL.MaxQueryComplexity)
+	}
+	if cfg.NextGen.GraphQL.CacheTTL != d.GraphQL.CacheTTL {
+		t.Errorf("expected CacheTTL %v, got %v", d.GraphQL.CacheTTL, cfg.NextGen.GraphQL.CacheTTL)
+	}
+}
+
+func TestApplyNextGenDefaults_GitOps(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			GitOps: GitOpsConfigSchema{
+				Enabled: true,
+				Syncer: SyncerConfigSchema{
+					SourcePath: "/tmp/config",
+				},
+			},
+		},
+	}
+	cfg.ApplyDefaults()
+
+	d := DefaultNextGenConfig()
+	if cfg.NextGen.GitOps.Syncer.SyncInterval != d.GitOps.Syncer.SyncInterval {
+		t.Errorf("expected SyncInterval %v, got %v", d.GitOps.Syncer.SyncInterval, cfg.NextGen.GitOps.Syncer.SyncInterval)
+	}
+	if cfg.NextGen.GitOps.Syncer.MergeStrategy != d.GitOps.Syncer.MergeStrategy {
+		t.Errorf("expected MergeStrategy %q, got %q", d.GitOps.Syncer.MergeStrategy, cfg.NextGen.GitOps.Syncer.MergeStrategy)
+	}
+	if cfg.NextGen.GitOps.Syncer.MaxRetries != d.GitOps.Syncer.MaxRetries {
+		t.Errorf("expected MaxRetries %d, got %d", d.GitOps.Syncer.MaxRetries, cfg.NextGen.GitOps.Syncer.MaxRetries)
+	}
+}
+
+func TestApplyNextGenDefaults_Protocol(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			Protocol: ProtocolConfig{
+				Enabled: true,
+			},
+		},
+	}
+	cfg.ApplyDefaults()
+
+	d := DefaultNextGenConfig()
+	if cfg.NextGen.Protocol.ReadTimeout != d.Protocol.ReadTimeout {
+		t.Errorf("expected ReadTimeout %v, got %v", d.Protocol.ReadTimeout, cfg.NextGen.Protocol.ReadTimeout)
+	}
+	if cfg.NextGen.Protocol.MaxPeekBytes != d.Protocol.MaxPeekBytes {
+		t.Errorf("expected MaxPeekBytes %d, got %d", d.Protocol.MaxPeekBytes, cfg.NextGen.Protocol.MaxPeekBytes)
+	}
+	if cfg.NextGen.Protocol.DefaultProtocol != d.Protocol.DefaultProtocol {
+		t.Errorf("expected DefaultProtocol %q, got %q", d.Protocol.DefaultProtocol, cfg.NextGen.Protocol.DefaultProtocol)
+	}
+}
+
+func TestApplyNextGenDefaults_PreservesUserValues(t *testing.T) {
+	cfg := &Config{
+		NextGen: NextGenConfig{
+			GraphQL: GraphQLConfig{
+				Enabled:       true,
+				MaxQueryDepth: 25,
+				CacheTTL:      120 * time.Second,
+				Upstreams: []GraphQLUpstreamConfig{
+					{Name: "test", URL: "http://localhost:4000"},
+				},
+			},
+		},
+	}
+	cfg.ApplyDefaults()
+
+	if cfg.NextGen.GraphQL.MaxQueryDepth != 25 {
+		t.Errorf("expected preserved MaxQueryDepth 25, got %d", cfg.NextGen.GraphQL.MaxQueryDepth)
+	}
+	if cfg.NextGen.GraphQL.CacheTTL != 120*time.Second {
+		t.Errorf("expected preserved CacheTTL 120s, got %v", cfg.NextGen.GraphQL.CacheTTL)
+	}
+}

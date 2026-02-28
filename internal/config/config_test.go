@@ -1728,3 +1728,319 @@ func containsImpl(s, substr string) bool {
 	}
 	return false
 }
+
+func TestValidate_InvalidPathRegex(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "bad-regex",
+							Match: RouteMatchConfig{
+								PathRegex: "[invalid(regex",
+							},
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	err := cfg.Validate()
+	if err == nil {
+		t.Error("expected error for invalid path regex")
+	}
+}
+
+func TestValidate_ValidPathRegex(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "good-regex",
+							Match: RouteMatchConfig{
+								PathRegex: "^/api/v[0-9]+/.*$",
+							},
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	err := cfg.Validate()
+	if err != nil {
+		t.Errorf("unexpected error for valid path regex: %v", err)
+	}
+}
+
+func TestValidate_InvalidHeaderRegex(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "bad-header-regex",
+							Match: RouteMatchConfig{
+								PathPrefix:  "/api",
+								HeaderRegex: map[string]string{"X-Custom": "[bad(pattern"},
+							},
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	err := cfg.Validate()
+	if err == nil {
+		t.Error("expected error for invalid header regex")
+	}
+}
+
+func TestValidate_RetryPolicyInvalidCondition(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "retry-test",
+							Match: RouteMatchConfig{
+								PathPrefix: "/api",
+							},
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+							RetryPolicy: &RetryPolicyConfig{
+								NumRetries: 3,
+								RetryOn:    []string{"5xx", "invalid-condition"},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	err := cfg.Validate()
+	if err == nil {
+		t.Error("expected error for invalid retry_on condition")
+	}
+}
+
+func TestValidate_RetryPolicyValidConditions(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "retry-test",
+							Match: RouteMatchConfig{
+								PathPrefix: "/api",
+							},
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+							RetryPolicy: &RetryPolicyConfig{
+								NumRetries:    3,
+								RetryOn:       []string{"5xx", "gateway-error", "connect-failure"},
+								PerTryTimeout: 5 * time.Second,
+								BackoffBase:   100 * time.Millisecond,
+								BackoffMax:    1 * time.Second,
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	err := cfg.Validate()
+	if err != nil {
+		t.Errorf("unexpected error for valid retry policy: %v", err)
+	}
+}
+
+func TestValidate_RetryPolicyBackoffMaxLessThanBase(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "backend", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+			},
+			VirtualHosts: []VirtualHostConfig{
+				{
+					Name:    "test",
+					Domains: []string{"*"},
+					Routes: []RouteConfig{
+						{
+							Name: "retry-test",
+							Match: RouteMatchConfig{
+								PathPrefix: "/api",
+							},
+							Route: RouteActionConfig{
+								Cluster: "backend",
+							},
+							RetryPolicy: &RetryPolicyConfig{
+								NumRetries:  3,
+								RetryOn:     []string{"5xx"},
+								BackoffBase: 1 * time.Second,
+								BackoffMax:  100 * time.Millisecond,
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+	err := cfg.Validate()
+	if err == nil {
+		t.Error("expected error when backoff_max < backoff_base")
+	}
+}
+
+func TestValidate_TLSMinVersionBothFormats(t *testing.T) {
+	tests := []struct {
+		name    string
+		version string
+		wantErr bool
+	}{
+		{"short 1.2", "1.2", false},
+		{"short 1.3", "1.3", false},
+		{"long TLS1.2", "TLS1.2", false},
+		{"long TLS1.3", "TLS1.3", false},
+		{"invalid", "SSL3.0", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			certFile := filepath.Join(tmpDir, "cert.pem")
+			keyFile := filepath.Join(tmpDir, "key.pem")
+			os.WriteFile(certFile, []byte("cert"), 0o600)
+			os.WriteFile(keyFile, []byte("key"), 0o600)
+
+			cfg := &Config{
+				StaticResources: StaticResources{
+					Listeners: []ListenerConfig{
+						{
+							Name: "tls-test",
+							Port: 8443,
+							FilterChains: []FilterChainConfig{
+								{
+									TLS: &TLSConfig{
+										CertFile:   certFile,
+										KeyFile:    keyFile,
+										MinVersion: tt.version,
+									},
+								},
+							},
+						},
+					},
+				},
+			}
+			err := cfg.Validate()
+			if tt.wantErr && err == nil {
+				t.Errorf("expected error for TLS min_version %q", tt.version)
+			}
+			if !tt.wantErr && err != nil {
+				t.Errorf("unexpected error for TLS min_version %q: %v", tt.version, err)
+			}
+		})
+	}
+}
+
+func TestToClusterConfigs_AllLBPolicies(t *testing.T) {
+	cfg := &Config{
+		StaticResources: StaticResources{
+			Clusters: []ClusterConfig{
+				{Name: "rr", LBPolicy: "ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8080}},
+				}},
+				{Name: "lr", LBPolicy: "LEAST_REQUEST", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8081}},
+				}},
+				{Name: "rnd", LBPolicy: "RANDOM", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8082}},
+				}},
+				{Name: "rh", LBPolicy: "RING_HASH", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8083}},
+				}},
+				{Name: "mg", LBPolicy: "MAGLEV", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8084}},
+				}},
+				{Name: "wrr", LBPolicy: "WEIGHTED_ROUND_ROBIN", LoadAssignment: &LoadAssignmentConfig{
+					Endpoints: []EndpointConfig{{Address: "127.0.0.1", Port: 8085}},
+				}},
+			},
+		},
+	}
+
+	clusters := cfg.ToClusterConfigs()
+	if len(clusters) != 6 {
+		t.Fatalf("expected 6 clusters, got %d", len(clusters))
+	}
+
+	expected := map[string]string{
+		"rr":  "round_robin",
+		"lr":  "least_request",
+		"rnd": "random",
+		"rh":  "ring_hash",
+		"mg":  "maglev",
+		"wrr": "weighted_round_robin",
+	}
+	for _, c := range clusters {
+		want, ok := expected[c.Name]
+		if !ok {
+			continue
+		}
+		if c.LoadBalancer.String() != want {
+			t.Errorf("expected %s for cluster %q, got %s", want, c.Name, c.LoadBalancer.String())
+		}
+	}
+}

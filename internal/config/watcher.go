@@ -16,17 +16,17 @@ type WatcherCallback func(newCfg, oldCfg *Config)
 // Watcher monitors a configuration file for changes and triggers
 // callbacks when the file is modified.
 type Watcher struct {
-	path         string
-	interval     time.Duration
-	callbacks    []WatcherCallback
-	lastHash     [sha256.Size]byte
-	lastConfig   *Config
-	logger       watcherLogger
-	mu           sync.RWMutex
-	reloadCount  int64
-	lastReload   time.Time
-	lastError    error
-	lastErrorAt  time.Time
+	path        string
+	interval    time.Duration
+	callbacks   []WatcherCallback
+	lastHash    [sha256.Size]byte
+	lastConfig  *Config
+	logger      watcherLogger
+	mu          sync.RWMutex
+	reloadCount int64
+	lastReload  time.Time
+	lastError   error
+	lastErrorAt time.Time
 }
 
 type watcherLogger interface {
@@ -174,7 +174,16 @@ func (w *Watcher) check() {
 
 	// Notify callbacks
 	for _, cb := range callbacks {
-		cb(newConfig, oldConfig)
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					w.logger.Error("config watcher callback panicked", map[string]any{
+						"panic": fmt.Sprintf("%v", r),
+					})
+				}
+			}()
+			cb(newConfig, oldConfig)
+		}()
 	}
 }
 
