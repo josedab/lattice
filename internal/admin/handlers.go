@@ -3,12 +3,14 @@ package admin
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"runtime"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/lattice-proxy/lattice/internal/config"
 	"github.com/lattice-proxy/lattice/internal/observability"
 )
 
@@ -463,5 +465,54 @@ func (s *Server) handleFilters(w http.ResponseWriter, r *http.Request) {
 
 	s.writeJSON(w, http.StatusOK, map[string]any{
 		"filter_chains": chains,
+	})
+}
+
+// handleConfigValidate validates a YAML configuration without applying it.
+func (s *Server) handleConfigValidate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		s.writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed,
+			"Only POST method is allowed")
+		return
+	}
+
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20)) // 1MB limit
+	if err != nil {
+		s.writeError(w, http.StatusBadRequest, ErrCodeBadRequest,
+			"Failed to read request body")
+		return
+	}
+	defer r.Body.Close()
+
+	if len(body) == 0 {
+		s.writeError(w, http.StatusBadRequest, ErrCodeBadRequest,
+			"Request body must contain YAML configuration")
+		return
+	}
+
+	cfg, err := config.Parse(body)
+	if err != nil {
+		s.writeJSON(w, http.StatusOK, map[string]any{
+			"valid":  false,
+			"errors": []string{err.Error()},
+		})
+		return
+	}
+
+	result := config.Validate(cfg)
+	errors := make([]string, 0)
+	warnings := make([]string, 0)
+
+	for _, e := range result.Errors {
+		errors = append(errors, e)
+	}
+	for _, w := range result.Warnings {
+		warnings = append(warnings, w)
+	}
+
+	s.writeJSON(w, http.StatusOK, map[string]any{
+		"valid":    result.IsValid(),
+		"errors":   errors,
+		"warnings": warnings,
 	})
 }

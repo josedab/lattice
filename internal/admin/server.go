@@ -54,6 +54,10 @@ type AuthConfig struct {
 	// AllowedIPs is a list of IP addresses or CIDR ranges allowed to access the admin API.
 	// Empty list means all IPs are allowed (when auth is enabled, API key is still required).
 	AllowedIPs []string
+	// RateLimitPerIP is the max auth attempts per IP within the rate limit window (default: 10).
+	RateLimitPerIP int
+	// RateLimitWindow is the sliding window for rate limiting (default: 1m).
+	RateLimitWindow time.Duration
 }
 
 // CORSConfig configures CORS for the admin API.
@@ -88,6 +92,15 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 
 	mux := http.NewServeMux()
 
+	rateLimitPerIP := cfg.Auth.RateLimitPerIP
+	if rateLimitPerIP <= 0 {
+		rateLimitPerIP = 10
+	}
+	rateLimitWindow := cfg.Auth.RateLimitWindow
+	if rateLimitWindow <= 0 {
+		rateLimitWindow = time.Minute
+	}
+
 	s := &Server{
 		config:          cfg,
 		mux:             mux,
@@ -96,7 +109,7 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 		logger:          logger,
 		customHandlers:  make(map[string]http.HandlerFunc),
 		healthChecks:    make(map[string]func() error),
-		authRateLimiter: newIPRateLimiter(10, time.Minute), // 10 auth attempts per minute per IP
+		authRateLimiter: newIPRateLimiter(rateLimitPerIP, rateLimitWindow),
 	}
 
 	s.registerHandlers(mux)
@@ -260,6 +273,7 @@ func (s *Server) registerHandlers(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/runtime", s.authMiddleware(s.handleRuntime))
 	mux.HandleFunc("/v1/logging", s.authMiddleware(s.handleLogging))
 	mux.HandleFunc("/v1/filters", s.authMiddleware(s.handleFilters))
+	mux.HandleFunc("/v1/config/validate", s.authMiddleware(s.handleConfigValidate))
 
 	// Legacy endpoints (deprecated — use /v1/ prefix)
 	mux.HandleFunc("/server_info", s.deprecatedMiddleware("/v1/server_info", s.authMiddleware(s.handleServerInfo)))
