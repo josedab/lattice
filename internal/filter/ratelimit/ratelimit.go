@@ -58,6 +58,10 @@ type Config struct {
 	// Scope defines the rate limit scope.
 	// Options: "global", "per_service", "per_route", "per_client", "per_user", "per_api"
 	Scope string
+
+	// ShadowMode when true, computes rate limits but never enforces them.
+	// Useful for testing rate limit rules before enabling enforcement.
+	ShadowMode bool
 }
 
 // HTTPKeyExtractor extracts the rate limit key from an HTTP request.
@@ -206,6 +210,7 @@ func New(config *Config) *Filter {
 		CleanupInterval:   time.Minute,
 		SyncInterval:      100 * time.Millisecond,
 		Store:             config.Store,
+		ShadowMode:        config.ShadowMode,
 	}
 
 	f := &Filter{
@@ -262,12 +267,18 @@ func NewFromConfig(config map[string]any) (types.Filter, error) {
 		scope = s
 	}
 
+	shadowMode := false
+	if sm, ok := config["shadow_mode"].(bool); ok {
+		shadowMode = sm
+	}
+
 	return New(&Config{
 		RequestsPerSecond: rps,
 		Burst:             burst,
 		TrustedProxies:    trustedProxies,
 		Algorithm:         algorithm,
 		Scope:             scope,
+		ShadowMode:        shadowMode,
 	}), nil
 }
 

@@ -3,8 +3,10 @@ package filter
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 
 	"github.com/lattice-proxy/lattice/internal/filter/accesslog"
 	"github.com/lattice-proxy/lattice/internal/filter/auth"
@@ -12,7 +14,9 @@ import (
 	"github.com/lattice-proxy/lattice/internal/filter/compression"
 	"github.com/lattice-proxy/lattice/internal/filter/cors"
 	"github.com/lattice-proxy/lattice/internal/filter/extauthz"
+	"github.com/lattice-proxy/lattice/internal/filter/faultinjection"
 	"github.com/lattice-proxy/lattice/internal/filter/header"
+	luafilter "github.com/lattice-proxy/lattice/internal/filter/lua"
 	"github.com/lattice-proxy/lattice/internal/filter/oauth2"
 	"github.com/lattice-proxy/lattice/internal/filter/ratelimit"
 	"github.com/lattice-proxy/lattice/internal/filter/retry"
@@ -23,8 +27,9 @@ import (
 
 // Chain executes filters in sequence.
 type Chain struct {
-	filters []types.Filter
-	mu      sync.RWMutex
+	filters    []types.Filter
+	mu         sync.RWMutex
+	panicCount uint64 // atomic: total panics recovered
 }
 
 // NewChain creates a new filter chain.
@@ -94,9 +99,9 @@ func (c *Chain) ProcessRequest(ctx context.Context, reqCtx *types.RequestContext
 	defer c.mu.RUnlock()
 
 	for _, f := range c.filters {
-		status := f.OnRequest(ctx, reqCtx)
-		if status != types.FilterContinue {
-			return status
+		status, panicked := c.safeOnRequest(ctx, reqCtx, f)
+		if panicked || status != types.FilterContinue {
+			return types.FilterStop
 		}
 	}
 	return types.FilterContinue
@@ -109,12 +114,43 @@ func (c *Chain) ProcessResponse(ctx context.Context, reqCtx *types.RequestContex
 
 	// Process in reverse order
 	for i := len(c.filters) - 1; i >= 0; i-- {
-		status := c.filters[i].OnResponse(ctx, reqCtx)
-		if status != types.FilterContinue {
-			return status
+		status, panicked := c.safeOnResponse(ctx, reqCtx, c.filters[i])
+		if panicked || status != types.FilterContinue {
+			return types.FilterStop
 		}
 	}
 	return types.FilterContinue
+}
+
+// safeOnRequest calls f.OnRequest with panic recovery.
+func (c *Chain) safeOnRequest(ctx context.Context, reqCtx *types.RequestContext, f types.Filter) (status types.FilterStatus, panicked bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("filter panicked during OnRequest", "filter", f.Name(), "panic", fmt.Sprintf("%v", r))
+			atomic.AddUint64(&c.panicCount, 1)
+			status = types.FilterStop
+			panicked = true
+		}
+	}()
+	return f.OnRequest(ctx, reqCtx), false
+}
+
+// safeOnResponse calls f.OnResponse with panic recovery.
+func (c *Chain) safeOnResponse(ctx context.Context, reqCtx *types.RequestContext, f types.Filter) (status types.FilterStatus, panicked bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("filter panicked during OnResponse", "filter", f.Name(), "panic", fmt.Sprintf("%v", r))
+			atomic.AddUint64(&c.panicCount, 1)
+			status = types.FilterStop
+			panicked = true
+		}
+	}()
+	return f.OnResponse(ctx, reqCtx), false
+}
+
+// PanicCount returns the total number of panics recovered by this chain.
+func (c *Chain) PanicCount() uint64 {
+	return atomic.LoadUint64(&c.panicCount)
 }
 
 // Manager manages filter chains.
@@ -152,6 +188,8 @@ func (m *Manager) registerBuiltinFactories() {
 	m.factories["compression"] = compression.NewFromConfig
 	m.factories["circuit_breaker"] = circuitbreaker.NewFromConfig
 	m.factories["ext_authz"] = extauthz.NewFromConfig
+	m.factories["fault_injection"] = faultinjection.NewFromConfig
+	m.factories["lua"] = luafilter.NewFromConfig
 	m.factories["access_log"] = accesslog.NewFromConfig
 	m.factories["oauth2"] = oauth2.NewFromConfig
 }
@@ -173,8 +211,7 @@ func (m *Manager) CreateChain(name string, filterConfigs []FilterConfig) (*Chain
 	for _, fc := range filterConfigs {
 		factory, ok := m.factories[fc.Type]
 		if !ok {
-			slog.Warn("skipping unknown filter type", "type", fc.Type, "chain", name)
-			continue
+			return nil, fmt.Errorf("unknown filter type %q in chain %q", fc.Type, name)
 		}
 
 		filter, err := factory(fc.Config)

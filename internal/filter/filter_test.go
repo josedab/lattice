@@ -29,7 +29,7 @@ func TestManager_RegisterFactory(t *testing.T) {
 	}
 }
 
-// TestManager_CreateChain_UnknownType tests that unknown filter types are skipped.
+// TestManager_CreateChain_UnknownType tests that unknown filter types return an error.
 func TestManager_CreateChain_UnknownType(t *testing.T) {
 	manager := NewManager()
 
@@ -37,12 +37,12 @@ func TestManager_CreateChain_UnknownType(t *testing.T) {
 		{Type: "nonexistent", Config: nil},
 	}
 
-	// Unknown filter types are silently skipped (not an error)
+	// Unknown filter types now return an error for explicit misconfiguration detection
 	chain, err := manager.CreateChain("test", configs)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil {
+		t.Fatal("expected error for unknown filter type")
 	}
-	if chain == nil {
-		t.Fatal("expected chain to be created")
+	if chain != nil {
+		t.Fatal("expected nil chain on error")
 	}
 }
