@@ -18,6 +18,7 @@ type testCallbacks struct {
 	routes    []*xds.RouteResource
 	clusters  []*xds.ClusterResource
 	endpoints []*xds.EndpointResource
+	secrets   []*xds.SecretResource
 	errors    []error
 }
 
@@ -25,6 +26,7 @@ func (tc *testCallbacks) OnListenerUpdate(l []*xds.ListenerResource) { tc.listen
 func (tc *testCallbacks) OnRouteUpdate(r []*xds.RouteResource)       { tc.routes = r }
 func (tc *testCallbacks) OnClusterUpdate(c []*xds.ClusterResource)   { tc.clusters = c }
 func (tc *testCallbacks) OnEndpointUpdate(e []*xds.EndpointResource) { tc.endpoints = e }
+func (tc *testCallbacks) OnSecretUpdate(s []*xds.SecretResource)     { tc.secrets = s }
 func (tc *testCallbacks) OnError(err error)                          { tc.errors = append(tc.errors, err) }
 
 // TestXDS_ClientCreation verifies that an xDS client can be created with valid config.

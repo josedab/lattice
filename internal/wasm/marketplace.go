@@ -16,23 +16,34 @@ import (
 type PluginLanguage string
 
 const (
-	LangRust           PluginLanguage = "rust"
-	LangGo             PluginLanguage = "go"
+	// LangRust indicates a plugin written in Rust.
+	LangRust PluginLanguage = "rust"
+	// LangGo indicates a plugin written in Go (TinyGo).
+	LangGo PluginLanguage = "go"
+	// LangAssemblyScript indicates a plugin written in AssemblyScript.
 	LangAssemblyScript PluginLanguage = "assemblyscript"
-	LangCpp            PluginLanguage = "cpp"
-	LangUnknown        PluginLanguage = "unknown"
+	// LangCpp indicates a plugin written in C++.
+	LangCpp PluginLanguage = "cpp"
+	// LangUnknown indicates a plugin with an unrecognized source language.
+	LangUnknown PluginLanguage = "unknown"
 )
 
 // PluginCategory represents the category of a Wasm plugin.
 type PluginCategory string
 
 const (
-	CategoryAuth          PluginCategory = "auth"
-	CategoryRateLimit     PluginCategory = "rate_limit"
-	CategoryTransform     PluginCategory = "transform"
+	// CategoryAuth represents authentication and authorization plugins.
+	CategoryAuth PluginCategory = "auth"
+	// CategoryRateLimit represents rate limiting plugins.
+	CategoryRateLimit PluginCategory = "rate_limit"
+	// CategoryTransform represents request/response transformation plugins.
+	CategoryTransform PluginCategory = "transform"
+	// CategoryObservability represents logging, tracing, and metrics plugins.
 	CategoryObservability PluginCategory = "observability"
-	CategorySecurity      PluginCategory = "security"
-	CategoryCustom        PluginCategory = "custom"
+	// CategorySecurity represents security-related plugins.
+	CategorySecurity PluginCategory = "security"
+	// CategoryCustom represents user-defined custom plugins.
+	CategoryCustom PluginCategory = "custom"
 )
 
 // RegistryEntry represents a plugin in the marketplace registry.

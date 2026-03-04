@@ -61,6 +61,7 @@ type Config struct {
 	InitialRoutes    []string
 	InitialClusters  []string
 	InitialEndpoints []string
+	InitialSecrets   []string
 
 	// Delta/Incremental xDS settings
 	DeltaEnabled bool // Enable incremental xDS (Delta Discovery Service)
@@ -72,6 +73,7 @@ type Callbacks interface {
 	OnRouteUpdate(routes []*RouteResource)
 	OnClusterUpdate(clusters []*ClusterResource)
 	OnEndpointUpdate(endpoints []*EndpointResource)
+	OnSecretUpdate(secrets []*SecretResource)
 	OnError(err error)
 }
 
@@ -210,12 +212,21 @@ type EndpointResource struct {
 	LoadBalancingWeight uint32
 }
 
+// SecretResource represents a parsed SDS (Secret Discovery Service) resource.
+type SecretResource struct {
+	Name             string
+	CertificateChain string // PEM-encoded certificate chain
+	PrivateKey       string // PEM-encoded private key
+	TrustedCA        string // PEM-encoded trusted CA (for validation context)
+}
+
 // ResourceCache stores xDS resources.
 type ResourceCache struct {
 	listeners map[string]*ListenerResource
 	routes    map[string]*RouteResource
 	clusters  map[string]*ClusterResource
 	endpoints map[string]*LoadAssignmentResource
+	secrets   map[string]*SecretResource
 	versions  map[string]string // typeURL -> version
 	nonces    map[string]string // typeURL -> nonce (for incremental xDS)
 	mu        sync.RWMutex
@@ -362,6 +373,7 @@ func NewResourceCache() *ResourceCache {
 		routes:    make(map[string]*RouteResource),
 		clusters:  make(map[string]*ClusterResource),
 		endpoints: make(map[string]*LoadAssignmentResource),
+		secrets:   make(map[string]*SecretResource),
 		versions:  make(map[string]string),
 		nonces:    make(map[string]string),
 	}
@@ -492,6 +504,9 @@ func (c *Client) streamADS(ctx context.Context) error {
 	if err := c.subscribe(EndpointType, c.config.InitialEndpoints); err != nil {
 		return err
 	}
+	if err := c.subscribe(SecretType, c.config.InitialSecrets); err != nil {
+		return err
+	}
 
 	// Process responses
 	for {
@@ -556,6 +571,41 @@ func (c *Client) GetEndpoints() []*LoadAssignmentResource {
 		result = append(result, e)
 	}
 	return result
+}
+
+// GetSecrets returns all cached SDS secrets.
+func (c *Client) GetSecrets() []*SecretResource {
+	c.resources.mu.RLock()
+	defer c.resources.mu.RUnlock()
+
+	result := make([]*SecretResource, 0, len(c.resources.secrets))
+	for _, s := range c.resources.secrets {
+		result = append(result, s)
+	}
+	return result
+}
+
+// GetSecret returns a specific cached secret by name.
+func (c *Client) GetSecret(name string) *SecretResource {
+	c.resources.mu.RLock()
+	defer c.resources.mu.RUnlock()
+	return c.resources.secrets[name]
+}
+
+// UpdateSecret updates a secret in the cache and notifies callbacks.
+func (c *Client) UpdateSecret(secret *SecretResource) {
+	c.resources.mu.Lock()
+	c.resources.secrets[secret.Name] = secret
+	c.resources.mu.Unlock()
+
+	if c.callbacks != nil {
+		c.callbacks.OnSecretUpdate([]*SecretResource{secret})
+	}
+}
+
+// SubscribeSecret subscribes to a secret resource by name.
+func (c *Client) SubscribeSecret(name string) {
+	c.subscriptions.Subscribe(SecretType, name)
 }
 
 // ToTypes converts xDS resources to internal types.

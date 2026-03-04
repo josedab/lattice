@@ -462,6 +462,7 @@ type testCallbacks struct {
 	routes    []*RouteResource
 	clusters  []*ClusterResource
 	endpoints []*EndpointResource
+	secrets   []*SecretResource
 	errors    []error
 }
 
@@ -479,6 +480,10 @@ func (c *testCallbacks) OnClusterUpdate(clusters []*ClusterResource) {
 
 func (c *testCallbacks) OnEndpointUpdate(endpoints []*EndpointResource) {
 	c.endpoints = endpoints
+}
+
+func (c *testCallbacks) OnSecretUpdate(secrets []*SecretResource) {
+	c.secrets = secrets
 }
 
 func (c *testCallbacks) OnError(err error) {
@@ -706,5 +711,104 @@ func TestClient_NoncesAndVersions(t *testing.T) {
 	client.SetVersion(ClusterType, "v1")
 	if v := client.GetVersion(ClusterType); v != "v1" {
 		t.Errorf("expected version v1, got %s", v)
+	}
+}
+
+func TestClient_SDS_SecretResource(t *testing.T) {
+	callbacks := &testCallbacks{}
+	client, err := NewClient(&Config{
+		ControlPlaneAddr: "localhost:15010",
+		NodeID:           "test-node",
+		InitialSecrets:   []string{"server-cert", "client-cert"},
+	}, callbacks)
+	if err != nil {
+		t.Fatalf("NewClient failed: %v", err)
+	}
+
+	// Initially no secrets
+	secrets := client.GetSecrets()
+	if len(secrets) != 0 {
+		t.Errorf("expected 0 secrets, got %d", len(secrets))
+	}
+
+	// Add a secret
+	client.UpdateSecret(&SecretResource{
+		Name:             "server-cert",
+		CertificateChain: "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----",
+		PrivateKey:       "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----",
+	})
+
+	// Should be cached
+	secrets = client.GetSecrets()
+	if len(secrets) != 1 {
+		t.Fatalf("expected 1 secret, got %d", len(secrets))
+	}
+	if secrets[0].Name != "server-cert" {
+		t.Errorf("expected server-cert, got %s", secrets[0].Name)
+	}
+
+	// GetSecret by name
+	s := client.GetSecret("server-cert")
+	if s == nil {
+		t.Fatal("expected non-nil secret")
+	}
+	if s.CertificateChain == "" {
+		t.Error("expected certificate chain")
+	}
+
+	// Non-existent secret
+	if client.GetSecret("nonexistent") != nil {
+		t.Error("expected nil for nonexistent secret")
+	}
+
+	// Callback should have been called
+	if len(callbacks.secrets) != 1 {
+		t.Errorf("expected 1 callback secret, got %d", len(callbacks.secrets))
+	}
+}
+
+func TestClient_SDS_SubscribeSecret(t *testing.T) {
+	client := createTestClient(t)
+
+	client.SubscribeSecret("dynamic-cert")
+
+	if !client.subscriptions.IsSubscribed(SecretType, "dynamic-cert") {
+		t.Error("expected dynamic-cert to be subscribed")
+	}
+}
+
+func TestClient_SDS_UpdateMultipleSecrets(t *testing.T) {
+	callbacks := &testCallbacks{}
+	client, _ := NewClient(&Config{
+		ControlPlaneAddr: "localhost:15010",
+		NodeID:           "test-node",
+	}, callbacks)
+
+	// Add multiple secrets
+	client.UpdateSecret(&SecretResource{
+		Name:             "cert-a",
+		CertificateChain: "chain-a",
+		PrivateKey:       "key-a",
+	})
+	client.UpdateSecret(&SecretResource{
+		Name:      "trusted-ca",
+		TrustedCA: "-----BEGIN CERTIFICATE-----\nca\n-----END CERTIFICATE-----",
+	})
+
+	secrets := client.GetSecrets()
+	if len(secrets) != 2 {
+		t.Errorf("expected 2 secrets, got %d", len(secrets))
+	}
+
+	// Verify CA-only secret
+	ca := client.GetSecret("trusted-ca")
+	if ca == nil {
+		t.Fatal("expected trusted-ca secret")
+	}
+	if ca.TrustedCA == "" {
+		t.Error("expected trusted CA content")
+	}
+	if ca.CertificateChain != "" {
+		t.Error("expected no cert chain for CA-only secret")
 	}
 }

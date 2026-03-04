@@ -1299,3 +1299,71 @@ func TestMax(t *testing.T) {
 		}
 	}
 }
+
+func TestLimiter_ShadowMode(t *testing.T) {
+	cfg := DefaultLimiterConfig()
+	cfg.RequestsPerSecond = 1
+	cfg.BurstSize = 1
+	cfg.ShadowMode = true
+
+	l := NewLimiter(cfg)
+	ctx := context.Background()
+	l.Start(ctx)
+	defer l.Stop()
+
+	req := &Request{ClientIP: "10.0.0.1"}
+
+	// First request consumes the token
+	resp := l.Allow(ctx, req)
+	if !resp.Allowed {
+		t.Error("first request should be allowed")
+	}
+
+	// Subsequent requests would normally be denied, but shadow mode allows them
+	for i := 0; i < 5; i++ {
+		resp = l.Allow(ctx, req)
+		if !resp.Allowed {
+			t.Errorf("request %d should be allowed in shadow mode", i+2)
+		}
+	}
+
+	// Shadow denied counter should have recorded the would-be denials
+	stats := l.GetStats()
+	if stats.ShadowDenied.Load() == 0 {
+		t.Error("expected shadow denied count > 0")
+	}
+	if stats.DeniedRequests.Load() != 0 {
+		t.Error("expected no actual denials in shadow mode")
+	}
+}
+
+func TestLimiter_ShadowModeOff(t *testing.T) {
+	cfg := DefaultLimiterConfig()
+	cfg.RequestsPerSecond = 1
+	cfg.BurstSize = 1
+	cfg.ShadowMode = false
+
+	l := NewLimiter(cfg)
+	ctx := context.Background()
+	l.Start(ctx)
+	defer l.Stop()
+
+	req := &Request{ClientIP: "10.0.0.2"}
+
+	// Exhaust the token
+	l.Allow(ctx, req)
+
+	// Next request should be denied (not shadow mode)
+	resp := l.Allow(ctx, req)
+	if resp.Allowed {
+		t.Error("expected denial when shadow mode is off")
+	}
+
+	stats := l.GetStats()
+	if stats.DeniedRequests.Load() == 0 {
+		t.Error("expected actual denials when shadow mode is off")
+	}
+	if stats.ShadowDenied.Load() != 0 {
+		t.Error("expected no shadow denials when shadow mode is off")
+	}
+}

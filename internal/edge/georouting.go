@@ -456,9 +456,13 @@ type GeoFence struct {
 type GeoFenceType string
 
 const (
-	GeoFenceTypePolygon   GeoFenceType = "polygon"
-	GeoFenceTypeCircle    GeoFenceType = "circle"
-	GeoFenceTypeCountry   GeoFenceType = "country"
+	// GeoFenceTypePolygon defines a geo fence bounded by a polygon of coordinates.
+	GeoFenceTypePolygon GeoFenceType = "polygon"
+	// GeoFenceTypeCircle defines a geo fence bounded by a center point and radius.
+	GeoFenceTypeCircle GeoFenceType = "circle"
+	// GeoFenceTypeCountry defines a geo fence bounded by country codes.
+	GeoFenceTypeCountry GeoFenceType = "country"
+	// GeoFenceTypeContinent defines a geo fence bounded by continent.
 	GeoFenceTypeContinent GeoFenceType = "continent"
 )
 
@@ -466,10 +470,14 @@ const (
 type GeoFenceAction string
 
 const (
-	GeoFenceActionAllow    GeoFenceAction = "allow"
-	GeoFenceActionDeny     GeoFenceAction = "deny"
+	// GeoFenceActionAllow allows requests matching the geo fence.
+	GeoFenceActionAllow GeoFenceAction = "allow"
+	// GeoFenceActionDeny denies requests matching the geo fence.
+	GeoFenceActionDeny GeoFenceAction = "deny"
+	// GeoFenceActionRedirect redirects requests matching the geo fence.
 	GeoFenceActionRedirect GeoFenceAction = "redirect"
-	GeoFenceActionRoute    GeoFenceAction = "route"
+	// GeoFenceActionRoute routes requests matching the geo fence to a specific region.
+	GeoFenceActionRoute GeoFenceAction = "route"
 )
 
 // GeoCoordinate represents a geographic coordinate.

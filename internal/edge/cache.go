@@ -555,11 +555,16 @@ func (c *Cache) GetStats() map[string]interface{} {
 type CacheStatus string
 
 const (
-	CacheStatusHit     CacheStatus = "hit"
-	CacheStatusMiss    CacheStatus = "miss"
-	CacheStatusStale   CacheStatus = "stale"
+	// CacheStatusHit indicates the response was served from a valid cache entry.
+	CacheStatusHit CacheStatus = "hit"
+	// CacheStatusMiss indicates no cache entry was found for the request.
+	CacheStatusMiss CacheStatus = "miss"
+	// CacheStatusStale indicates the cache entry is expired but within the stale-while-revalidate window.
+	CacheStatusStale CacheStatus = "stale"
+	// CacheStatusExpired indicates the cache entry has fully expired.
 	CacheStatusExpired CacheStatus = "expired"
-	CacheStatusBypass  CacheStatus = "bypass"
+	// CacheStatusBypass indicates the cache was intentionally bypassed.
+	CacheStatusBypass CacheStatus = "bypass"
 )
 
 // MemoryCacheStore implements in-memory cache storage.

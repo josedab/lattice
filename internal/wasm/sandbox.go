@@ -60,14 +60,22 @@ func DefaultSandboxConfig() *SandboxConfig {
 type PluginCapability string
 
 const (
-	CapabilityReadHeaders   PluginCapability = "read_headers"
-	CapabilityWriteHeaders  PluginCapability = "write_headers"
-	CapabilityReadBody      PluginCapability = "read_body"
-	CapabilityWriteBody     PluginCapability = "write_body"
+	// CapabilityReadHeaders allows the plugin to read request and response headers.
+	CapabilityReadHeaders PluginCapability = "read_headers"
+	// CapabilityWriteHeaders allows the plugin to modify request and response headers.
+	CapabilityWriteHeaders PluginCapability = "write_headers"
+	// CapabilityReadBody allows the plugin to read request and response bodies.
+	CapabilityReadBody PluginCapability = "read_body"
+	// CapabilityWriteBody allows the plugin to modify request and response bodies.
+	CapabilityWriteBody PluginCapability = "write_body"
+	// CapabilityNetworkAccess allows the plugin to make outbound network calls.
 	CapabilityNetworkAccess PluginCapability = "network_access"
-	CapabilitySharedState   PluginCapability = "shared_state"
-	CapabilityMetrics       PluginCapability = "metrics"
-	CapabilityLogging       PluginCapability = "logging"
+	// CapabilitySharedState allows the plugin to use cross-request shared state.
+	CapabilitySharedState PluginCapability = "shared_state"
+	// CapabilityMetrics allows the plugin to emit custom metrics.
+	CapabilityMetrics PluginCapability = "metrics"
+	// CapabilityLogging allows the plugin to write log entries.
+	CapabilityLogging PluginCapability = "logging"
 )
 
 // PluginManifest describes a plugin's requirements and capabilities.

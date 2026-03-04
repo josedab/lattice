@@ -59,21 +59,30 @@ type EdgeFunction struct {
 type FunctionRuntimeType string
 
 const (
+	// RuntimeJavaScript represents the JavaScript function runtime.
 	RuntimeJavaScript FunctionRuntimeType = "javascript"
-	RuntimeWasm       FunctionRuntimeType = "wasm"
-	RuntimeLua        FunctionRuntimeType = "lua"
-	RuntimeNative     FunctionRuntimeType = "native"
+	// RuntimeWasm represents the WebAssembly function runtime.
+	RuntimeWasm FunctionRuntimeType = "wasm"
+	// RuntimeLua represents the Lua function runtime.
+	RuntimeLua FunctionRuntimeType = "lua"
+	// RuntimeNative represents a native Go function runtime.
+	RuntimeNative FunctionRuntimeType = "native"
 )
 
 // FunctionState represents function lifecycle state.
 type FunctionState string
 
 const (
-	StatePending   FunctionState = "pending"
+	// StatePending indicates the function is awaiting deployment.
+	StatePending FunctionState = "pending"
+	// StateDeploying indicates the function is being deployed.
 	StateDeploying FunctionState = "deploying"
-	StateActive    FunctionState = "active"
-	StatePaused    FunctionState = "paused"
-	StateFailed    FunctionState = "failed"
+	// StateActive indicates the function is deployed and accepting invocations.
+	StateActive FunctionState = "active"
+	// StatePaused indicates the function is paused and not accepting invocations.
+	StatePaused FunctionState = "paused"
+	// StateFailed indicates the function failed to deploy or encountered a fatal error.
+	StateFailed FunctionState = "failed"
 )
 
 // FunctionTrigger defines what triggers a function.
@@ -90,10 +99,14 @@ type FunctionTrigger struct {
 type TriggerType string
 
 const (
-	TriggerHTTP     TriggerType = "http"
+	// TriggerHTTP triggers the function on incoming HTTP requests.
+	TriggerHTTP TriggerType = "http"
+	// TriggerSchedule triggers the function on a cron schedule.
 	TriggerSchedule TriggerType = "schedule"
-	TriggerEvent    TriggerType = "event"
-	TriggerChain    TriggerType = "chain"
+	// TriggerEvent triggers the function in response to an event.
+	TriggerEvent TriggerType = "event"
+	// TriggerChain triggers the function as part of a function chain.
+	TriggerChain TriggerType = "chain"
 )
 
 // FunctionConfig contains function-specific configuration.
@@ -123,11 +136,16 @@ type FunctionInstance struct {
 type InstanceState string
 
 const (
-	InstanceCold    InstanceState = "cold"
+	// InstanceCold indicates the instance has not been warmed up yet.
+	InstanceCold InstanceState = "cold"
+	// InstanceWarming indicates the instance is currently warming up.
 	InstanceWarming InstanceState = "warming"
-	InstanceWarm    InstanceState = "warm"
-	InstanceBusy    InstanceState = "busy"
-	InstanceDying   InstanceState = "dying"
+	// InstanceWarm indicates the instance is ready to execute requests.
+	InstanceWarm InstanceState = "warm"
+	// InstanceBusy indicates the instance is currently executing a request.
+	InstanceBusy InstanceState = "busy"
+	// InstanceDying indicates the instance is being shut down.
+	InstanceDying InstanceState = "dying"
 )
 
 // FunctionExecutor executes function code.
@@ -743,8 +761,11 @@ type RetryPolicy struct {
 type ChainErrorBehavior string
 
 const (
-	ErrorStop     ChainErrorBehavior = "stop"
+	// ErrorStop stops the chain immediately on error.
+	ErrorStop ChainErrorBehavior = "stop"
+	// ErrorContinue skips the failed step and continues the chain.
 	ErrorContinue ChainErrorBehavior = "continue"
+	// ErrorFallback returns the last successful response on error.
 	ErrorFallback ChainErrorBehavior = "fallback"
 )
 
@@ -1343,6 +1364,7 @@ type NativeExecutor struct {
 	handler func(context.Context, *FunctionRequest) (*FunctionResponse, error)
 }
 
+// NewNativeExecutor creates a new native Go function executor.
 func NewNativeExecutor(fn *EdgeFunction) FunctionExecutor {
 	return &NativeExecutor{fn: fn}
 }
@@ -1352,6 +1374,7 @@ func (e *NativeExecutor) SetHandler(h func(context.Context, *FunctionRequest) (*
 	e.handler = h
 }
 
+// Execute runs the native Go function handler with the given request.
 func (e *NativeExecutor) Execute(ctx context.Context, req *FunctionRequest) (*FunctionResponse, error) {
 	if e.handler != nil {
 		return e.handler(ctx, req)
@@ -1363,10 +1386,17 @@ func (e *NativeExecutor) Execute(ctx context.Context, req *FunctionRequest) (*Fu
 	}, nil
 }
 
-func (e *NativeExecutor) Warmup(ctx context.Context) error   { return nil }
+// Warmup prepares the native executor (no-op for native functions).
+func (e *NativeExecutor) Warmup(ctx context.Context) error { return nil }
+
+// Shutdown releases native executor resources (no-op for native functions).
 func (e *NativeExecutor) Shutdown(ctx context.Context) error { return nil }
-func (e *NativeExecutor) MemoryUsage() int64                 { return 0 }
-func (e *NativeExecutor) CPUUsage() float64                  { return 0 }
+
+// MemoryUsage returns estimated memory usage in bytes for the native executor.
+func (e *NativeExecutor) MemoryUsage() int64 { return 0 }
+
+// CPUUsage returns estimated CPU usage (0-100) for the native executor.
+func (e *NativeExecutor) CPUUsage() float64 { return 0 }
 
 // RequestTransformer provides request/response transformation.
 type RequestTransformer struct {
@@ -1399,11 +1429,16 @@ type TransformAction struct {
 type TransformActionType string
 
 const (
-	ActionSetHeader    TransformActionType = "set_header"
+	// ActionSetHeader sets or overwrites a request or response header.
+	ActionSetHeader TransformActionType = "set_header"
+	// ActionRemoveHeader removes a request or response header.
 	ActionRemoveHeader TransformActionType = "remove_header"
-	ActionRewritePath  TransformActionType = "rewrite_path"
-	ActionSetBody      TransformActionType = "set_body"
-	ActionAddQuery     TransformActionType = "add_query"
+	// ActionRewritePath rewrites the request URL path.
+	ActionRewritePath TransformActionType = "rewrite_path"
+	// ActionSetBody replaces the request or response body.
+	ActionSetBody TransformActionType = "set_body"
+	// ActionAddQuery adds a query parameter to the request URL.
+	ActionAddQuery TransformActionType = "add_query"
 )
 
 // NewRequestTransformer creates a new request transformer.

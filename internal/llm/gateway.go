@@ -574,7 +574,7 @@ func isLLMRequest(req *http.Request) bool {
 		req.Header.Get("X-LLM-Gateway") == "true"
 }
 
-// Error types
+// RateLimitError indicates that a request was rejected due to exceeding rate limits.
 type RateLimitError struct {
 	Provider Provider
 	Model    string
@@ -584,6 +584,7 @@ func (e *RateLimitError) Error() string {
 	return fmt.Sprintf("rate limit exceeded for %s/%s", e.Provider, e.Model)
 }
 
+// BudgetExceededError indicates that a request was rejected because the estimated cost would exceed the configured budget.
 type BudgetExceededError struct {
 	Budget    float64
 	Current   float64
@@ -649,6 +650,7 @@ func (m *LLMMetrics) getOrCreateCounter(counters map[string]*atomic.Int64, key s
 	return counter
 }
 
+// RecordRequest records a completed LLM request with its provider, model, latency, and token count.
 func (m *LLMMetrics) RecordRequest(provider Provider, model string, latency time.Duration, tokens int) {
 	key := fmt.Sprintf("%s/%s", provider, model)
 	m.getOrCreateCounter(m.requests, key).Add(1)
@@ -656,22 +658,27 @@ func (m *LLMMetrics) RecordRequest(provider Provider, model string, latency time
 	m.totalLatency.Add(latency.Milliseconds())
 }
 
+// RecordCacheHit increments the cache hit counter for semantic cache lookups.
 func (m *LLMMetrics) RecordCacheHit(provider Provider, model string) {
 	m.cacheHits.Add(1)
 }
 
+// RecordCacheMiss increments the cache miss counter for semantic cache lookups.
 func (m *LLMMetrics) RecordCacheMiss(provider Provider, model string) {
 	m.cacheMisses.Add(1)
 }
 
+// RecordRateLimited increments the counter for requests rejected by rate limiting.
 func (m *LLMMetrics) RecordRateLimited(provider Provider, model string) {
 	m.rateLimited.Add(1)
 }
 
+// RecordError increments the error counter for failed LLM requests.
 func (m *LLMMetrics) RecordError(provider Provider, model string, err error) {
 	m.errors.Add(1)
 }
 
+// RecordFallback increments the counter for requests that fell back to an alternate provider.
 func (m *LLMMetrics) RecordFallback(from, to Provider) {
 	m.fallbacks.Add(1)
 }
@@ -690,6 +697,7 @@ type LLMMetricsSnapshot struct {
 	ByModel       map[string]int64 `json:"by_model"`
 }
 
+// Snapshot returns a point-in-time copy of all LLM metrics.
 func (m *LLMMetrics) Snapshot() *LLMMetricsSnapshot {
 	m.mu.RLock()
 	defer m.mu.RUnlock()

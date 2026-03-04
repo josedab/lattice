@@ -81,6 +81,7 @@ type Metrics struct {
 	// Filter metrics
 	FilterDuration   *prometheus.HistogramVec
 	FilterExecutions *prometheus.CounterVec
+	FilterPanics     *prometheus.CounterVec
 
 	// xDS metrics
 	XDSUpdatesTotal   *prometheus.CounterVec
@@ -90,6 +91,10 @@ type Metrics struct {
 	// Internal metrics
 	ConfigReloads        *prometheus.CounterVec
 	ConfigReloadDuration *prometheus.HistogramVec
+
+	// Listener metrics
+	ListenerAcceptErrors  *prometheus.CounterVec
+	ListenerAcceptedTotal *prometheus.CounterVec
 
 	registry *prometheus.Registry
 }
@@ -502,6 +507,15 @@ func NewMetrics(namespace string) *Metrics {
 		[]string{"filter", "phase", "result"},
 	)
 
+	m.FilterPanics = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "filter_panics_total",
+			Help:      "Total number of panics recovered in filter chain execution",
+		},
+		[]string{"chain", "filter", "phase"},
+	)
+
 	// xDS metrics
 	m.XDSUpdatesTotal = prometheus.NewCounterVec(
 		prometheus.CounterOpts{
@@ -551,6 +565,23 @@ func NewMetrics(namespace string) *Metrics {
 		[]string{},
 	)
 
+	m.ListenerAcceptErrors = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "listener_accept_errors_total",
+			Help:      "Total number of listener accept errors",
+		},
+		[]string{"listener"},
+	)
+	m.ListenerAcceptedTotal = prometheus.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: namespace,
+			Name:      "listener_accepted_total",
+			Help:      "Total number of connections accepted by listeners",
+		},
+		[]string{"listener", "protocol"},
+	)
+
 	// Register all metrics
 	m.registry.MustRegister(
 		m.RequestsTotal,
@@ -594,11 +625,14 @@ func NewMetrics(namespace string) *Metrics {
 		m.LoadBalancerDuration,
 		m.FilterDuration,
 		m.FilterExecutions,
+		m.FilterPanics,
 		m.XDSUpdatesTotal,
 		m.XDSUpdateDuration,
 		m.XDSConnected,
 		m.ConfigReloads,
 		m.ConfigReloadDuration,
+		m.ListenerAcceptErrors,
+		m.ListenerAcceptedTotal,
 	)
 
 	// Register Go collector
@@ -790,4 +824,14 @@ func (m *Metrics) RecordConfigReload(success bool, duration time.Duration) {
 	}
 	m.ConfigReloads.WithLabelValues(status).Inc()
 	m.ConfigReloadDuration.WithLabelValues().Observe(duration.Seconds())
+}
+
+// RecordListenerAcceptError records a listener accept error.
+func (m *Metrics) RecordListenerAcceptError(listener string) {
+	m.ListenerAcceptErrors.WithLabelValues(listener).Inc()
+}
+
+// RecordListenerAccepted records a successful connection accept.
+func (m *Metrics) RecordListenerAccepted(listener, protocol string) {
+	m.ListenerAcceptedTotal.WithLabelValues(listener, protocol).Inc()
 }

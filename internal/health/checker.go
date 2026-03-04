@@ -3,6 +3,7 @@ package health
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"math/rand"
@@ -224,9 +225,13 @@ func (c *Checker) checkEndpoint(ctx context.Context, clusterName string, ep *clu
 	c.updateHealth(ep, health, err, cfg)
 }
 
-// httpCheck performs an HTTP health check.
+// httpCheck performs an HTTP/HTTPS health check.
 func (c *Checker) httpCheck(ctx context.Context, ep *cluster.Endpoint, cfg *types.HTTPHealthCheck, timeout time.Duration) error {
-	url := fmt.Sprintf("http://%s%s", ep.Addr(), cfg.Path)
+	scheme := cfg.Scheme
+	if scheme == "" {
+		scheme = "http"
+	}
+	url := fmt.Sprintf("%s://%s%s", scheme, ep.Addr(), cfg.Path)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -238,8 +243,21 @@ func (c *Checker) httpCheck(ctx context.Context, ep *cluster.Endpoint, cfg *type
 	}
 
 	client := c.httpClient
-	if timeout > 0 {
-		client = &http.Client{Timeout: timeout, Transport: c.httpClient.Transport}
+	if timeout > 0 || scheme == "https" {
+		transport := c.httpClient.Transport
+		if scheme == "https" {
+			transport = &http.Transport{
+				DialContext: (&net.Dialer{
+					Timeout: timeout,
+				}).DialContext,
+				DisableKeepAlives: true,
+				TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+			}
+		}
+		if timeout == 0 {
+			timeout = c.config.Timeout
+		}
+		client = &http.Client{Timeout: timeout, Transport: transport}
 	}
 
 	resp, err := client.Do(req)

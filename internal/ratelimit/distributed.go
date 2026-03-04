@@ -48,6 +48,7 @@ type LimiterConfig struct {
 	Store             RateLimitStore
 	QuotaConfig       *QuotaConfig
 	AdaptiveConfig    *AdaptiveConfig
+	ShadowMode        bool // When true, rate limits are computed but never enforced
 }
 
 // DefaultLimiterConfig returns sensible defaults.
@@ -124,6 +125,7 @@ type LimiterStats struct {
 	TotalRequests   atomic.Int64
 	AllowedRequests atomic.Int64
 	DeniedRequests  atomic.Int64
+	ShadowDenied    atomic.Int64 // Requests that would be denied in shadow mode
 	ThrottledKeys   atomic.Int64
 	CurrentLoad     atomic.Int64
 	AvgLatency      atomic.Int64
@@ -247,8 +249,15 @@ func (l *Limiter) Allow(ctx context.Context, req *Request) *Response {
 			l.quotas.Consume(req)
 		}
 	} else {
-		l.stats.DeniedRequests.Add(1)
-		l.stats.ThrottledKeys.Add(1)
+		// In shadow mode, record the denial but allow the request
+		if l.config.ShadowMode {
+			l.stats.ShadowDenied.Add(1)
+			l.stats.AllowedRequests.Add(1)
+			resp.Allowed = true
+		} else {
+			l.stats.DeniedRequests.Add(1)
+			l.stats.ThrottledKeys.Add(1)
+		}
 	}
 
 	return resp

@@ -130,10 +130,15 @@ func writeBytes(m api.Module, ptr, maxLen uint32, data []byte) uint32 {
 
 // Log levels for host logging
 const (
+	// LogLevelTrace is the most verbose log level.
 	LogLevelTrace = 0
+	// LogLevelDebug is the log level for debug messages.
 	LogLevelDebug = 1
-	LogLevelInfo  = 2
-	LogLevelWarn  = 3
+	// LogLevelInfo is the log level for informational messages.
+	LogLevelInfo = 2
+	// LogLevelWarn is the log level for warning messages.
+	LogLevelWarn = 3
+	// LogLevelError is the log level for error messages.
 	LogLevelError = 4
 )
 
