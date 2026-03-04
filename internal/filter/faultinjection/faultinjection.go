@@ -90,9 +90,11 @@ func (f *Filter) Name() string {
 func (f *Filter) OnRequest(ctx context.Context, reqCtx *types.RequestContext) types.FilterStatus {
 	// Apply delay injection
 	if f.config.Delay != nil && f.config.Delay.Duration > 0 && shouldInject(f.config.Delay.Percentage) {
+		timer := time.NewTimer(f.config.Delay.Duration)
 		select {
-		case <-time.After(f.config.Delay.Duration):
+		case <-timer.C:
 		case <-ctx.Done():
+			timer.Stop()
 			return types.FilterStop
 		}
 	}

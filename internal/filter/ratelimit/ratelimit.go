@@ -288,7 +288,7 @@ func (f *Filter) Name() string {
 }
 
 // OnRequest checks the rate limit.
-func (f *Filter) OnRequest(_ context.Context, reqCtx *types.RequestContext) types.FilterStatus {
+func (f *Filter) OnRequest(ctx context.Context, reqCtx *types.RequestContext) types.FilterStatus {
 	clientIP := f.httpExtractor(reqCtx.Request)
 
 	// Build rate limit request
@@ -298,8 +298,8 @@ func (f *Filter) OnRequest(_ context.Context, reqCtx *types.RequestContext) type
 		Timestamp: time.Now(),
 	}
 
-	// Check rate limit
-	resp := f.limiter.Allow(context.Background(), req)
+	// Check rate limit (use request context so distributed store calls respect timeouts)
+	resp := f.limiter.Allow(ctx, req)
 
 	if !resp.Allowed {
 		reqCtx.Response = &http.Response{
