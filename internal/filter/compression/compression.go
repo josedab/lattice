@@ -7,7 +7,6 @@ import (
 	"compress/gzip"
 	"context"
 	"io"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -181,7 +180,6 @@ func (f *Filter) OnResponse(_ context.Context, reqCtx *types.RequestContext) typ
 
 	reqCtx.Response.Body = io.NopCloser(bytes.NewReader(compressed))
 	reqCtx.Response.Header.Set("Content-Encoding", algorithm)
-	reqCtx.Response.Header.Set("Content-Length", strconv.Itoa(len(compressed)))
 	reqCtx.Response.Header.Del("Content-Length")
 	reqCtx.Response.Header.Add("Vary", "Accept-Encoding")
 	reqCtx.Response.ContentLength = int64(len(compressed))
