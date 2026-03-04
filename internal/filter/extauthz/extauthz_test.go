@@ -462,7 +462,7 @@ func TestFilter_OnRequest_ServiceError_FailureModeDeny(t *testing.T) {
 
 func TestFilter_OnRequest_NonJSONResponse_Denied(t *testing.T) {
 	// When the auth server returns non-JSON response with non-200 status,
-	// the request should be denied (not an error)
+	// the request should be denied with 503 (authz service error)
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		w.Write([]byte("Internal Server Error"))
@@ -482,12 +482,12 @@ func TestFilter_OnRequest_NonJSONResponse_Denied(t *testing.T) {
 
 	status := f.OnRequest(context.Background(), reqCtx)
 	if status != types.FilterStop {
-		t.Errorf("expected FilterStop for non-200 response, got %d", status)
+		t.Errorf("expected FilterStop for non-JSON response, got %d", status)
 	}
 
-	// When JSON parsing fails and status is not 200, request is denied with 403
-	if reqCtx.Response.StatusCode != http.StatusForbidden {
-		t.Errorf("expected status 403, got %d", reqCtx.Response.StatusCode)
+	// Non-JSON authz responses are treated as authz service errors (503)
+	if reqCtx.Response.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("expected status 503, got %d", reqCtx.Response.StatusCode)
 	}
 }
 
@@ -636,7 +636,8 @@ func TestFilter_OnRequest_HeadersToForward(t *testing.T) {
 }
 
 func TestFilter_OnRequest_SimpleOKResponse(t *testing.T) {
-	// Test that a simple 200 OK response without JSON body is treated as allowed
+	// A non-JSON 200 OK response must NOT be treated as authorized —
+	// authz responses must be valid JSON to prevent silent bypass
 	mockServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("OK"))
@@ -654,8 +655,8 @@ func TestFilter_OnRequest_SimpleOKResponse(t *testing.T) {
 	}
 
 	status := f.OnRequest(context.Background(), reqCtx)
-	if status != types.FilterContinue {
-		t.Errorf("expected FilterContinue for 200 OK, got %d", status)
+	if status != types.FilterStop {
+		t.Errorf("expected FilterStop for non-JSON 200 OK, got %d", status)
 	}
 }
 

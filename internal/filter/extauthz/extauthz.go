@@ -294,7 +294,8 @@ func (f *Filter) authorize(ctx context.Context, authzReq *Request) (bool, *Respo
 
 	var authzResp Response
 	if err := json.Unmarshal(respBody, &authzResp); err != nil {
-		return resp.StatusCode == http.StatusOK, nil, nil
+		// Reject responses that aren't valid JSON — prevents silent authz bypass
+		return false, nil, fmt.Errorf("authz response is not valid JSON (status %d): %w", resp.StatusCode, err)
 	}
 
 	return authzResp.Allowed, &authzResp, nil
