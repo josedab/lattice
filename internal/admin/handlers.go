@@ -48,7 +48,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	httpStatus := http.StatusOK
 	if !allHealthy {
 		status = "degraded"
-		httpStatus = http.StatusOK // degraded is still 200; not fully down
+		httpStatus = http.StatusServiceUnavailable
 	}
 
 	s.writeJSON(w, httpStatus, map[string]any{
@@ -408,10 +408,17 @@ func (s *Server) handleRuntime(w http.ResponseWriter, r *http.Request) {
 // handleLogging handles log level changes.
 func (s *Server) handleLogging(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
+		ct := r.Header.Get("Content-Type")
+		if ct != "" && !strings.HasPrefix(ct, "application/json") {
+			s.writeError(w, http.StatusUnsupportedMediaType, ErrCodeBadRequest,
+				"Content-Type must be application/json")
+			return
+		}
+
 		var req struct {
 			Level string `json:"level"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req); err != nil {
 			s.writeError(w, http.StatusBadRequest, ErrCodeBadRequest, "invalid request body")
 			return
 		}
@@ -473,6 +480,13 @@ func (s *Server) handleConfigValidate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		s.writeError(w, http.StatusMethodNotAllowed, ErrCodeMethodNotAllowed,
 			"Only POST method is allowed")
+		return
+	}
+
+	ct := r.Header.Get("Content-Type")
+	if ct != "" && !strings.HasPrefix(ct, "application/yaml") && !strings.HasPrefix(ct, "application/x-yaml") && !strings.HasPrefix(ct, "text/yaml") && !strings.HasPrefix(ct, "application/json") {
+		s.writeError(w, http.StatusUnsupportedMediaType, ErrCodeBadRequest,
+			"Content-Type must be application/yaml, text/yaml, or application/json")
 		return
 	}
 

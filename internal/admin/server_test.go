@@ -937,8 +937,8 @@ func TestLegacyEndpoints_DeprecationHeaders(t *testing.T) {
 	server := NewServer(DefaultConfig(), clusterMgr, metrics, logger)
 
 	legacyPaths := []struct {
-		legacy     string
-		versioned  string
+		legacy    string
+		versioned string
 	}{
 		{"/server_info", "/v1/server_info"},
 		{"/clusters", "/v1/clusters"},
@@ -1148,8 +1148,8 @@ func TestHandleHealth_Verbose(t *testing.T) {
 	server.handleHealth(w, req)
 
 	resp := w.Result()
-	if resp.StatusCode != http.StatusOK {
-		t.Errorf("expected status 200, got %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("expected status 503 for degraded health, got %d", resp.StatusCode)
 	}
 
 	var body map[string]any

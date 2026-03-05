@@ -40,6 +40,7 @@ type Config struct {
 	Address      string
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
+	IdleTimeout  time.Duration
 	EnablePprof  bool
 	Auth         AuthConfig
 	CORS         CORSConfig
@@ -122,12 +123,17 @@ func NewServer(cfg *Config, clusters *cluster.Manager, metrics *observability.Me
 	if writeTimeout <= 0 {
 		writeTimeout = 10 * time.Second
 	}
+	idleTimeout := cfg.IdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = 60 * time.Second
+	}
 
 	s.server = &http.Server{
 		Addr:         cfg.Address,
 		Handler:      s.corsMiddleware(s.hstsMiddleware(mux)),
 		ReadTimeout:  readTimeout,
 		WriteTimeout: writeTimeout,
+		IdleTimeout:  idleTimeout,
 	}
 
 	return s
@@ -467,6 +473,7 @@ type ipRateLimiter struct {
 	maxCount int
 	window   time.Duration
 	stopCh   chan struct{}
+	wg       sync.WaitGroup
 }
 
 type clientWindow struct {
@@ -481,12 +488,14 @@ func newIPRateLimiter(maxCount int, window time.Duration) *ipRateLimiter {
 		window:   window,
 		stopCh:   make(chan struct{}),
 	}
+	rl.wg.Add(1)
 	go rl.cleanupLoop()
 	return rl
 }
 
 // cleanupLoop periodically removes expired entries from the rate limiter.
 func (rl *ipRateLimiter) cleanupLoop() {
+	defer rl.wg.Done()
 	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 	for {
@@ -506,9 +515,10 @@ func (rl *ipRateLimiter) cleanupLoop() {
 	}
 }
 
-// stop stops the cleanup goroutine.
+// stop stops the cleanup goroutine and waits for it to exit.
 func (rl *ipRateLimiter) stop() {
 	close(rl.stopCh)
+	rl.wg.Wait()
 }
 
 func (rl *ipRateLimiter) allow(ip string) bool {
