@@ -40,6 +40,7 @@ type Filter struct {
 // jwksCache caches JWKS keys fetched from the provider.
 type jwksCache struct {
 	mu        sync.RWMutex
+	refreshMu sync.Mutex // serializes refresh calls to prevent thundering herd
 	keys      map[string]crypto.PublicKey
 	lastFetch time.Time
 	ttl       time.Duration
@@ -76,7 +77,25 @@ func (c *jwksCache) getKey(kid string) (crypto.PublicKey, error) {
 		return nil, errors.New("no JWKS URI configured")
 	}
 
-	if err := c.refresh(uri); err != nil {
+	// Serialize refresh to prevent concurrent fetches (thundering herd)
+	c.refreshMu.Lock()
+	// Double-check: another goroutine may have refreshed while we waited
+	c.mu.RLock()
+	if time.Since(c.lastFetch) <= c.ttl && len(c.keys) > 0 {
+		key, ok = c.keys[kid]
+		c.mu.RUnlock()
+		c.refreshMu.Unlock()
+		if ok {
+			return key, nil
+		}
+		return nil, fmt.Errorf("key not found: %s", kid)
+	}
+	c.mu.RUnlock()
+
+	err := c.refresh(uri)
+	c.refreshMu.Unlock()
+
+	if err != nil {
 		if ok {
 			return key, nil
 		}
@@ -200,6 +219,10 @@ type Config struct {
 
 	// Introspection (for opaque tokens)
 	IntrospectTokens bool
+
+	// ClockSkewTolerance is the maximum allowed clock difference between
+	// the proxy and the auth server. Defaults to 60 seconds per OIDC spec.
+	ClockSkewTolerance time.Duration
 }
 
 // OIDCDiscovery represents the OIDC discovery document.
@@ -277,6 +300,9 @@ func New(config *Config) *Filter {
 	}
 	if config.PostLogoutPath == "" {
 		config.PostLogoutPath = "/"
+	}
+	if config.ClockSkewTolerance == 0 {
+		config.ClockSkewTolerance = 60 * time.Second
 	}
 
 	httpClient := &http.Client{Timeout: 10 * time.Second}
@@ -708,12 +734,12 @@ func (f *Filter) parseIDToken(idToken string) (map[string]any, error) {
 		return nil, err
 	}
 
-	// Validate exp claim
+	// Validate exp claim with clock skew tolerance
 	exp, ok := claims["exp"].(float64)
 	if !ok {
 		return nil, errors.New("missing exp claim")
 	}
-	if time.Now().Unix() > int64(exp) {
+	if time.Now().Add(-f.config.ClockSkewTolerance).Unix() > int64(exp) {
 		return nil, errors.New("ID token expired")
 	}
 
@@ -887,6 +913,7 @@ type tokenCache struct {
 	mu    sync.RWMutex
 	items map[string]*tokenCacheEntry
 	ttl   time.Duration
+	done  chan struct{}
 }
 
 type tokenCacheEntry struct {
@@ -898,6 +925,7 @@ func newTokenCache(ttl time.Duration) *tokenCache {
 	tc := &tokenCache{
 		items: make(map[string]*tokenCacheEntry),
 		ttl:   ttl,
+		done:  make(chan struct{}),
 	}
 	go tc.cleanup()
 	return tc
@@ -926,15 +954,21 @@ func (c *tokenCache) Set(token string, resp *IntrospectionResponse) {
 
 func (c *tokenCache) cleanup() {
 	ticker := time.NewTicker(time.Minute)
-	for range ticker.C {
-		c.mu.Lock()
-		now := time.Now()
-		for k, v := range c.items {
-			if now.After(v.expiresAt) {
-				delete(c.items, k)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			c.mu.Lock()
+			now := time.Now()
+			for k, v := range c.items {
+				if now.After(v.expiresAt) {
+					delete(c.items, k)
+				}
 			}
+			c.mu.Unlock()
+		case <-c.done:
+			return
 		}
-		c.mu.Unlock()
 	}
 }
 
