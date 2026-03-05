@@ -108,6 +108,11 @@ func proxyTCP(ctx context.Context, client, upstream net.Conn) error {
 
 	// client → upstream
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				errCh <- fmt.Errorf("panic in client→upstream copy: %v", r)
+			}
+		}()
 		_, err := io.Copy(upstream, client)
 		// Signal upstream that no more data is coming
 		if tc, ok := upstream.(interface{ CloseWrite() error }); ok {
@@ -118,6 +123,11 @@ func proxyTCP(ctx context.Context, client, upstream net.Conn) error {
 
 	// upstream → client
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				errCh <- fmt.Errorf("panic in upstream→client copy: %v", r)
+			}
+		}()
 		_, err := io.Copy(client, upstream)
 		if tc, ok := client.(interface{ CloseWrite() error }); ok {
 			tc.CloseWrite()

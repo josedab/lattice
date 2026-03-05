@@ -298,7 +298,10 @@ func (h *RequestHandler) forwardWithRetry(
 
 	for attempt := 0; attempt < maxRetries; attempt++ {
 		if req.Context().Err() != nil {
-			return resp, err
+			if resp != nil {
+				resp.Body.Close()
+			}
+			return nil, req.Context().Err()
 		}
 
 		// Close previous response body if retrying a status code

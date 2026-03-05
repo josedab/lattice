@@ -102,3 +102,34 @@ func ErrorHint(err error) string {
 		return ""
 	}
 }
+
+// HTTPStatusFromError maps a proxy error to the appropriate HTTP status code.
+func HTTPStatusFromError(err error) int {
+	if err == nil {
+		return 200
+	}
+	switch {
+	case errors.Is(err, ErrTimeout):
+		return 504 // Gateway Timeout
+	case errors.Is(err, ErrCircuitOpen):
+		return 503 // Service Unavailable
+	case errors.Is(err, ErrNoHealthyUpstreams):
+		return 503
+	case errors.Is(err, ErrRateLimited):
+		return 429 // Too Many Requests
+	case errors.Is(err, ErrNotFound):
+		return 404
+	case errors.Is(err, ErrInvalidConfig):
+		return 500
+	case errors.Is(err, ErrUpstreamUnavailable):
+		return 502 // Bad Gateway
+	case errors.Is(err, ErrConnectionRefused):
+		return 502
+	case errors.Is(err, ErrTLSHandshake):
+		return 502
+	case errors.Is(err, ErrInvalidProtocol):
+		return 400
+	default:
+		return 502 // Default to Bad Gateway for unknown upstream errors
+	}
+}

@@ -117,9 +117,21 @@ func (f *Forwarder) ForwardRequest(req *http.Request, cl *cluster.Cluster, endpo
 }
 
 // copyRequestHeaders copies request headers, filtering hop-by-hop headers.
+// Per RFC 7230 §6.1, headers named in the Connection field are also hop-by-hop.
 func copyRequestHeaders(dst, src http.Header) {
+	// Build set of connection-specific headers from the Connection header value
+	connHeaders := make(map[string]bool, len(hopByHopHeaders))
+	for k, v := range hopByHopHeaders {
+		connHeaders[k] = v
+	}
+	if connVal := src.Get("Connection"); connVal != "" {
+		for _, h := range strings.Split(connVal, ",") {
+			connHeaders[http.CanonicalHeaderKey(strings.TrimSpace(h))] = true
+		}
+	}
+
 	for k, vv := range src {
-		if hopByHopHeaders[http.CanonicalHeaderKey(k)] {
+		if connHeaders[http.CanonicalHeaderKey(k)] {
 			continue
 		}
 		for _, v := range vv {
@@ -174,9 +186,20 @@ func extractClientAddr(remoteAddr string) (ip, port string) {
 }
 
 // copyResponseHeaders copies upstream response headers, filtering hop-by-hop headers.
+// Per RFC 7230 §6.1, headers named in the Connection field are also hop-by-hop.
 func copyResponseHeaders(dst http.ResponseWriter, src *http.Response) {
+	connHeaders := make(map[string]bool, len(hopByHopHeaders))
+	for k, v := range hopByHopHeaders {
+		connHeaders[k] = v
+	}
+	if connVal := src.Header.Get("Connection"); connVal != "" {
+		for _, h := range strings.Split(connVal, ",") {
+			connHeaders[http.CanonicalHeaderKey(strings.TrimSpace(h))] = true
+		}
+	}
+
 	for k, vv := range src.Header {
-		if hopByHopHeaders[http.CanonicalHeaderKey(k)] {
+		if connHeaders[http.CanonicalHeaderKey(k)] {
 			continue
 		}
 		for _, v := range vv {

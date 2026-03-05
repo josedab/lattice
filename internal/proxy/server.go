@@ -195,9 +195,16 @@ func (s *Server) Stop() error {
 		s.logger.Error("error closing cluster manager", map[string]any{"error": err.Error()})
 	}
 
-	// Shutdown tracer
+	// Close HTTP client pool to release idle connections
+	if s.httpClients != nil {
+		s.httpClients.Close()
+	}
+
+	// Shutdown tracer with bounded timeout to prevent hanging
 	if s.tracer != nil {
-		if err := s.tracer.Shutdown(context.Background()); err != nil {
+		tracerCtx, tracerCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer tracerCancel()
+		if err := s.tracer.Shutdown(tracerCtx); err != nil {
 			s.logger.Error("error shutting down tracer", map[string]any{"error": err.Error()})
 		}
 	}
