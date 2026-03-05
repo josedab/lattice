@@ -74,14 +74,23 @@ func NewRetryBudget(cfg *RetryBudgetConfig) *RetryBudget {
 func (b *RetryBudget) RecordRequest() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.requests = append(b.requests, time.Now())
+	now := time.Now()
+	b.requests = append(b.requests, now)
+	// Periodic eviction to bound memory growth
+	if len(b.requests) > 10000 {
+		b.requests = evictBefore(b.requests, now.Add(-b.window))
+	}
 }
 
 // RecordRetry records a retry attempt.
 func (b *RetryBudget) RecordRetry() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.retries = append(b.retries, time.Now())
+	now := time.Now()
+	b.retries = append(b.retries, now)
+	if len(b.retries) > 10000 {
+		b.retries = evictBefore(b.retries, now.Add(-b.window))
+	}
 }
 
 // AllowRetry returns true if a retry is allowed under the current budget.
@@ -111,7 +120,7 @@ func (b *RetryBudget) AllowRetry() bool {
 	}
 
 	ratio := float64(totalRetries) / float64(total)
-	return ratio < b.maxRetryRatio
+	return ratio <= b.maxRetryRatio
 }
 
 // Stats returns current budget statistics.

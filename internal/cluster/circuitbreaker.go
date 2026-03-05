@@ -253,13 +253,15 @@ func (m *CircuitBreakerManager) ResetAll() {
 }
 
 // SlidingWindowCircuitBreaker uses a sliding window for failure counting.
+// SlidingWindowCircuitBreaker uses sliding window for failure tracking.
 type SlidingWindowCircuitBreaker struct {
-	state           int32
-	window          *slidingWindow
-	config          *CircuitBreakerConfig
-	lastStateChange time.Time
-	mu              sync.RWMutex
-	onStateChange   func(from, to CircuitState)
+	state            int32
+	halfOpenRequests int32
+	window           *slidingWindow
+	config           *CircuitBreakerConfig
+	lastStateChange  time.Time
+	mu               sync.RWMutex
+	onStateChange    func(from, to CircuitState)
 }
 
 type slidingWindow struct {
@@ -313,9 +315,19 @@ func (cb *SlidingWindowCircuitBreaker) Allow() error {
 
 		if elapsed > cb.config.Timeout {
 			cb.transitionTo(CircuitHalfOpen)
-			return nil
+			// Fall through to half-open check below
+		} else {
+			return ErrCircuitOpen
 		}
-		return ErrCircuitOpen
+	}
+
+	// Enforce half-open concurrency limit
+	if cb.State() == CircuitHalfOpen && cb.config.HalfOpenMaxRequests > 0 {
+		current := atomic.AddInt32(&cb.halfOpenRequests, 1)
+		if current > int32(cb.config.HalfOpenMaxRequests) {
+			atomic.AddInt32(&cb.halfOpenRequests, -1)
+			return ErrCircuitOpen
+		}
 	}
 
 	return nil
@@ -325,8 +337,13 @@ func (cb *SlidingWindowCircuitBreaker) Allow() error {
 func (cb *SlidingWindowCircuitBreaker) RecordSuccess() {
 	cb.window.recordSuccess()
 
-	if cb.State() == CircuitHalfOpen {
+	state := cb.State()
+	if state == CircuitHalfOpen {
+		atomic.AddInt32(&cb.halfOpenRequests, -1)
 		total, failures := cb.window.stats()
+		if total == 0 {
+			return
+		}
 		successRate := float64(total-failures) / float64(total)
 		if successRate >= 0.5 && total >= 10 {
 			cb.transitionTo(CircuitClosed)
@@ -344,6 +361,7 @@ func (cb *SlidingWindowCircuitBreaker) RecordFailure() {
 	if state == CircuitClosed && failures >= uint32(cb.config.FailureThreshold) {
 		cb.transitionTo(CircuitOpen)
 	} else if state == CircuitHalfOpen {
+		atomic.AddInt32(&cb.halfOpenRequests, -1)
 		cb.transitionTo(CircuitOpen)
 	}
 }
@@ -352,6 +370,9 @@ func (cb *SlidingWindowCircuitBreaker) transitionTo(newState CircuitState) {
 	oldState := CircuitState(atomic.SwapInt32(&cb.state, int32(newState)))
 
 	if oldState != newState {
+		// Reset half-open request counter on any state transition
+		atomic.StoreInt32(&cb.halfOpenRequests, 0)
+
 		cb.mu.Lock()
 		cb.lastStateChange = time.Now()
 		cb.mu.Unlock()
