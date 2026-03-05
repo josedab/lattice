@@ -38,20 +38,26 @@ type statePool struct {
 	states  []*lua.LState
 	factory func() *lua.LState
 	maxSize int
+	sem     chan struct{} // bounds total concurrent VMs (pooled + in-use)
 }
 
 func newStatePool(maxSize int, factory func() *lua.LState) *statePool {
 	if maxSize <= 0 {
 		maxSize = 8
 	}
+	maxConcurrent := maxSize * 2
 	return &statePool{
 		states:  make([]*lua.LState, 0, maxSize),
 		factory: factory,
 		maxSize: maxSize,
+		sem:     make(chan struct{}, maxConcurrent),
 	}
 }
 
 func (p *statePool) get() *lua.LState {
+	// Acquire semaphore slot — blocks if at max concurrent VMs
+	p.sem <- struct{}{}
+
 	p.mu.Lock()
 	if len(p.states) > 0 {
 		n := len(p.states) - 1
@@ -69,10 +75,12 @@ func (p *statePool) put(s *lua.LState) {
 	if len(p.states) < p.maxSize {
 		p.states = append(p.states, s)
 		p.mu.Unlock()
-		return
+	} else {
+		p.mu.Unlock()
+		s.Close()
 	}
-	p.mu.Unlock()
-	s.Close()
+	// Release semaphore slot
+	<-p.sem
 }
 
 func (p *statePool) close() {
@@ -124,7 +132,21 @@ func New(config *Config) (*Filter, error) {
 	}
 
 	f.pool = newStatePool(poolSize, func() *lua.LState {
-		L := lua.NewState(lua.Options{SkipOpenLibs: false})
+		L := lua.NewState(lua.Options{SkipOpenLibs: true})
+		// Only open safe libraries — no filesystem, network, or process access
+		for _, pair := range []struct {
+			name string
+			fn   lua.LGFunction
+		}{
+			{lua.BaseLibName, lua.OpenBase},
+			{lua.TabLibName, lua.OpenTable},
+			{lua.StringLibName, lua.OpenString},
+			{lua.MathLibName, lua.OpenMath},
+		} {
+			L.Push(L.NewFunction(pair.fn))
+			L.Push(lua.LString(pair.name))
+			L.Call(1, 0)
+		}
 		L.DoString(scriptContent)
 		return L
 	})
