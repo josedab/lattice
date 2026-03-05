@@ -305,7 +305,18 @@ type LoggingConfig struct {
 }
 
 // Load loads configuration from a file.
+// MaxConfigFileSize is the maximum allowed config file size (10 MB).
+const MaxConfigFileSize = 10 * 1024 * 1024
+
 func Load(path string) (*Config, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("reading config file: %w", err)
+	}
+	if info.Size() > MaxConfigFileSize {
+		return nil, fmt.Errorf("config file too large: %d bytes (max %d)", info.Size(), MaxConfigFileSize)
+	}
+
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("reading config file: %w", err)
@@ -325,6 +336,8 @@ func Parse(data []byte) (*Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("validating config: %w", err)
 	}
+
+	cfg.ApplyDefaults()
 
 	return cfg, nil
 }

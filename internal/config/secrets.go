@@ -80,8 +80,8 @@ func (r *FileSecretResolver) Resolve(ref string) (string, error) {
 		return "", fmt.Errorf("reading secret file %s: %w", path, err)
 	}
 
-	// Trim trailing newlines (common in secret files)
-	return strings.TrimRight(string(data), "\n\r"), nil
+	// Trim whitespace (newlines, spaces, tabs common in secret files and k8s mounts)
+	return strings.TrimSpace(string(data)), nil
 }
 
 // CompositeSecretResolver combines multiple resolvers, trying each in order.
@@ -225,25 +225,43 @@ func MaskSecrets(s string) string {
 	return secretRefPattern.ReplaceAllString(s, "${$1:***}")
 }
 
-// SecretValue wraps a string value that may contain sensitive data.
-// It implements custom JSON marshaling to prevent accidental logging.
+// SecretValue wraps a sensitive value that can be explicitly zeroed from memory.
+// It stores the value as []byte internally so it can be overwritten, unlike
+// immutable Go strings. Call Zero() when the secret is no longer needed.
 type SecretValue struct {
-	value string
+	data []byte
 }
 
 // NewSecretValue creates a new secret value.
 func NewSecretValue(value string) *SecretValue {
-	return &SecretValue{value: value}
+	b := make([]byte, len(value))
+	copy(b, value)
+	return &SecretValue{data: b}
 }
 
-// Value returns the actual secret value.
+// Value returns the actual secret value as a string.
 func (s *SecretValue) Value() string {
-	return s.value
+	if s == nil || s.data == nil {
+		return ""
+	}
+	return string(s.data)
+}
+
+// Zero overwrites the secret data in memory with zeros.
+// After calling Zero, Value() returns an empty string.
+func (s *SecretValue) Zero() {
+	if s == nil || s.data == nil {
+		return
+	}
+	for i := range s.data {
+		s.data[i] = 0
+	}
+	s.data = nil
 }
 
 // String returns a masked representation of the secret.
 func (s *SecretValue) String() string {
-	if s.value == "" {
+	if s == nil || len(s.data) == 0 {
 		return ""
 	}
 	return "***"
@@ -251,7 +269,7 @@ func (s *SecretValue) String() string {
 
 // MarshalJSON masks the secret value in JSON output.
 func (s *SecretValue) MarshalJSON() ([]byte, error) {
-	if s.value == "" {
+	if s == nil || len(s.data) == 0 {
 		return []byte(`""`), nil
 	}
 	return []byte(`"***"`), nil
@@ -264,7 +282,8 @@ func (s *SecretValue) UnmarshalJSON(data []byte) error {
 	if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
 		value = value[1 : len(value)-1]
 	}
-	s.value = value
+	s.data = make([]byte, len(value))
+	copy(s.data, value)
 	return nil
 }
 

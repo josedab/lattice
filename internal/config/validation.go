@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -77,6 +78,9 @@ func Validate(cfg *Config) *ValidationResult {
 
 	// Validate NextGen config
 	validateNextGen(&cfg.NextGen, result)
+
+	// Validate regex patterns in routes for compilability and complexity
+	validateRegexPatterns(cfg, result)
 
 	return result
 }
@@ -479,6 +483,48 @@ func validateNextGen(ng *NextGenConfig, result *ValidationResult) {
 			result.Errors = append(result.Errors,
 				"nextgen.graphql: max_query_depth must be non-negative")
 		}
+	}
+}
+
+// maxRegexLength is the maximum allowed length for regex patterns to limit ReDoS risk.
+const maxRegexLength = 512
+
+// validateRegexPatterns validates all regex patterns in routes for compilability
+// and guards against ReDoS by limiting pattern length.
+func validateRegexPatterns(cfg *Config, result *ValidationResult) {
+	for _, vh := range cfg.StaticResources.VirtualHosts {
+		for j, r := range vh.Routes {
+			prefix := fmt.Sprintf("virtual_host %q route[%d] %q", vh.Name, j, r.Name)
+
+			// Validate path regex
+			if r.Match.PathRegex != "" {
+				validateRegex(r.Match.PathRegex, prefix+": path_regex", result)
+			}
+
+			// Validate header regex patterns
+			for hdr, pattern := range r.Match.HeaderRegex {
+				validateRegex(pattern, fmt.Sprintf("%s: header_regex[%s]", prefix, hdr), result)
+			}
+
+			// Validate query param regex patterns
+			for param, pattern := range r.Match.QueryParamRegex {
+				validateRegex(pattern, fmt.Sprintf("%s: query_param_regex[%s]", prefix, param), result)
+			}
+		}
+	}
+}
+
+// validateRegex checks a single regex pattern for compilability and excessive length.
+func validateRegex(pattern, context string, result *ValidationResult) {
+	if len(pattern) > maxRegexLength {
+		result.Errors = append(result.Errors,
+			fmt.Sprintf("%s: regex pattern exceeds max length %d (got %d) — risk of ReDoS",
+				context, maxRegexLength, len(pattern)))
+		return
+	}
+	if _, err := regexp.Compile(pattern); err != nil {
+		result.Errors = append(result.Errors,
+			fmt.Sprintf("%s: invalid regex %q: %v", context, pattern, err))
 	}
 }
 
