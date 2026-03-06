@@ -62,6 +62,10 @@ type Config struct {
 	// MaxConcurrentChecks limits concurrent health check goroutines.
 	// If 0, defaults to 10.
 	MaxConcurrentChecks int
+
+	// InsecureSkipVerify disables TLS certificate verification for HTTPS
+	// health checks. Defaults to false (verify certificates).
+	InsecureSkipVerify bool
 }
 
 // DefaultConfig returns default health checker configuration.
@@ -246,12 +250,13 @@ func (c *Checker) httpCheck(ctx context.Context, ep *cluster.Endpoint, cfg *type
 	if timeout > 0 || scheme == "https" {
 		transport := c.httpClient.Transport
 		if scheme == "https" {
+			skipVerify := c.config.InsecureSkipVerify || cfg.InsecureSkipVerify
 			transport = &http.Transport{
 				DialContext: (&net.Dialer{
 					Timeout: timeout,
 				}).DialContext,
 				DisableKeepAlives: true,
-				TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+				TLSClientConfig:   &tls.Config{InsecureSkipVerify: skipVerify},
 			}
 		}
 		if timeout == 0 {

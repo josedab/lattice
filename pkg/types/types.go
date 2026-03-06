@@ -26,6 +26,7 @@ const (
 	ProtocolWebSocket
 )
 
+// String returns the human-readable name of the protocol.
 func (p Protocol) String() string {
 	switch p {
 	case ProtocolHTTP1:
@@ -135,7 +136,7 @@ type ClusterConfig struct {
 	Name               string
 	Type               ClusterType
 	LoadBalancer       LoadBalancerType
-	LocalZone          string           // Local zone for zone-aware load balancing
+	LocalZone          string            // Local zone for zone-aware load balancing
 	HashPolicy         *HashPolicyConfig // Hash policy for ring hash load balancing
 	ConnectTimeout     time.Duration
 	IdleTimeout        time.Duration
@@ -282,10 +283,11 @@ type HealthCheckConfig struct {
 
 // HTTPHealthCheck for HTTP health checks.
 type HTTPHealthCheck struct {
-	Path           string
-	Host           string
-	ExpectedStatus []int
-	Scheme         string // "http" or "https"; defaults to "http" if empty
+	Path               string
+	Host               string
+	ExpectedStatus     []int
+	Scheme             string // "http" or "https"; defaults to "http" if empty
+	InsecureSkipVerify bool   // Skip TLS certificate verification for HTTPS checks
 }
 
 // GRPCHealthCheck for gRPC health checks.
