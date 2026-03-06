@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -118,6 +119,10 @@ func (r *Router) AddVirtualHost(vh *types.VirtualHost) error {
 		host.Routes = append(host.Routes, route)
 	}
 
+	// Sort routes by specificity: exact > longest prefix > regex > catch-all.
+	// This ensures the most specific route matches first regardless of config order.
+	sortRoutesByPrecedence(host.Routes)
+
 	// Register for each domain
 	for _, domain := range vh.Domains {
 		r.virtualHosts[domain] = host
@@ -195,6 +200,29 @@ func compileRoute(cfg *types.RouteConfig) (*Route, error) {
 	}
 
 	return route, nil
+}
+
+// sortRoutesByPrecedence sorts routes so more specific matchers come first:
+// exact paths > longer prefix paths > shorter prefix paths > regex > no matcher (catch-all).
+func sortRoutesByPrecedence(routes []*Route) {
+	sort.SliceStable(routes, func(i, j int) bool {
+		return routePrecedence(routes[i]) > routePrecedence(routes[j])
+	})
+}
+
+// routePrecedence returns a numeric score for route specificity.
+// Higher scores match first. Order: exact > regex > longest prefix > catch-all.
+func routePrecedence(r *Route) int {
+	switch m := r.pathMatcher.(type) {
+	case *exactMatcher:
+		return 30000 + len(m.path)
+	case *regexMatcher:
+		return 20000
+	case *prefixMatcher:
+		return 10000 + len(m.prefix)
+	default:
+		return 0 // catch-all (no path matcher)
+	}
 }
 
 // Route finds the matching route for a request.
