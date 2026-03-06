@@ -157,6 +157,7 @@ func (t *Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := client.Do(req)
 	if err != nil {
 		t.stats.FailedUpgrades.Add(1)
+		t.pool.EvictClient(req.Host)
 		return t.tryFallback(req, err)
 	}
 

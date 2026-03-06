@@ -559,6 +559,22 @@ func (p *ConnectionPool) CleanupIdle() {
 	}
 }
 
+// EvictClient removes a client from the pool due to connection error.
+func (p *ConnectionPool) EvictClient(host string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if pc, ok := p.clients[host]; ok {
+		pc.client.Close()
+		delete(p.clients, host)
+		p.stats.TotalClosed.Add(1)
+		p.stats.ActiveConnections.Add(-1)
+		if !pc.inUse.Load() {
+			p.stats.IdleConnections.Add(-1)
+		}
+	}
+}
+
 // GetStats returns pool statistics.
 func (p *ConnectionPool) GetStats() PoolStatsSnapshot {
 	return PoolStatsSnapshot{
@@ -579,15 +595,33 @@ type PoolStatsSnapshot struct {
 	ConnectionReuse   int64
 }
 
-// Close closes all connections in the pool.
+// Close closes all connections in the pool, waiting briefly for in-use connections.
 func (p *ConnectionPool) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	// Wait briefly for in-use connections to be released
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		allIdle := true
+		for _, pc := range p.clients {
+			if pc.inUse.Load() {
+				allIdle = false
+				break
+			}
+		}
+		if allIdle || time.Now().After(deadline) {
+			break
+		}
+		p.mu.Unlock()
+		time.Sleep(100 * time.Millisecond)
+		p.mu.Lock()
+	}
+
 	var errs []error
-	for _, pc := range p.clients {
+	for host, pc := range p.clients {
 		if err := pc.client.Close(); err != nil {
-			errs = append(errs, err)
+			errs = append(errs, fmt.Errorf("closing connection to %s: %w", host, err))
 		}
 	}
 	p.clients = make(map[string]*pooledClient)
