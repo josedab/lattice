@@ -28,6 +28,7 @@ const (
 type Client struct {
 	config    *Config
 	conn      *grpc.ClientConn
+	stream    grpc.ClientStream
 	resources *ResourceCache
 	callbacks Callbacks
 	mu        sync.RWMutex
@@ -488,40 +489,374 @@ func (c *Client) runADS(ctx context.Context) {
 
 // streamADS handles a single ADS stream.
 func (c *Client) streamADS(ctx context.Context) error {
-	// This is a simplified implementation
-	// Full implementation would use the envoy ADS gRPC service
-
-	// Subscribe to initial resources
-	if err := c.subscribe(ListenerType, c.config.InitialListeners); err != nil {
-		return err
-	}
-	if err := c.subscribe(RouteType, c.config.InitialRoutes); err != nil {
-		return err
-	}
-	if err := c.subscribe(ClusterType, c.config.InitialClusters); err != nil {
-		return err
-	}
-	if err := c.subscribe(EndpointType, c.config.InitialEndpoints); err != nil {
-		return err
-	}
-	if err := c.subscribe(SecretType, c.config.InitialSecrets); err != nil {
-		return err
+	// Create a stream using the generic gRPC interface.
+	// This uses the Envoy ADS service definition without importing generated protos.
+	stream, err := c.conn.NewStream(ctx, &grpc.StreamDesc{
+		StreamName:    "StreamAggregatedResources",
+		ServerStreams: true,
+		ClientStreams: true,
+	}, "/envoy.service.discovery.v3.AggregatedDiscoveryService/StreamAggregatedResources")
+	if err != nil {
+		return fmt.Errorf("creating ADS stream: %w", err)
 	}
 
-	// Process responses
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-c.stop:
-			return nil
+	c.mu.Lock()
+	c.stream = stream
+	c.mu.Unlock()
+
+	defer func() {
+		c.mu.Lock()
+		c.stream = nil
+		c.mu.Unlock()
+	}()
+
+	// Send initial subscriptions
+	for _, typeURL := range []string{ListenerType, RouteType, ClusterType, EndpointType, SecretType} {
+		var names []string
+		switch typeURL {
+		case ListenerType:
+			names = c.config.InitialListeners
+		case RouteType:
+			names = c.config.InitialRoutes
+		case ClusterType:
+			names = c.config.InitialClusters
+		case EndpointType:
+			names = c.config.InitialEndpoints
+		case SecretType:
+			names = c.config.InitialSecrets
+		}
+		if len(names) > 0 {
+			if err := c.sendDiscoveryRequest(stream, typeURL, names, "", "", nil); err != nil {
+				return fmt.Errorf("sending initial subscription for %s: %w", typeURL, err)
+			}
+			for _, name := range names {
+				c.subscriptions.Subscribe(typeURL, name)
+			}
+		}
+	}
+
+	// Receive loop: process DiscoveryResponses from control plane
+	errCh := make(chan error, 1)
+	go func() {
+		for {
+			resp := new(discoveryResponse)
+			if err := stream.RecvMsg(resp); err != nil {
+				errCh <- fmt.Errorf("receiving ADS response: %w", err)
+				return
+			}
+
+			if processErr := c.handleDiscoveryResponse(stream, resp); processErr != nil {
+				// Send NACK
+				nackErr := c.sendDiscoveryRequest(stream, resp.TypeURL, nil, resp.VersionInfo, resp.Nonce, processErr)
+				if nackErr != nil {
+					errCh <- fmt.Errorf("sending NACK: %w", nackErr)
+					return
+				}
+				continue
+			}
+
+			// Send ACK
+			if ackErr := c.sendDiscoveryRequest(stream, resp.TypeURL, nil, resp.VersionInfo, resp.Nonce, nil); ackErr != nil {
+				errCh <- fmt.Errorf("sending ACK: %w", ackErr)
+				return
+			}
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.stop:
+		return nil
+	case err := <-errCh:
+		return err
+	}
+}
+
+// discoveryRequest represents an xDS DiscoveryRequest (simplified protobuf structure).
+type discoveryRequest struct {
+	VersionInfo   string   `protobuf:"bytes,1,opt,name=version_info,json=versionInfo" json:"version_info,omitempty"`
+	Node          *node    `protobuf:"bytes,2,opt,name=node" json:"node,omitempty"`
+	ResourceNames []string `protobuf:"bytes,3,rep,name=resource_names,json=resourceNames" json:"resource_names,omitempty"`
+	TypeURL       string   `protobuf:"bytes,4,opt,name=type_url,json=typeUrl" json:"type_url,omitempty"`
+	ResponseNonce string   `protobuf:"bytes,5,opt,name=response_nonce,json=responseNonce" json:"response_nonce,omitempty"`
+	ErrorDetail   *status  `protobuf:"bytes,6,opt,name=error_detail,json=errorDetail" json:"error_detail,omitempty"`
+}
+
+type node struct {
+	ID       string    `protobuf:"bytes,1,opt,name=id" json:"id,omitempty"`
+	Cluster  string    `protobuf:"bytes,2,opt,name=cluster" json:"cluster,omitempty"`
+	Locality *locality `protobuf:"bytes,4,opt,name=locality" json:"locality,omitempty"`
+}
+
+type locality struct {
+	Zone string `protobuf:"bytes,2,opt,name=zone" json:"zone,omitempty"`
+}
+
+type status struct {
+	Code    int32  `protobuf:"varint,1,opt,name=code" json:"code,omitempty"`
+	Message string `protobuf:"bytes,2,opt,name=message" json:"message,omitempty"`
+}
+
+func (m *discoveryRequest) Reset()         {}
+func (m *discoveryRequest) String() string { return fmt.Sprintf("%+v", *m) }
+func (m *discoveryRequest) ProtoMessage()  {}
+
+// discoveryResponse represents an xDS DiscoveryResponse (simplified protobuf structure).
+type discoveryResponse struct {
+	VersionInfo string `protobuf:"bytes,1,opt,name=version_info,json=versionInfo" json:"version_info,omitempty"`
+	TypeURL     string `protobuf:"bytes,4,opt,name=type_url,json=typeUrl" json:"type_url,omitempty"`
+	Nonce       string `protobuf:"bytes,5,opt,name=nonce" json:"nonce,omitempty"`
+	Resources   []any  `protobuf:"bytes,2,rep,name=resources" json:"resources,omitempty"`
+}
+
+func (m *discoveryResponse) Reset()         {}
+func (m *discoveryResponse) String() string { return fmt.Sprintf("%+v", *m) }
+func (m *discoveryResponse) ProtoMessage()  {}
+
+// sendDiscoveryRequest sends a DiscoveryRequest on the ADS stream.
+func (c *Client) sendDiscoveryRequest(stream grpc.ClientStream, typeURL string, resourceNames []string, version, nonce string, nackErr error) error {
+	req := &discoveryRequest{
+		VersionInfo: version,
+		Node: &node{
+			ID:      c.config.NodeID,
+			Cluster: c.config.NodeCluster,
+		},
+		TypeURL:       typeURL,
+		ResponseNonce: nonce,
+	}
+
+	if c.config.NodeZone != "" {
+		req.Node.Locality = &locality{Zone: c.config.NodeZone}
+	}
+
+	// Use subscribed resources if no specific names given
+	if len(resourceNames) > 0 {
+		req.ResourceNames = resourceNames
+	} else {
+		req.ResourceNames = c.subscriptions.GetSubscriptions(typeURL)
+	}
+
+	if nackErr != nil {
+		req.ErrorDetail = &status{
+			Code:    2, // UNKNOWN
+			Message: nackErr.Error(),
+		}
+	}
+
+	return stream.SendMsg(req)
+}
+
+// handleDiscoveryResponse processes a DiscoveryResponse and updates the resource cache.
+func (c *Client) handleDiscoveryResponse(stream grpc.ClientStream, resp *discoveryResponse) error {
+	c.resources.mu.Lock()
+	defer c.resources.mu.Unlock()
+
+	// Update version and nonce
+	c.resources.versions[resp.TypeURL] = resp.VersionInfo
+	c.resources.nonces[resp.TypeURL] = resp.Nonce
+
+	// Parse and cache resources based on type
+	switch resp.TypeURL {
+	case ListenerType:
+		c.parseListenerResources(resp)
+	case RouteType:
+		c.parseRouteResources(resp)
+	case ClusterType:
+		c.parseClusterResources(resp)
+	case EndpointType:
+		c.parseEndpointResources(resp)
+	case SecretType:
+		c.parseSecretResources(resp)
+	default:
+		return fmt.Errorf("unknown resource type: %s", resp.TypeURL)
+	}
+
+	// Trigger callbacks (must release lock first to avoid deadlock)
+	go c.triggerCallbacks(resp.TypeURL)
+
+	return nil
+}
+
+// parseListenerResources extracts listener resources from a response.
+func (c *Client) parseListenerResources(resp *discoveryResponse) {
+	for _, raw := range resp.Resources {
+		if m, ok := raw.(map[string]any); ok {
+			listener := &ListenerResource{
+				Name: stringFromMap(m, "name"),
+			}
+			if addr, ok := m["address"].(map[string]any); ok {
+				if sock, ok := addr["socket_address"].(map[string]any); ok {
+					listener.Address = stringFromMap(sock, "address")
+					listener.Port = uint32FromMap(sock, "port_value")
+				}
+			}
+			c.resources.listeners[listener.Name] = listener
 		}
 	}
 }
 
+// parseRouteResources extracts route configuration resources from a response.
+func (c *Client) parseRouteResources(resp *discoveryResponse) {
+	for _, raw := range resp.Resources {
+		if m, ok := raw.(map[string]any); ok {
+			route := &RouteResource{
+				Name: stringFromMap(m, "name"),
+			}
+			if vhosts, ok := m["virtual_hosts"].([]any); ok {
+				for _, vh := range vhosts {
+					if vhMap, ok := vh.(map[string]any); ok {
+						vhr := VirtualHostResource{
+							Name:    stringFromMap(vhMap, "name"),
+							Domains: stringsFromMap(vhMap, "domains"),
+						}
+						if routes, ok := vhMap["routes"].([]any); ok {
+							for _, rt := range routes {
+								if rtMap, ok := rt.(map[string]any); ok {
+									rcr := RouteConfigResource{}
+									if matchMap, ok := rtMap["match"].(map[string]any); ok {
+										rcr.Match.PathPrefix = stringFromMap(matchMap, "prefix")
+										rcr.Match.PathExact = stringFromMap(matchMap, "path")
+									}
+									if routeAction, ok := rtMap["route"].(map[string]any); ok {
+										rcr.Action.Cluster = stringFromMap(routeAction, "cluster")
+									}
+									vhr.Routes = append(vhr.Routes, rcr)
+								}
+							}
+						}
+						route.VirtualHosts = append(route.VirtualHosts, vhr)
+					}
+				}
+			}
+			c.resources.routes[route.Name] = route
+		}
+	}
+}
+
+// parseClusterResources extracts cluster resources from a response.
+func (c *Client) parseClusterResources(resp *discoveryResponse) {
+	for _, raw := range resp.Resources {
+		if m, ok := raw.(map[string]any); ok {
+			cl := &ClusterResource{
+				Name:     stringFromMap(m, "name"),
+				Type:     stringFromMap(m, "type"),
+				LBPolicy: stringFromMap(m, "lb_policy"),
+			}
+			if ct, ok := m["connect_timeout"].(string); ok {
+				if d, err := time.ParseDuration(ct); err == nil {
+					cl.ConnectTimeout = d
+				}
+			}
+			c.resources.clusters[cl.Name] = cl
+		}
+	}
+}
+
+// parseEndpointResources extracts endpoint resources from a response.
+func (c *Client) parseEndpointResources(resp *discoveryResponse) {
+	for _, raw := range resp.Resources {
+		if m, ok := raw.(map[string]any); ok {
+			la := &LoadAssignmentResource{
+				ClusterName: stringFromMap(m, "cluster_name"),
+			}
+			if endpoints, ok := m["endpoints"].([]any); ok {
+				for _, ep := range endpoints {
+					if epMap, ok := ep.(map[string]any); ok {
+						ler := LocalityEndpointsResource{}
+						if loc, ok := epMap["locality"].(map[string]any); ok {
+							ler.Locality.Region = stringFromMap(loc, "region")
+							ler.Locality.Zone = stringFromMap(loc, "zone")
+						}
+						if lbEndpoints, ok := epMap["lb_endpoints"].([]any); ok {
+							for _, lbep := range lbEndpoints {
+								if lbepMap, ok := lbep.(map[string]any); ok {
+									epr := EndpointResource{}
+									if endpoint, ok := lbepMap["endpoint"].(map[string]any); ok {
+										if addr, ok := endpoint["address"].(map[string]any); ok {
+											if sock, ok := addr["socket_address"].(map[string]any); ok {
+												epr.Address = stringFromMap(sock, "address")
+												epr.Port = uint32FromMap(sock, "port_value")
+											}
+										}
+									}
+									ler.Endpoints = append(ler.Endpoints, epr)
+								}
+							}
+						}
+						la.Endpoints = append(la.Endpoints, ler)
+					}
+				}
+			}
+			c.resources.endpoints[la.ClusterName] = la
+		}
+	}
+}
+
+// parseSecretResources extracts secret resources from a response.
+func (c *Client) parseSecretResources(resp *discoveryResponse) {
+	for _, raw := range resp.Resources {
+		if m, ok := raw.(map[string]any); ok {
+			secret := &SecretResource{
+				Name: stringFromMap(m, "name"),
+			}
+			if tlsCert, ok := m["tls_certificate"].(map[string]any); ok {
+				if chain, ok := tlsCert["certificate_chain"].(map[string]any); ok {
+					secret.CertificateChain = stringFromMap(chain, "inline_string")
+				}
+				if pk, ok := tlsCert["private_key"].(map[string]any); ok {
+					secret.PrivateKey = stringFromMap(pk, "inline_string")
+				}
+			}
+			if valCtx, ok := m["validation_context"].(map[string]any); ok {
+				if ca, ok := valCtx["trusted_ca"].(map[string]any); ok {
+					secret.TrustedCA = stringFromMap(ca, "inline_string")
+				}
+			}
+			c.resources.secrets[secret.Name] = secret
+		}
+	}
+}
+
+// Helper functions for safe map access.
+
+func stringFromMap(m map[string]any, key string) string {
+	if v, ok := m[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+func stringsFromMap(m map[string]any, key string) []string {
+	if v, ok := m[key].([]any); ok {
+		result := make([]string, 0, len(v))
+		for _, s := range v {
+			if str, ok := s.(string); ok {
+				result = append(result, str)
+			}
+		}
+		return result
+	}
+	return nil
+}
+
+func uint32FromMap(m map[string]any, key string) uint32 {
+	switch v := m[key].(type) {
+	case float64:
+		return uint32(v)
+	case int:
+		return uint32(v)
+	case int64:
+		return uint32(v)
+	}
+	return 0
+}
+
 // subscribe subscribes to resources of a type.
 func (c *Client) subscribe(typeURL string, resourceNames []string) error {
-	// Implementation would send DiscoveryRequest to the stream
+	for _, name := range resourceNames {
+		c.subscriptions.Subscribe(typeURL, name)
+	}
 	return nil
 }
 
