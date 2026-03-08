@@ -568,7 +568,40 @@ func (d *Dashboard) renderMetrics() string {
 }
 
 func (d *Dashboard) renderLogs() string {
-	return dimStyle.Render("  No logs available (connect to running instance)")
+	var b strings.Builder
+
+	b.WriteString(titleStyle.Render(" Recent Logs "))
+	b.WriteString("\n\n")
+
+	if len(d.data.Logs) == 0 {
+		b.WriteString(dimStyle.Render("  No log entries available"))
+		return b.String()
+	}
+
+	for _, entry := range d.data.Logs {
+		var levelStyle lipgloss.Style
+		switch entry.Level {
+		case "ERROR":
+			levelStyle = unhealthyStyle
+		case "WARN":
+			levelStyle = warningStyle
+		case "INFO":
+			levelStyle = healthyStyle
+		default:
+			levelStyle = dimStyle
+		}
+
+		ts := entry.Time.Format("15:04:05.000")
+		line := fmt.Sprintf("  %s %s %s",
+			dimStyle.Render(ts),
+			levelStyle.Render(fmt.Sprintf("%-5s", entry.Level)),
+			entry.Message,
+		)
+		b.WriteString(line)
+		b.WriteString("\n")
+	}
+
+	return b.String()
 }
 
 func (d *Dashboard) renderPlugins() string {
