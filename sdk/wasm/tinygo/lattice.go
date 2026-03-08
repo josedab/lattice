@@ -73,6 +73,15 @@ func hostSetSharedData(keyPtr, keyLen, valPtr, valLen uint32) uint32
 //go:wasmimport lattice get_config
 func hostGetConfig(bufPtr, bufLen uint32) uint32
 
+//go:wasmimport lattice get_response_header
+func hostGetResponseHeader(keyPtr, keyLen, valBufPtr, valBufLen uint32) uint32
+
+//go:wasmimport lattice get_request_body
+func hostGetRequestBody(bufPtr, bufLen uint32) uint32
+
+//go:wasmimport lattice get_current_time_millis
+func hostGetCurrentTimeMillis() uint64
+
 // ---- Public API ----
 
 // Log writes a log message at the given level.
@@ -155,6 +164,37 @@ func SetSharedData(key, value string) {
 func GetConfig() string {
 	n := hostGetConfig(ptrOf(&buf[0]), bufferSize)
 	return string(buf[:n])
+}
+
+// GetResponseHeader returns the value of a response header.
+func GetResponseHeader(key string) string {
+	kp, kl := stringToPtr(key)
+	n := hostGetResponseHeader(kp, kl, ptrOf(&buf[0]), bufferSize)
+	if n == 0 {
+		return ""
+	}
+	return string(buf[:n])
+}
+
+// GetRequestBody returns the request body (up to buffer size).
+func GetRequestBody() []byte {
+	n := hostGetRequestBody(ptrOf(&buf[0]), bufferSize)
+	if n == 0 {
+		return nil
+	}
+	result := make([]byte, n)
+	copy(result, buf[:n])
+	return result
+}
+
+// GetCurrentTimeMillis returns the current time in milliseconds since epoch.
+func GetCurrentTimeMillis() uint64 {
+	return hostGetCurrentTimeMillis()
+}
+
+// HasRequestHeader checks whether a request header exists.
+func HasRequestHeader(key string) bool {
+	return GetRequestHeader(key) != ""
 }
 
 // ---- Internal helpers ----
