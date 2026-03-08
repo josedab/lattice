@@ -1244,3 +1244,141 @@ func TestMetrics_RecordConfigReload(t *testing.T) {
 		t.Error("expected test_config_reload_duration_seconds metric")
 	}
 }
+
+func TestMetrics_RecordConnectionPoolWait(t *testing.T) {
+	m := NewMetrics("test")
+	m.RecordConnectionPoolWait("cluster-a", "10.0.0.1:8080")
+	m.RecordConnectionPoolWait("cluster-a", "10.0.0.1:8080")
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_connection_pool_waits_total") {
+		t.Error("expected test_connection_pool_waits_total metric")
+	}
+}
+
+func TestMetrics_RecordDNSResolution(t *testing.T) {
+	m := NewMetrics("test")
+	m.RecordDNSResolution("example.com", 5*time.Millisecond, true)
+	m.RecordDNSResolution("example.com", 100*time.Millisecond, false)
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_dns_resolution_duration_seconds") {
+		t.Error("expected test_dns_resolution_duration_seconds metric")
+	}
+	if !strings.Contains(body, "test_dns_lookups_total") {
+		t.Error("expected test_dns_lookups_total metric")
+	}
+}
+
+func TestMetrics_RecordRouteMatch(t *testing.T) {
+	m := NewMetrics("test")
+	m.RecordRouteMatch("listener-1", "route-a", true, time.Microsecond)
+	m.RecordRouteMatch("listener-1", "route-b", false, 10*time.Microsecond)
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_route_match_duration_seconds") {
+		t.Error("expected test_route_match_duration_seconds metric")
+	}
+	if !strings.Contains(body, "test_route_matches_total") {
+		t.Error("expected test_route_matches_total metric")
+	}
+}
+
+func TestMetrics_RecordLoadBalancer(t *testing.T) {
+	m := NewMetrics("test")
+	m.RecordLoadBalancer("cluster-a", "round_robin", "10.0.0.1:8080", 5*time.Microsecond)
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_load_balancer_selections_total") {
+		t.Error("expected test_load_balancer_selections_total metric")
+	}
+	if !strings.Contains(body, "test_load_balancer_duration_seconds") {
+		t.Error("expected test_load_balancer_duration_seconds metric")
+	}
+}
+
+func TestMetrics_RecordFilter(t *testing.T) {
+	m := NewMetrics("test")
+	m.RecordFilter("rate_limit", "request", 2*time.Millisecond, "continue")
+	m.RecordFilter("auth", "request", 5*time.Millisecond, "stop")
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_filter_duration_seconds") {
+		t.Error("expected test_filter_duration_seconds metric")
+	}
+	if !strings.Contains(body, "test_filter_executions_total") {
+		t.Error("expected test_filter_executions_total metric")
+	}
+}
+
+func TestMetrics_RecordTLSSessionReuse(t *testing.T) {
+	m := NewMetrics("test")
+	m.RecordTLSSessionReuse("cluster-a", true)
+	m.RecordTLSSessionReuse("cluster-a", false)
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_tls_session_reuse_total") {
+		t.Error("expected test_tls_session_reuse_total metric")
+	}
+}
+
+func TestMetrics_RecordListenerAcceptError(t *testing.T) {
+	m := NewMetrics("test")
+	m.RecordListenerAcceptError("http-listener")
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_listener_accept_errors_total") {
+		t.Error("expected test_listener_accept_errors_total metric")
+	}
+}
+
+func TestMetrics_RecordListenerAccepted(t *testing.T) {
+	m := NewMetrics("test")
+	m.RecordListenerAccepted("http-listener", "HTTP/1.1")
+	m.RecordListenerAccepted("http-listener", "HTTP/2")
+
+	handler := m.Handler()
+	req := httptest.NewRequest("GET", "/metrics", nil)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+
+	body := w.Body.String()
+	if !strings.Contains(body, "test_listener_accepted_total") {
+		t.Error("expected test_listener_accepted_total metric")
+	}
+}
