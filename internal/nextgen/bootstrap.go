@@ -49,7 +49,9 @@ func (c *Components) Stop() {
 		return
 	}
 	if c.GitOpsController != nil {
-		_ = c.GitOpsController.Stop()
+		if err := c.GitOpsController.Stop(); err != nil && c.logger != nil {
+			c.logger.Error("error stopping GitOps controller", map[string]any{"error": err.Error()})
+		}
 	}
 }
 

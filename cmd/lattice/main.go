@@ -253,6 +253,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	// Graceful shutdown
+	signal.Stop(sigChan)
 	cancel()
 
 	// Stop next-gen components

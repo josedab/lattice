@@ -11,10 +11,33 @@ node:
 admin:
   address: ":15000"
   enable_pprof: true
+  read_timeout: 10s
+  write_timeout: 10s
+  # Authentication for admin endpoints
+  auth:
+    enabled: false
+    # api_key: "${ENV:LATTICE_ADMIN_API_KEY}"
+    # allowed_ips: ["127.0.0.1", "::1"]
+    # rate_limit_per_ip: 100
+    # rate_limit_window: 1m
+  # CORS for admin API (e.g., for dashboard access)
+  cors:
+    enabled: false
+    # allowed_origins: ["http://localhost:3000"]
+    # allowed_methods: ["GET", "POST", "OPTIONS"]
+    # max_age: 3600
 
 server:
   # Maximum time to wait for in-flight requests during graceful shutdown (default: 30s)
   shutdown_timeout: 30s
+  # Maximum concurrent requests (0 = unlimited)
+  # max_concurrent_requests: 10000
+  # Default timeout for upstream requests (default: 60s, 0 = unlimited)
+  default_request_timeout: 60s
+  # Identifier used in the Via header (default: "lattice")
+  # via_pseudonym: "lattice"
+  # Maximum upstream response body size in bytes (default: 100MB, 0 = unlimited)
+  # max_response_body_size: 104857600
 
 static_resources:
   listeners:

@@ -466,6 +466,107 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /v1/version:
+    get:
+      tags:
+        - Info
+      summary: Get version info
+      description: Returns lightweight version information including git commit and build date
+      operationId: getVersion
+      responses:
+        '200':
+          description: Version information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  version:
+                    type: string
+                  git_commit:
+                    type: string
+                  build_date:
+                    type: string
+                  go_version:
+                    type: string
+
+  /v1/filters:
+    get:
+      tags:
+        - Config
+      summary: List active filter chains
+      description: Returns information about all active filter chains and their filters
+      operationId: getFilters
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: Filter chain information
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  filter_chains:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        filters:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              name:
+                                type: string
+                              type:
+                                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/config/validate:
+    post:
+      tags:
+        - Config
+      summary: Validate configuration
+      description: Validates a YAML configuration without applying it. Returns errors and warnings.
+      operationId: validateConfig
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema:
+              type: string
+          application/json:
+            schema:
+              type: string
+      responses:
+        '200':
+          description: Validation result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid:
+                    type: boolean
+                  errors:
+                    type: array
+                    items:
+                      type: string
+                  warnings:
+                    type: array
+                    items:
+                      type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
   /v1/nextgen/health:
     get:
       tags:
